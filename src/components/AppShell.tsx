@@ -313,9 +313,6 @@ export function AppShell({
               <Typography variant="subtitle1" fontWeight={800} sx={{ lineHeight: 1.1 }}>
                 Maiterial Net
               </Typography>
-              <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                Material You UI
-              </Typography>
             </Box>
           </Stack>
           <IconButton size="small" onClick={() => setMobileMenuOpen(false)} aria-label="Close menu">
