@@ -147,7 +147,8 @@ export function RatingPage({
           <Box sx={{ mt: 2.5 }}>
             <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.7 }}>
               <Typography variant="caption" fontWeight={700} color="primary.main">
-                NEW B15: {rating.newTotal.toLocaleString()} RT (Avg {rating.newAvg} • Floor{' '}
+                NEW B15{rating.newVersionLabel ? ` (${rating.newVersionLabel})` : ''}:{' '}
+                {rating.newTotal.toLocaleString()} RT (Avg {rating.newAvg} • Floor{' '}
                 {rating.newFloor})
               </Typography>
               <Typography variant="caption" fontWeight={700} color="text.secondary">
@@ -267,7 +268,10 @@ export function RatingPage({
             },
           }}
         >
-          <Tab value="new" label={`Best 15 New`} />
+          <Tab
+            value="new"
+            label={rating.newVersionLabel ? `Best 15 New (${rating.newVersionLabel})` : 'Best 15 New'}
+          />
           <Tab value="old" label={`Best 35 Old`} />
           <Tab value="all" label={`All 50`} />
         </Tabs>

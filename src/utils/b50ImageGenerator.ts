@@ -136,25 +136,45 @@ const VERSION_TIMELINE: readonly string[] = [
   'MAGiCAL',
 ];
 
-function resolveNewVersionPairLabel(newSongs: SongScore[]): string {
+function resolveNewVersionPairLabel(rating: RatingBreakdown): string {
+  // Prefer the region-aware active version pair computed from the server's region (INTL vs JP) + Zetaraku catalog
+  if (rating.newVersionLabel && rating.newVersionLabel.trim()) {
+    return rating.newVersionLabel.trim();
+  }
+
+  const newSongs = rating.newSongs;
   const norm = (v: string) => v.replace(/^maimai\s*(?:でらっくす|dx)?\s*/i, '').trim().toLowerCase();
   const timelineIndex = new Map<string, number>();
   VERSION_TIMELINE.forEach((v, idx) => timelineIndex.set(norm(v), idx));
 
-  let maxIdx = -1;
+  const countsByIdx = new Map<number, number>();
   const distinctRaw: string[] = [];
   for (const s of newSongs) {
     if (!s.version) continue;
     const cleaned = s.version.replace(/^maimai\s*(?:でらっくす|dx)?\s*/i, '').trim();
     if (cleaned && !distinctRaw.includes(cleaned)) distinctRaw.push(cleaned);
     const hit = timelineIndex.get(norm(s.version));
-    if (hit !== undefined && hit > maxIdx) maxIdx = hit;
+    if (hit !== undefined) {
+      countsByIdx.set(hit, (countsByIdx.get(hit) || 0) + 1);
+    }
   }
 
-  if (maxIdx >= 1) {
-    return `${VERSION_TIMELINE[maxIdx - 1]} & ${VERSION_TIMELINE[maxIdx]}`;
+  // Outlier-resistant fallback: ignore a single simultaneous-release song if earlier versions have >= 2 songs
+  const sortedIndices = Array.from(countsByIdx.keys()).sort((a, b) => b - a);
+  let chosenIdx = -1;
+  if (sortedIndices.length > 0) {
+    const topIdx = sortedIndices[0];
+    const hasMultiEarlier = sortedIndices.slice(1).some((idx) => (countsByIdx.get(idx) || 0) >= 2);
+    chosenIdx =
+      (countsByIdx.get(topIdx) || 0) === 1 && hasMultiEarlier && sortedIndices.length > 1
+        ? sortedIndices[1]
+        : topIdx;
   }
-  if (maxIdx === 0) {
+
+  if (chosenIdx >= 1) {
+    return `${VERSION_TIMELINE[chosenIdx - 1]} & ${VERSION_TIMELINE[chosenIdx]}`;
+  }
+  if (chosenIdx === 0) {
     return VERSION_TIMELINE[0];
   }
   if (distinctRaw.length >= 2) {
@@ -916,7 +936,7 @@ export async function generateB50Image(
   }
 
   // 3. BEST 15 NEW Section
-  const newVersionLabel = resolveNewVersionPairLabel(newSongs);
+  const newVersionLabel = resolveNewVersionPairLabel(rating);
   drawSectionHeader(
     ctx,
     padX,

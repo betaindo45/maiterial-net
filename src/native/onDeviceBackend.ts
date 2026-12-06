@@ -38,6 +38,7 @@ import {
   enrichPlayRecord,
   enrichSongScore,
   ensureCatalogLoaded,
+  getActiveNewVersionLabel,
   getCatalogChartTotals,
   getCatalogMeta,
 } from './browserSongCatalog';
@@ -1475,8 +1476,13 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   // Rating (B50)
   if (pathname === '/api/rating') {
     await ensureCatalogLoaded();
+    const regionKey: 'intl' | 'jp' = state.serverId === 'jp' ? 'jp' : 'intl';
+    const newVersionLabel = getActiveNewVersionLabel(regionKey);
     if (state.mode !== 'live' || !state.authenticated) {
-      return unwrapAssetUrlsDeep(buildDemoRatingBreakdown()) as unknown as T;
+      return unwrapAssetUrlsDeep({
+        ...buildDemoRatingBreakdown(),
+        newVersionLabel,
+      }) as unknown as T;
     }
     try {
       const html = await fetchMaimaiPage('/maimai-mobile/home/ratingTargetMusic/', { optional: true });
@@ -1528,6 +1534,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
         oldSongs,
         newCandidates,
         oldCandidates,
+        newVersionLabel,
       }) as unknown as T;
     } catch (e) {
       if (e instanceof Error && e.message === 'PAGE_UNAVAILABLE') {
@@ -1541,6 +1548,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
           oldFloor: 0,
           newSongs: [],
           oldSongs: [],
+          newVersionLabel,
           source: 'live',
         } as unknown as T;
       }

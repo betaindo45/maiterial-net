@@ -60,8 +60,15 @@ interface ZetarakuSong {
   sheets: ZetarakuSheet[];
 }
 
+interface ZetarakuVersionInfo {
+  version: string;
+  abbr?: string;
+  releaseDate?: string;
+}
+
 interface ZetarakuPayload {
   songs: ZetarakuSong[];
+  versions?: ZetarakuVersionInfo[];
   updateTime?: string;
 }
 
@@ -101,6 +108,16 @@ let chartTotalsByRegion: Record<'intl' | 'jp', Record<'All' | Difficulty, number
   intl: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
   jp: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
 };
+let activeNewVersionLabelByRegion: Record<'intl' | 'jp', string> = {
+  intl: 'CiRCLE & CiRCLE PLUS',
+  jp: 'CiRCLE PLUS & MAGiCAL',
+};
+
+const MIN_LAUNCHED_CHARTS_FOR_VERSION = 40;
+
+function cleanVersionDisplayName(raw: string): string {
+  return raw.replace(/^maimai\s*(?:dx\s*)?/i, '').trim() || raw.trim();
+}
 
 function normalizeTitle(str: string): string {
   return str
@@ -120,6 +137,10 @@ function indexSongs(payload: ZetarakuPayload): void {
   const totals: Record<'intl' | 'jp', Record<'All' | Difficulty, number>> = {
     intl: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
     jp: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
+  };
+  const versionCounts: Record<'intl' | 'jp', Map<string, number>> = {
+    intl: new Map<string, number>(),
+    jp: new Map<string, number>(),
   };
 
   for (const song of payload.songs || []) {
@@ -144,18 +165,50 @@ function indexSongs(payload: ZetarakuPayload): void {
           ? DIFF_FROM_ZETARAKU[sh.difficulty]
           : undefined;
         if (!diff) continue;
+        const shVer = typeof sh.version === 'string' && sh.version.trim()
+          ? sh.version.trim()
+          : typeof song.version === 'string'
+            ? song.version.trim()
+            : '';
         if (!sh.regions || sh.regions.intl) {
           totals.intl[diff] += 1;
           totals.intl.All += 1;
+          if (shVer) versionCounts.intl.set(shVer, (versionCounts.intl.get(shVer) || 0) + 1);
         }
         if (!sh.regions || sh.regions.jp) {
           totals.jp[diff] += 1;
           totals.jp.All += 1;
+          if (shVer) versionCounts.jp.set(shVer, (versionCounts.jp.get(shVer) || 0) + 1);
         }
       }
     }
   }
   chartTotalsByRegion = totals;
+
+  // Determine the active 2-version B15 pair per region using Zetaraku's version timeline + launch threshold
+  // (ignores early simultaneous-release collab charts, e.g. 8 MAGiCAL songs on INTL while CiRCLE PLUS is active).
+  const orderedVersions = Array.isArray(payload.versions)
+    ? payload.versions
+        .map((v) => (typeof v?.version === 'string' ? v.version.trim() : ''))
+        .filter(Boolean)
+    : [];
+  if (orderedVersions.length >= 2) {
+    for (const region of ['intl', 'jp'] as const) {
+      const counts = versionCounts[region];
+      let latestIdx = -1;
+      for (let i = orderedVersions.length - 1; i >= 0; i--) {
+        if ((counts.get(orderedVersions[i]) || 0) >= MIN_LAUNCHED_CHARTS_FOR_VERSION) {
+          latestIdx = i;
+          break;
+        }
+      }
+      if (latestIdx >= 1) {
+        const prevName = cleanVersionDisplayName(orderedVersions[latestIdx - 1]);
+        const curName = cleanVersionDisplayName(orderedVersions[latestIdx]);
+        activeNewVersionLabelByRegion[region] = `${prevName} & ${curName}`;
+      }
+    }
+  }
 
   exactMap = nextExact;
   normalizedMap = nextNorm;
@@ -243,6 +296,10 @@ export function getCatalogChartTotals(
   region: 'intl' | 'jp' = 'intl'
 ): Record<'All' | Difficulty, number> {
   return { ...chartTotalsByRegion[region] };
+}
+
+export function getActiveNewVersionLabel(region: 'intl' | 'jp' = 'intl'): string {
+  return activeNewVersionLabelByRegion[region];
 }
 
 export function getCatalogMeta() {

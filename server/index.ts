@@ -67,6 +67,7 @@ import {
   enrichPlayRecord,
   enrichSongScore,
   ensureCatalogLoaded,
+  getActiveNewVersionLabel,
   getCatalogChartTotals,
   getCatalogMeta,
 } from './songCatalog.js';
@@ -687,9 +688,14 @@ app.get('/api/profile', async (req, res) => {
 app.get('/api/rating', async (req, res) => {
   const session = resolveSession(req, res);
   await ensureCatalogLoaded();
+  const regionKey: 'intl' | 'jp' = session.serverId === 'jp' ? 'jp' : 'intl';
+  const newVersionLabel = getActiveNewVersionLabel(regionKey);
 
   if (session.mode !== 'live' || !session.authenticated) {
-    res.json(buildDemoRatingBreakdown());
+    res.json({
+      ...buildDemoRatingBreakdown(),
+      newVersionLabel,
+    });
     return;
   }
 
@@ -748,6 +754,7 @@ app.get('/api/rating', async (req, res) => {
       oldSongs,
       newCandidates,
       oldCandidates,
+      newVersionLabel,
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'PAGE_UNAVAILABLE') {
@@ -761,6 +768,7 @@ app.get('/api/rating', async (req, res) => {
         oldFloor: 0,
         newSongs: [],
         oldSongs: [],
+        newVersionLabel,
         source: 'live',
       });
       return;

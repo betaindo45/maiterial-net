@@ -180,6 +180,7 @@ export interface RatingBreakdown {
   oldSongs: SongScore[];
   newCandidates?: SongScore[];
   oldCandidates?: SongScore[];
+  newVersionLabel?: string;
   source: 'live' | 'demo';
 }
 
