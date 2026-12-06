@@ -66,17 +66,21 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Build Signed Release APK (when signing secrets are configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
         working-directory: android
+        shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
-          ANDROID_KEYSTORE_PATH="$PWD/app/release-keystore.jks" ./gradlew assembleRelease --no-daemon
-          rm -f app/release-keystore.jks
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+            ANDROID_KEYSTORE_PATH="$PWD/app/release-keystore.jks" ./gradlew assembleRelease --no-daemon
+            rm -f app/release-keystore.jks
+          else
+            echo "Signing secrets not configured; skipping signed release APK (debug APK was built above)."
+          fi
 
       - name: Prepare APK files
         shell: bash
