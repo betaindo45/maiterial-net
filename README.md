@@ -2,7 +2,7 @@
 
 ## Heavily Vibecoded Project, There Will Always Be Bugs
 
-**Unofficial Fan Project Notice**  
+## Unofficial Fan Project Notice 
 **Maiterial Net** is an independent, unofficial UI wrapper and is **not affiliated with, endorsed by, or associated with SEGA / SEGA FAVE CORPORATION**. Using third-party wrappers in Live Mode may violate upstream Terms of Service and carries a risk of account restriction or suspension. Use Live Mode at your own discretion — or explore every view safely offline in **Demo Sandbox** mode.
 
 ---
