@@ -338,8 +338,53 @@ export function parseHomeAndPlayerData(
 
   if (friendCodeHtml) {
     const $f = cheerio.load(friendCodeHtml);
-    const code = $f('.see_through_block .f_15, .m_t_10.f_15').first().text().replace(/[^0-9]/g, '');
-    if (code.length >= 10) friendCode = code;
+    $f('script, style, noscript').remove();
+
+    const extractFriendDigits = (raw: string): string => {
+      const normalized = raw.replace(/[\u3000\s-]+/g, '');
+      const m = normalized.match(/(?<!\d)(\d{12,16})(?!\d)/);
+      return m ? m[1] : '';
+    };
+
+    const candidateSelectors = [
+      '.see_through_block .f_15',
+      '.see_through_block .f_14',
+      '.see_through_block .f_13',
+      '.see_through_block .p_10',
+      '.see_through_block .m_t_10',
+      '.m_t_10.f_15',
+      '.friend_code',
+      '.see_through_block',
+      '.town_block',
+      '.main_wrapper',
+    ];
+
+    for (const sel of candidateSelectors) {
+      let found = '';
+      $f(sel).each((_, el) => {
+        if (found) return;
+        const hit = extractFriendDigits($f(el).text());
+        if (hit) found = hit;
+      });
+      if (found) {
+        friendCode = found;
+        break;
+      }
+    }
+
+    if (friendCode === '—') {
+      $f('input[value]').each((_, el) => {
+        if (friendCode !== '—') return;
+        const val = $f(el).attr('value') || '';
+        const hit = extractFriendDigits(val);
+        if (hit) friendCode = hit;
+      });
+    }
+
+    if (friendCode === '—') {
+      const bodyHit = extractFriendDigits($f('body').text());
+      if (bodyHit) friendCode = bodyHit;
+    }
   }
 
   return {

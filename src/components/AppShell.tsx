@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AppBar,
   Badge,
   Box,
   Button,
   Chip,
+  CircularProgress,
   Dialog,
   DialogContent,
   Divider,
@@ -41,11 +42,16 @@ import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import CloudDoneRoundedIcon from '@mui/icons-material/CloudDoneRounded';
 import CloudOffRoundedIcon from '@mui/icons-material/CloudOffRounded';
 import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
+import GitHubIcon from '@mui/icons-material/GitHub';
+import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import type { NavSection } from '../router/maimaiRoutes';
 import type { ServerId } from '../types/maimai';
 import { useBackHandler } from '../native/backNavigation';
 
 export type { NavSection };
+
+const GITHUB_REPO_URL = 'https://github.com/betaindo45/maiterial-net';
+const PULL_THRESHOLD_PX = 64;
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: ReactNode; mobileQuick?: boolean }> = [
   { id: 'overview', label: 'Overview', icon: <DashboardRoundedIcon />, mobileQuick: true },
@@ -107,9 +113,65 @@ export function AppShell({
   const showInlineSearch = isTabletUp;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchPopupOpen, setSearchPopupOpen] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
+  const pullDistanceRef = useRef(0);
 
   useBackHandler(mobileMenuOpen, () => setMobileMenuOpen(false));
   useBackHandler(searchPopupOpen, () => setSearchPopupOpen(false));
+
+  // Native-feeling pull-to-refresh gesture on touch devices when at top of page
+  useEffect(() => {
+    const onTouchStart = (e: TouchEvent) => {
+      if (refreshing || e.touches.length !== 1) return;
+      if (window.scrollY > 2) return;
+      if (document.querySelector('.MuiModal-root:not(.MuiModal-hidden)')) return;
+      pullStartYRef.current = e.touches[0].clientY;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (pullStartYRef.current === null || refreshing) return;
+      if (window.scrollY > 2) {
+        pullStartYRef.current = null;
+        if (pullDistanceRef.current !== 0) {
+          pullDistanceRef.current = 0;
+          setPullDistance(0);
+        }
+        return;
+      }
+      const dy = e.touches[0].clientY - pullStartYRef.current;
+      if (dy > 8) {
+        const damped = Math.min(92, (dy - 8) * 0.45);
+        pullDistanceRef.current = damped;
+        setPullDistance(damped);
+      } else if (pullDistanceRef.current !== 0) {
+        pullDistanceRef.current = 0;
+        setPullDistance(0);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (pullStartYRef.current === null) return;
+      pullStartYRef.current = null;
+      const dist = pullDistanceRef.current;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      if (dist >= PULL_THRESHOLD_PX && !refreshing) {
+        onRefresh();
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [onRefresh, refreshing]);
 
   const railWidth = isDesktop ? 236 : isTabletUp ? 88 : 0;
   const QUICK_SEARCH_CHIPS = ['14+', '14', '13+', 'Re:MASTER', 'DX'];
@@ -264,21 +326,47 @@ export function AppShell({
                 >
                   {isLive ? 'Account Settings' : 'Connect SEGA ID'}
                 </Button>
+                <Button
+                  fullWidth
+                  size="small"
+                  variant="text"
+                  startIcon={<GitHubIcon fontSize="small" />}
+                  href={GITHUB_REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  sx={{ mt: 0.75, color: theme.m3.onSurfaceVariant }}
+                >
+                  GitHub Repository
+                </Button>
               </Box>
             ) : (
-              <Tooltip title={isLive ? 'Connected Live' : 'Connect to maimaidx-eng.com'} placement="right">
-                <IconButton
-                  onClick={onOpenConnect}
-                  sx={{
-                    mx: 'auto',
-                    display: 'flex',
-                    bgcolor: isLive ? 'success.main' : theme.m3.primaryContainer,
-                    color: isLive ? '#fff' : theme.m3.onPrimaryContainer,
-                  }}
-                >
-                  {isLive ? <CloudDoneRoundedIcon /> : <CloudOffRoundedIcon />}
-                </IconButton>
-              </Tooltip>
+              <Stack spacing={1} alignItems="center">
+                <Tooltip title={isLive ? 'Connected Live' : 'Connect to maimaidx-eng.com'} placement="right">
+                  <IconButton
+                    onClick={onOpenConnect}
+                    sx={{
+                      mx: 'auto',
+                      display: 'flex',
+                      bgcolor: isLive ? 'success.main' : theme.m3.primaryContainer,
+                      color: isLive ? '#fff' : theme.m3.onPrimaryContainer,
+                    }}
+                  >
+                    {isLive ? <CloudDoneRoundedIcon /> : <CloudOffRoundedIcon />}
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="GitHub Repository" placement="right">
+                  <IconButton
+                    component="a"
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Open GitHub repository"
+                    size="small"
+                  >
+                    <GitHubIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              </Stack>
             )}
           </Box>
         </Box>
@@ -335,6 +423,18 @@ export function AppShell({
             }}
           >
             Theme Colors
+          </Button>
+          <Button
+            fullWidth
+            size="small"
+            variant="outlined"
+            startIcon={<GitHubIcon fontSize="small" />}
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            GitHub Repository
           </Button>
           <Button
             fullWidth
@@ -669,6 +769,58 @@ export function AppShell({
             </Stack>
           </Toolbar>
         </AppBar>
+
+        {/* Pull-to-Refresh Indicator */}
+        {(pullDistance > 6 || refreshing) && (
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              overflow: 'hidden',
+              height: refreshing ? 46 : Math.round(pullDistance * 0.72),
+              transition: pullDistance === 0 ? 'height 180ms ease' : 'none',
+            }}
+          >
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{
+                px: 1.8,
+                py: 0.6,
+                borderRadius: 999,
+                bgcolor: theme.m3.surfaceContainerHigh,
+                border: `1px solid ${theme.m3.outlineVariant}66`,
+                boxShadow: '0 2px 10px rgba(0,0,0,0.08)',
+              }}
+            >
+              {refreshing ? (
+                <CircularProgress size={16} thickness={5} />
+              ) : (
+                <ArrowDownwardRoundedIcon
+                  sx={{
+                    fontSize: 16,
+                    color:
+                      pullDistance >= PULL_THRESHOLD_PX
+                        ? theme.palette.primary.main
+                        : theme.m3.onSurfaceVariant,
+                    transform:
+                      pullDistance >= PULL_THRESHOLD_PX ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 160ms ease',
+                  }}
+                />
+              )}
+              <Typography variant="caption" fontWeight={700} color="text.secondary">
+                {refreshing
+                  ? 'Syncing…'
+                  : pullDistance >= PULL_THRESHOLD_PX
+                    ? 'Release to refresh'
+                    : 'Pull to refresh'}
+              </Typography>
+            </Stack>
+          </Box>
+        )}
 
         {/* Page Container */}
         <Box

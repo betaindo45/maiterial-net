@@ -17,6 +17,7 @@ import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import MilitaryTechRoundedIcon from '@mui/icons-material/MilitaryTechRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
+import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
 import type { PlayerProfile, PlayRecord, RatingBreakdown, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -28,11 +29,13 @@ import {
 import type { NavSection } from '../components/AppShell';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { getTitleRarityColors } from '../utils/rating';
+import { getLatestRatingDelta, type PlayerProgressData } from '../utils/progressHistory';
 
 interface OverviewPageProps {
   profile: PlayerProfile;
   rating: RatingBreakdown;
   records: PlayRecord[];
+  progressHistory?: PlayerProgressData;
   onNavigate: (section: NavSection) => void;
   onInspect: (item: InspectableItem) => void;
   onOpenConnect: () => void;
@@ -42,12 +45,14 @@ export function OverviewPage({
   profile,
   rating,
   records,
+  progressHistory,
   onNavigate,
   onInspect,
   onOpenConnect,
 }: OverviewPageProps) {
   const theme = useTheme();
   const titleStyle = getTitleRarityColors(profile.titleRarity);
+  const progressStats = progressHistory ? getLatestRatingDelta(progressHistory) : null;
   const topNew = rating.newSongs.slice(0, 3);
   const recentFive = records.slice(0, 5);
 
@@ -179,6 +184,31 @@ export function OverviewPage({
                 spacing={1.5}
               >
                 <RatingPlate rating={profile.rating} size="large" />
+                {progressStats && progressStats.snapshotCount >= 2 && (
+                  <Chip
+                    size="small"
+                    icon={<TrendingUpRoundedIcon fontSize="small" />}
+                    onClick={() => onNavigate('rating')}
+                    label={
+                      progressStats.delta !== 0
+                        ? `${progressStats.delta > 0 ? '+' : ''}${progressStats.delta} RT last sync • ${progressStats.sinceFirst >= 0 ? '+' : ''}${progressStats.sinceFirst} total`
+                        : `${progressStats.sinceFirst >= 0 ? '+' : ''}${progressStats.sinceFirst} RT across ${progressStats.snapshotCount} syncs`
+                    }
+                    className="mono-num"
+                    sx={{
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      bgcolor:
+                        progressStats.sinceFirst >= 0
+                          ? 'rgba(22, 163, 74, 0.16)'
+                          : theme.m3.secondaryContainer,
+                      color:
+                        progressStats.sinceFirst >= 0
+                          ? 'success.main'
+                          : theme.m3.onSecondaryContainer,
+                    }}
+                  />
+                )}
                 <Typography variant="body2" color="text.secondary">
                   B15{' '}
                   <strong className="mono-num">{rating.newTotal.toLocaleString()}</strong> + B35{' '}

@@ -24,18 +24,29 @@ import {
   SongArtThumb,
 } from '../components/RatingBadge';
 import { B50ImageDialog } from '../components/B50ImageDialog';
+import { ProgressHistoryCard } from '../components/ProgressHistoryCard';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { getNextRatingTarget } from '../utils/rating';
 import { saveBlobFile } from '../native/nativeHttp';
+import type { PlayerProgressData } from '../utils/progressHistory';
 
 interface RatingPageProps {
   profile: PlayerProfile;
   rating: RatingBreakdown;
   allSongs: SongScore[];
+  progressHistory?: PlayerProgressData;
+  onClearProgressHistory?: () => void;
   onInspect: (item: InspectableItem) => void;
 }
 
-export function RatingPage({ profile, rating, allSongs, onInspect }: RatingPageProps) {
+export function RatingPage({
+  profile,
+  rating,
+  allSongs,
+  progressHistory,
+  onClearProgressHistory,
+  onInspect,
+}: RatingPageProps) {
   const theme = useTheme();
   const [tab, setTab] = useState<'new' | 'old' | 'all'>('new');
   const [b50ImageOpen, setB50ImageOpen] = useState(false);
@@ -358,6 +369,14 @@ export function RatingPage({ profile, rating, allSongs, onInspect }: RatingPageP
           </Grid>
         ))}
       </Grid>
+
+      {progressHistory && onClearProgressHistory && (
+        <ProgressHistoryCard
+          history={progressHistory}
+          isLive={profile.source === 'live'}
+          onClearHistory={onClearProgressHistory}
+        />
+      )}
 
       <B50ImageDialog
         open={b50ImageOpen}

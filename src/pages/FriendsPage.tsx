@@ -1,46 +1,145 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  Alert,
   Avatar,
   Box,
   Button,
   Card,
   CardContent,
   Chip,
+  FormControl,
   Grid2 as Grid,
+  IconButton,
+  InputAdornment,
+  InputLabel,
+  MenuItem,
+  Select,
   Snackbar,
   Stack,
+  TextField,
   Typography,
   useTheme,
 } from '@mui/material';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import ShareRoundedIcon from '@mui/icons-material/ShareRounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
+import SportsMmaRoundedIcon from '@mui/icons-material/SportsMmaRounded';
 import type { FriendItem, PlayerProfile } from '../types/maimai';
 import { RatingPlate } from '../components/RatingBadge';
 import { getTitleRarityColors } from '../utils/rating';
+import { getUpstreamUrl } from '../router/maimaiRoutes';
 
 interface FriendsPageProps {
   profile: PlayerProfile;
   friends: FriendItem[];
 }
 
+type FriendFilter = 'all' | 'favorites' | 'higher' | 'vs';
+type FriendSort = 'rating' | 'delta' | 'name' | 'winrate';
+
+function formatFriendCodeDisplay(raw: string): string {
+  const digits = raw.replace(/[^0-9]/g, '');
+  if (digits.length < 10) return raw || '—';
+  // Group cleanly in 4-digit chunks (e.g. 1234 5678 9012 345) for easy cabinet entry
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+}
+
 export function FriendsPage({ profile, friends }: FriendsPageProps) {
   const theme = useTheme();
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [filter, setFilter] = useState<FriendFilter>('all');
+  const [sortBy, setSortBy] = useState<FriendSort>('rating');
+  const [query, setQuery] = useState('');
+  const [snackMsg, setSnackMsg] = useState<string | null>(null);
 
-  const visibleFriends = onlyFavorites ? friends.filter((f) => f.isFavorite) : friends;
+  const pureFriendCode = (profile.friendCode || '').replace(/[^0-9]/g, '');
+  const hasFriendCode = pureFriendCode.length >= 10;
 
-  const handleCopyCode = () => {
-    navigator.clipboard?.writeText(profile.friendCode).catch(() => {});
-    setCopied(true);
+  const favoriteCount = useMemo(() => friends.filter((f) => f.isFavorite).length, [friends]);
+  const higherCount = useMemo(
+    () => friends.filter((f) => f.rating > profile.rating).length,
+    [friends, profile.rating]
+  );
+  const vsCount = useMemo(
+    () => friends.filter((f) => (f.vsWins || 0) + (f.vsLosses || 0) > 0).length,
+    [friends]
+  );
+
+  const visibleFriends = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return friends
+      .filter((f) => {
+        if (filter === 'favorites' && !f.isFavorite) return false;
+        if (filter === 'higher' && f.rating <= profile.rating) return false;
+        if (filter === 'vs' && (f.vsWins || 0) + (f.vsLosses || 0) === 0) return false;
+        if (q) {
+          const hay = `${f.name} ${f.title || ''} ${f.courseRank || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'name') return a.name.localeCompare(b.name);
+        if (sortBy === 'delta') {
+          return Math.abs(a.rating - profile.rating) - Math.abs(b.rating - profile.rating);
+        }
+        if (sortBy === 'winrate') {
+          const totA = (a.vsWins || 0) + (a.vsLosses || 0);
+          const totB = (b.vsWins || 0) + (b.vsLosses || 0);
+          const wrA = totA > 0 ? (a.vsWins || 0) / totA : -1;
+          const wrB = totB > 0 ? (b.vsWins || 0) / totB : -1;
+          return wrB - wrA || b.rating - a.rating;
+        }
+        return b.rating - a.rating;
+      });
+  }, [friends, filter, sortBy, query, profile.rating]);
+
+  const handleCopyCode = async () => {
+    if (!hasFriendCode) {
+      setSnackMsg('Friend code is not available yet — try refreshing in Live Mode.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(pureFriendCode);
+      setSnackMsg('Friend code copied to clipboard!');
+    } catch {
+      setSnackMsg(`Friend code: ${pureFriendCode}`);
+    }
+  };
+
+  const handleShareCode = async () => {
+    if (!hasFriendCode) {
+      setSnackMsg('Friend code is not available yet — try refreshing in Live Mode.');
+      return;
+    }
+    const shareText = `Add me (${profile.name} • ${profile.rating.toLocaleString()} RT) — Friend Code: ${pureFriendCode}`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${profile.name} • Friend Code`,
+          text: shareText,
+        });
+        return;
+      } catch {
+        // User cancelled or share unavailable — fall back to clipboard
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareText);
+      setSnackMsg('Shareable friend code text copied!');
+    } catch {
+      setSnackMsg(shareText);
+    }
   };
 
   return (
     <Stack spacing={3}>
-      {/* Friend Code Card */}
+      {/* Friend Code & Controls Card */}
       <Card sx={{ bgcolor: theme.m3.surfaceContainerHigh }}>
-        <CardContent sx={{ p: 2.8 }}>
+        <CardContent sx={{ p: { xs: 1.75, sm: 2.5, md: 3 } }}>
           <Stack
             direction={{ xs: 'column', md: 'row' }}
             justifyContent="space-between"
@@ -49,15 +148,18 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                Friends & Rival
+                Friends &amp; Rivals
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {friends.length} friends • {higherCount} above your rating ({profile.rating.toLocaleString()} RT)
               </Typography>
             </Box>
 
-            <Stack direction="row" spacing={1.2} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               <Box
                 sx={{
-                  px: 2,
-                  py: 0.9,
+                  px: 1.8,
+                  py: 0.8,
                   borderRadius: 999,
                   bgcolor: theme.m3.surfaceContainerLowest,
                   border: `1px solid ${theme.m3.outlineVariant}`,
@@ -67,22 +169,32 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
                   MY FRIEND CODE
                 </Typography>
                 <Typography component="span" className="mono-num" fontWeight={800}>
-                  {profile.friendCode}
+                  {formatFriendCodeDisplay(profile.friendCode)}
                 </Typography>
               </Box>
               <Button
                 variant="contained"
                 size="small"
-                startIcon={<ContentCopyRoundedIcon />}
+                disabled={!hasFriendCode}
+                startIcon={<ContentCopyRoundedIcon fontSize="small" />}
                 onClick={handleCopyCode}
               >
-                Copy Code
+                Copy
               </Button>
               <Button
                 variant="outlined"
                 size="small"
-                endIcon={<OpenInNewRoundedIcon />}
-                href="https://maimaidx-eng.com/maimai-mobile/friend/search/"
+                disabled={!hasFriendCode}
+                startIcon={<ShareRoundedIcon fontSize="small" />}
+                onClick={handleShareCode}
+              >
+                Share
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
+                href={getUpstreamUrl('/maimai-mobile/friend/search/')}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -91,26 +203,101 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
             </Stack>
           </Stack>
 
-          <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
+          {/* Search + Sort Row */}
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1.2}
+            alignItems={{ xs: 'stretch', sm: 'center' }}
+            sx={{ mt: 2 }}
+          >
+            <TextField
+              size="small"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search friends by name or title…"
+              sx={{
+                flex: 1,
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: 999,
+                  bgcolor: theme.m3.surfaceContainerLowest,
+                },
+              }}
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchRoundedIcon fontSize="small" color="action" />
+                    </InputAdornment>
+                  ),
+                  endAdornment: query ? (
+                    <InputAdornment position="end">
+                      <IconButton size="small" onClick={() => setQuery('')} aria-label="Clear friend search">
+                        <CloseRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : undefined,
+                },
+              }}
+            />
+
+            <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 200 } }}>
+              <InputLabel>Sort Friends</InputLabel>
+              <Select
+                label="Sort Friends"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as FriendSort)}
+              >
+                <MenuItem value="rating">Rating (High → Low)</MenuItem>
+                <MenuItem value="delta">Closest to Your Rating</MenuItem>
+                <MenuItem value="winrate">VS Win Rate</MenuItem>
+                <MenuItem value="name">Player Name (A–Z)</MenuItem>
+              </Select>
+            </FormControl>
+          </Stack>
+
+          {/* Filter Chips */}
+          <Stack direction="row" spacing={0.9} flexWrap="wrap" useFlexGap sx={{ mt: 1.6 }}>
             <Chip
-              label={`All Friends (${friends.length})`}
-              onClick={() => setOnlyFavorites(false)}
+              label={`All (${friends.length})`}
+              onClick={() => setFilter('all')}
               sx={{
                 borderRadius: 999,
                 fontWeight: 700,
-                bgcolor: !onlyFavorites ? theme.m3.primaryContainer : theme.m3.surfaceContainerLowest,
-                color: !onlyFavorites ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
+                bgcolor: filter === 'all' ? theme.m3.primaryContainer : theme.m3.surfaceContainerLowest,
+                color: filter === 'all' ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
               }}
             />
             <Chip
               icon={<StarRoundedIcon fontSize="small" sx={{ color: '#f59e0b !important' }} />}
-              label={`Favorites (${friends.filter((f) => f.isFavorite).length})`}
-              onClick={() => setOnlyFavorites(true)}
+              label={`Favorites (${favoriteCount})`}
+              onClick={() => setFilter('favorites')}
               sx={{
                 borderRadius: 999,
                 fontWeight: 700,
-                bgcolor: onlyFavorites ? theme.m3.primaryContainer : theme.m3.surfaceContainerLowest,
-                color: onlyFavorites ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
+                bgcolor: filter === 'favorites' ? theme.m3.primaryContainer : theme.m3.surfaceContainerLowest,
+                color: filter === 'favorites' ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
+              }}
+            />
+            <Chip
+              icon={<TrendingUpRoundedIcon fontSize="small" />}
+              label={`Higher Rating (${higherCount})`}
+              onClick={() => setFilter('higher')}
+              sx={{
+                borderRadius: 999,
+                fontWeight: 700,
+                bgcolor: filter === 'higher' ? theme.m3.primaryContainer : theme.m3.surfaceContainerLowest,
+                color: filter === 'higher' ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
+              }}
+            />
+            <Chip
+              icon={<SportsMmaRoundedIcon fontSize="small" />}
+              label={`VS Played (${vsCount})`}
+              onClick={() => setFilter('vs')}
+              sx={{
+                borderRadius: 999,
+                fontWeight: 700,
+                bgcolor: filter === 'vs' ? theme.m3.primaryContainer : theme.m3.surfaceContainerLowest,
+                color: filter === 'vs' ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
               }}
             />
           </Stack>
@@ -118,118 +305,128 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
       </Card>
 
       {/* Friends Grid */}
-      <Grid container spacing={2}>
-        {visibleFriends.map((friend) => {
-          const delta = friend.rating - profile.rating;
-          const titleStyle = getTitleRarityColors(friend.titleRarity);
-          const totalVs = (friend.vsWins || 0) + (friend.vsLosses || 0);
-          const winPct = totalVs > 0 ? ((friend.vsWins || 0) / totalVs) * 100 : 50;
+      {visibleFriends.length === 0 ? (
+        <Alert severity="info" sx={{ borderRadius: 4 }}>
+          {friends.length === 0
+            ? 'No friends found on your account yet. Use Add on NET to connect with friends!'
+            : 'No friends match your current filter or search.'}
+        </Alert>
+      ) : (
+        <Grid container spacing={2}>
+          {visibleFriends.map((friend) => {
+            const delta = friend.rating - profile.rating;
+            const titleStyle = getTitleRarityColors(friend.titleRarity);
+            const totalVs = (friend.vsWins || 0) + (friend.vsLosses || 0);
+            const winPct = totalVs > 0 ? ((friend.vsWins || 0) / totalVs) * 100 : 50;
 
-          return (
-            <Grid key={friend.id} size={{ xs: 12, md: 6 }}>
-              <Card>
-                <CardContent sx={{ p: 2.5 }}>
-                  <Stack direction="row" spacing={2} alignItems="center">
-                    <Avatar
-                      src={friend.iconUrl}
-                      alt={friend.name}
-                      sx={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 4,
-                        bgcolor: theme.m3.secondaryContainer,
-                        color: theme.m3.onSecondaryContainer,
-                        fontWeight: 800,
-                      }}
-                    >
-                      {friend.name.slice(0, 2)}
-                    </Avatar>
-
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Stack direction="row" spacing={0.8} alignItems="center">
-                        <Typography variant="subtitle1" fontWeight={800} noWrap>
-                          {friend.name}
-                        </Typography>
-                        {friend.isFavorite && (
-                          <StarRoundedIcon sx={{ fontSize: 18, color: '#f59e0b' }} />
-                        )}
-                      </Stack>
-                      <Box
+            return (
+              <Grid key={friend.id} size={{ xs: 12, md: 6 }}>
+                <Card sx={{ height: '100%' }}>
+                  <CardContent sx={{ p: { xs: 2, sm: 2.5 } }}>
+                    <Stack direction="row" spacing={1.8} alignItems="center">
+                      <Avatar
+                        src={friend.iconUrl}
+                        alt={friend.name}
                         sx={{
-                          display: 'inline-flex',
-                          px: 1,
-                          py: 0.15,
-                          mt: 0.4,
-                          borderRadius: 999,
-                          background: titleStyle.bg,
-                          border: `1px solid ${titleStyle.border}`,
-                        }}
-                      >
-                        <Typography variant="caption" fontWeight={700} noWrap>
-                          {friend.title}
-                        </Typography>
-                      </Box>
-                    </Box>
-
-                    <Stack alignItems="flex-end" spacing={0.6}>
-                      <RatingPlate rating={friend.rating} size="small" />
-                      <Chip
-                        size="small"
-                        className="mono-num"
-                        label={delta >= 0 ? `+${delta} vs you` : `${delta} vs you`}
-                        sx={{
-                          height: 20,
-                          fontSize: '0.68rem',
+                          width: 54,
+                          height: 54,
+                          borderRadius: 4,
+                          bgcolor: theme.m3.secondaryContainer,
+                          color: theme.m3.onSecondaryContainer,
                           fontWeight: 800,
-                          bgcolor:
-                            delta >= 0
-                              ? 'rgba(244, 63, 94, 0.14)'
-                              : 'rgba(22, 163, 74, 0.14)',
-                          color: delta >= 0 ? '#f43f5e' : 'success.main',
-                        }}
-                      />
-                    </Stack>
-                  </Stack>
-
-                  {totalVs > 0 && (
-                    <Box sx={{ mt: 2 }}>
-                      <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.4 }}>
-                        <Typography variant="caption" fontWeight={700} color="success.main">
-                          YOU WIN {friend.vsWins}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {friend.courseRank} • {friend.lastLogin}
-                        </Typography>
-                        <Typography variant="caption" fontWeight={700} sx={{ color: '#f43f5e' }}>
-                          {friend.vsLosses} LOSS
-                        </Typography>
-                      </Stack>
-                      <Box
-                        sx={{
-                          height: 6,
-                          borderRadius: 999,
-                          overflow: 'hidden',
-                          display: 'flex',
-                          bgcolor: theme.m3.surfaceContainerHighest,
+                          flexShrink: 0,
                         }}
                       >
-                        <Box sx={{ width: `${winPct}%`, bgcolor: '#16a34a' }} />
-                        <Box sx={{ flex: 1, bgcolor: '#f43f5e' }} />
+                        {friend.name.slice(0, 2)}
+                      </Avatar>
+
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Stack direction="row" spacing={0.8} alignItems="center">
+                          <Typography variant="subtitle1" fontWeight={800} noWrap>
+                            {friend.name}
+                          </Typography>
+                          {friend.isFavorite && (
+                            <StarRoundedIcon sx={{ fontSize: 18, color: '#f59e0b', flexShrink: 0 }} />
+                          )}
+                        </Stack>
+                        <Box
+                          sx={{
+                            display: 'inline-flex',
+                            maxWidth: '100%',
+                            px: 1,
+                            py: 0.15,
+                            mt: 0.4,
+                            borderRadius: 999,
+                            background: titleStyle.bg,
+                            border: `1px solid ${titleStyle.border}`,
+                          }}
+                        >
+                          <Typography variant="caption" fontWeight={700} noWrap>
+                            {friend.title}
+                          </Typography>
+                        </Box>
                       </Box>
-                    </Box>
-                  )}
-                </CardContent>
-              </Card>
-            </Grid>
-          );
-        })}
-      </Grid>
+
+                      <Stack alignItems="flex-end" spacing={0.6} sx={{ flexShrink: 0 }}>
+                        <RatingPlate rating={friend.rating} size="small" />
+                        <Chip
+                          size="small"
+                          className="mono-num"
+                          label={delta >= 0 ? `+${delta} vs you` : `${delta} vs you`}
+                          sx={{
+                            height: 20,
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            bgcolor:
+                              delta >= 0
+                                ? 'rgba(244, 63, 94, 0.14)'
+                                : 'rgba(22, 163, 74, 0.14)',
+                            color: delta >= 0 ? '#f43f5e' : 'success.main',
+                          }}
+                        />
+                      </Stack>
+                    </Stack>
+
+                    {totalVs > 0 && (
+                      <Box sx={{ mt: 2 }}>
+                        <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.4 }}>
+                          <Typography variant="caption" fontWeight={700} color="success.main">
+                            YOU WIN {friend.vsWins}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {friend.courseRank} • {friend.lastLogin}
+                          </Typography>
+                          <Typography variant="caption" fontWeight={700} sx={{ color: '#f43f5e' }}>
+                            {friend.vsLosses} LOSS
+                          </Typography>
+                        </Stack>
+                        <Box
+                          sx={{
+                            height: 6,
+                            borderRadius: 999,
+                            overflow: 'hidden',
+                            display: 'flex',
+                            bgcolor: theme.m3.surfaceContainerHighest,
+                          }}
+                        >
+                          <Box sx={{ width: `${winPct}%`, bgcolor: '#16a34a' }} />
+                          <Box sx={{ flex: 1, bgcolor: '#f43f5e' }} />
+                        </Box>
+                      </Box>
+                    )}
+                  </CardContent>
+                </Card>
+              </Grid>
+            );
+          })}
+        </Grid>
+      )}
 
       <Snackbar
-        open={copied}
+        open={Boolean(snackMsg)}
         autoHideDuration={2400}
-        onClose={() => setCopied(false)}
-        message="Friend code copied to clipboard!"
+        onClose={() => setSnackMsg(null)}
+        message={snackMsg || ''}
       />
     </Stack>
   );

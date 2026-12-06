@@ -46,6 +46,18 @@ import {
   type UpdateReleaseInfo,
 } from './native/appUpdater';
 import {
+  clearLiveSnapshot,
+  formatRelativeSyncTime,
+  loadLiveSnapshot,
+  saveLiveSnapshotPatch,
+} from './utils/offlineCache';
+import {
+  clearProgressHistory,
+  loadProgressHistory,
+  recordProgressSnapshot,
+  type PlayerProgressData,
+} from './utils/progressHistory';
+import {
   CIRCLE_SUBTAB_PATH,
   EVENTS_SUBTAB_PATH,
   parseMaimaiPathname,
@@ -204,6 +216,15 @@ export function App() {
   const [updateRelease, setUpdateRelease] = useState<UpdateReleaseInfo | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [offlineBanner, setOfflineBanner] = useState<{
+    savedAt: string;
+    reason?: string;
+  } | null>(null);
+  const [progressHistory, setProgressHistory] = useState<PlayerProgressData>({
+    playerName: 'PLAYER',
+    snapshots: [],
+    gains: [],
+  });
 
   const handleCheckForUpdates = useCallback(async () => {
     setCheckingUpdate(true);
@@ -333,14 +354,24 @@ export function App() {
         const res = await maimaiApi.getRating();
         setRating(res);
         loadedSectionsRef.current.add('rating');
+        if (res.totalRating > 0 && profile?.source === 'live') {
+          void saveLiveSnapshotPatch({ rating: res });
+          setProgressHistory(recordProgressSnapshot(profile, res));
+        }
       } else if (targetSection === 'songs') {
         const res = await maimaiApi.getSongs('all');
         setSongs(res.songs);
         loadedSectionsRef.current.add('songs');
+        if (res.source === 'live' && res.songs.length > 0) {
+          void saveLiveSnapshotPatch({ songs: res.songs });
+        }
       } else if (targetSection === 'records') {
         const res = await maimaiApi.getRecords();
         setRecords(res.records);
         loadedSectionsRef.current.add('records');
+        if (res.source === 'live' && res.records.length > 0) {
+          void saveLiveSnapshotPatch({ records: res.records });
+        }
       } else if (targetSection === 'album') {
         const res = await maimaiApi.getAlbum();
         setAlbum(res);
@@ -349,6 +380,9 @@ export function App() {
         const res = await maimaiApi.getEvents();
         setEvents(res);
         loadedSectionsRef.current.add('events');
+        if (res.source === 'live') {
+          void saveLiveSnapshotPatch({ events: res });
+        }
       } else if (targetSection === 'shop') {
         const res = await maimaiApi.getShop();
         setShop(res);
@@ -361,6 +395,9 @@ export function App() {
         const res = await maimaiApi.getFriends();
         setFriends(res.friends);
         loadedSectionsRef.current.add('friends');
+        if (res.source === 'live') {
+          void saveLiveSnapshotPatch({ friends: res.friends });
+        }
       } else if (targetSection === 'collections') {
         const res = await maimaiApi.getCollections();
         setCollections(res.collections);
@@ -374,7 +411,7 @@ export function App() {
         setRoutes(routesRes.routes);
         loadedSectionsRef.current.add('options');
       }
-    } catch (err) {
+      } catch (err) {
       if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
         setIsLive(false);
         resetPrivateState();
@@ -384,7 +421,7 @@ export function App() {
         });
       }
     }
-  }, [resetPrivateState]);
+  }, [resetPrivateState, profile]);
 
   // Load ONLY the core profile + active tab on startup/refresh (never blasts SEGA with 10+ simultaneous tabs)
   const loadCoreData = useCallback(
@@ -427,6 +464,7 @@ export function App() {
         if (!profileRes || typeof profileRes.name !== 'string') {
           throw new Error('BACKEND_NOT_CONFIGURED');
         }
+        setOfflineBanner(null);
         setProfile(profileRes);
 
         // On Overview, load only Rating + Recent (paced); for any other initial tab, load just that tab!
@@ -436,16 +474,41 @@ export function App() {
           maimaiApi.getRoutes(),
         ]);
 
-        if (ratingSettled.status === 'fulfilled' && Array.isArray(ratingSettled.value?.newSongs)) {
-          setRating(ratingSettled.value);
+        const nextRating =
+          ratingSettled.status === 'fulfilled' && Array.isArray(ratingSettled.value?.newSongs)
+            ? ratingSettled.value
+            : null;
+        const nextRecords =
+          recordsSettled.status === 'fulfilled' && Array.isArray(recordsSettled.value?.records)
+            ? recordsSettled.value.records
+            : null;
+
+        if (nextRating) {
+          setRating(nextRating);
           loadedSectionsRef.current.add('rating');
         }
-        if (recordsSettled.status === 'fulfilled' && Array.isArray(recordsSettled.value?.records)) {
-          setRecords(recordsSettled.value.records);
+        if (nextRecords) {
+          setRecords(nextRecords);
           loadedSectionsRef.current.add('records');
         }
         if (routesSettled.status === 'fulfilled' && Array.isArray(routesSettled.value?.routes)) {
           setRoutes(routesSettled.value.routes);
+        }
+
+        if (profileRes.source === 'live') {
+          void saveLiveSnapshotPatch({
+            serverId: srvState.activeServerId,
+            profile: profileRes,
+            ...(nextRating ? { rating: nextRating } : {}),
+            ...(nextRecords ? { records: nextRecords } : {}),
+          });
+          if (nextRating) {
+            setProgressHistory(recordProgressSnapshot(profileRes, nextRating));
+          } else {
+            setProgressHistory(loadProgressHistory(profileRes.name));
+          }
+        } else {
+          setProgressHistory(loadProgressHistory(profileRes.name));
         }
 
         if (
@@ -473,10 +536,39 @@ export function App() {
           setProfile(null);
           setRating(null);
         } else {
-          setToast({
-            message: msg ? `Unable to sync: ${msg}` : 'Unable to sync with local backend.',
-            severity: 'warning',
-          });
+          // Automatically fall back to last synced Live snapshot if available (offline / SEGA maintenance)
+          const cached = await loadLiveSnapshot();
+          if (cached?.profile && cached?.rating) {
+            setProfile(cached.profile);
+            setRating(cached.rating);
+            if (cached.records) {
+              setRecords(cached.records);
+              loadedSectionsRef.current.add('records');
+            }
+            if (cached.songs) {
+              setSongs(cached.songs);
+              loadedSectionsRef.current.add('songs');
+            }
+            if (cached.friends) {
+              setFriends(cached.friends);
+              loadedSectionsRef.current.add('friends');
+            }
+            if (cached.events) {
+              setEvents(cached.events);
+              loadedSectionsRef.current.add('events');
+            }
+            loadedSectionsRef.current.add('rating');
+            setProgressHistory(loadProgressHistory(cached.profile.name));
+            setOfflineBanner({
+              savedAt: cached.savedAt,
+              reason: msg || 'No network connection or upstream maintenance',
+            });
+          } else {
+            setToast({
+              message: msg ? `Unable to sync: ${msg}` : 'Unable to sync with local backend.',
+              severity: 'warning',
+            });
+          }
         }
       } finally {
         setLoading(false);
@@ -824,11 +916,31 @@ export function App() {
               },
             }}
           >
+            {offlineBanner && (
+              <Alert
+                severity="info"
+                sx={{ mb: 2.5, borderRadius: 4 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    disabled={refreshing}
+                    onClick={() => loadCoreData(true)}
+                  >
+                    {refreshing ? 'Retrying…' : 'Retry Sync'}
+                  </Button>
+                }
+              >
+                <strong>Offline Cache</strong> • Showing your last synced Live data (saved{' '}
+                {formatRelativeSyncTime(offlineBanner.savedAt)}).
+              </Alert>
+            )}
             {section === 'overview' && (
               <OverviewPage
                 profile={profile}
                 rating={rating}
                 records={records}
+                progressHistory={progressHistory}
                 onNavigate={handleChangeSection}
                 onInspect={setInspectItem}
                 onOpenConnect={() => setConnectOpen(true)}
@@ -839,6 +951,12 @@ export function App() {
                 profile={profile}
                 rating={rating}
                 allSongs={songs}
+                progressHistory={progressHistory}
+                onClearProgressHistory={() => {
+                  clearProgressHistory(profile.name);
+                  setProgressHistory(loadProgressHistory(profile.name));
+                  setToast({ message: 'Cleared local progress history.', severity: 'info' });
+                }}
                 onInspect={setInspectItem}
               />
             )}
@@ -941,6 +1059,8 @@ export function App() {
         }}
         onDisconnected={async () => {
           setIsLive(false);
+          setOfflineBanner(null);
+          await clearLiveSnapshot();
           resetPrivateState();
           await loadCoreData(false);
           setToast({ message: 'Disconnected. Returned to Demo Sandbox mode.', severity: 'info' });

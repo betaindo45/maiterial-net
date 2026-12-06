@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Button,
   Card,
   CardContent,
   Chip,
@@ -48,6 +49,8 @@ interface SongsPageProps {
 
 type SortKey = 'rating' | 'achievement' | 'level' | 'dxPct' | 'title';
 
+const PAGE_SIZE = 60;
+
 const DIFFS: Array<'All' | Difficulty> = [
   'All',
   'Basic',
@@ -56,6 +59,166 @@ const DIFFS: Array<'All' | Difficulty> = [
   'Master',
   'Re:MASTER',
 ];
+
+const SongTableRow = memo(function SongTableRow({
+  song,
+  onInspect,
+  primaryContainer,
+  onPrimaryContainer,
+}: {
+  song: SongScore;
+  onInspect: (item: InspectableItem) => void;
+  primaryContainer: string;
+  onPrimaryContainer: string;
+}) {
+  const dxPct = song.dxScoreMax ? ((song.dxScore / song.dxScoreMax) * 100).toFixed(1) : '—';
+  return (
+    <TableRow
+      hover
+      onClick={() => onInspect({ kind: 'song', data: song })}
+      sx={{ cursor: 'pointer', contentVisibility: 'auto', containIntrinsicSize: '64px' }}
+    >
+      <TableCell sx={{ py: 1.3 }}>
+        <Stack direction="row" spacing={1.4} alignItems="center">
+          <SongArtThumb
+            title={song.title}
+            difficulty={song.difficulty}
+            jacketUrl={song.jacketUrl}
+            size={40}
+          />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="subtitle2" fontWeight={700} noWrap sx={{ maxWidth: 260 }}>
+              {song.title}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" noWrap display="block">
+              {song.artist ? `${song.artist}` : song.genre}
+              {song.bpm ? ` • ${song.bpm} BPM` : ''}
+              {song.version ? ` • ${song.version}` : ''}
+            </Typography>
+          </Box>
+        </Stack>
+      </TableCell>
+      <TableCell>
+        <Stack direction="row" spacing={0.7} alignItems="center">
+          <DifficultyPill difficulty={song.difficulty} level={song.level} />
+          <ChartTypeBadge chartType={song.chartType} />
+        </Stack>
+      </TableCell>
+      <TableCell align="right">
+        <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
+          {song.achievement.toFixed(4)}%
+        </Typography>
+      </TableCell>
+      <TableCell>
+        <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+      </TableCell>
+      <TableCell align="right">
+        <Typography variant="caption" className="mono-num" fontWeight={700} display="block">
+          {song.dxScore.toLocaleString()}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" className="mono-num">
+          {dxPct}%
+        </Typography>
+      </TableCell>
+      <TableCell align="right">
+        <Chip
+          size="small"
+          label={song.rating}
+          className="mono-num"
+          sx={{
+            fontWeight: 800,
+            bgcolor: primaryContainer,
+            color: onPrimaryContainer,
+          }}
+        />
+      </TableCell>
+    </TableRow>
+  );
+});
+
+const SongGridCard = memo(function SongGridCard({
+  song,
+  onInspect,
+  primaryMain,
+  primaryContainer,
+  onPrimaryContainer,
+  outlineVariant,
+}: {
+  song: SongScore;
+  onInspect: (item: InspectableItem) => void;
+  primaryMain: string;
+  primaryContainer: string;
+  onPrimaryContainer: string;
+  outlineVariant: string;
+}) {
+  return (
+    <Grid size={{ xs: 12, sm: 6, lg: 4 }}>
+      <Card
+        role="button"
+        tabIndex={0}
+        onClick={() => onInspect({ kind: 'song', data: song })}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') onInspect({ kind: 'song', data: song });
+        }}
+        sx={{
+          height: '100%',
+          cursor: 'pointer',
+          contentVisibility: 'auto',
+          containIntrinsicSize: '156px',
+          '&:hover': { borderColor: primaryMain },
+        }}
+      >
+        <CardContent sx={{ p: 2 }}>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <SongArtThumb
+              title={song.title}
+              difficulty={song.difficulty}
+              jacketUrl={song.jacketUrl}
+              size={50}
+            />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="subtitle2" fontWeight={800} noWrap>
+                {song.title}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap display="block">
+                {song.artist || song.genre}
+                {song.bpm ? ` • ${song.bpm} BPM` : ''}
+              </Typography>
+              <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6 }}>
+                <DifficultyPill difficulty={song.difficulty} level={song.level} />
+                <ChartTypeBadge chartType={song.chartType} />
+              </Stack>
+            </Box>
+            <IconButton size="small" sx={{ pointerEvents: 'none' }}>
+              <Chip
+                size="small"
+                label={song.rating}
+                className="mono-num"
+                sx={{
+                  fontWeight: 800,
+                  bgcolor: primaryContainer,
+                  color: onPrimaryContainer,
+                }}
+              />
+            </IconButton>
+          </Stack>
+
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            sx={{ mt: 1.5, pt: 1.2, borderTop: `1px solid ${outlineVariant}44` }}
+          >
+            <Typography variant="subtitle1" className="mono-num" fontWeight={800}>
+              {song.achievement.toFixed(4)}%
+            </Typography>
+            <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+          </Stack>
+        </CardContent>
+      </Card>
+    </Grid>
+  );
+});
 
 export function SongsPage({
   songs,
@@ -71,6 +234,20 @@ export function SongsPage({
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortKey>('rating');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  const deferredQuery = useDeferredValue(searchQuery);
+
+  // Precompute lowercase search haystacks once whenever songs array changes
+  const indexedSongs = useMemo(
+    () =>
+      songs.map((s) => ({
+        song: s,
+        hay: `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.difficulty}`.toLowerCase(),
+      })),
+    [songs]
+  );
 
   const genres = useMemo(() => {
     const set = new Set(songs.map((s) => s.genre).filter(Boolean));
@@ -78,43 +255,71 @@ export function SongsPage({
   }, [songs]);
 
   const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return songs
-      .filter((s) => {
-        if (diffFilter !== 'All' && s.difficulty !== diffFilter) return false;
-        if (chartType !== 'ALL' && s.chartType !== chartType) return false;
-        if (minLevel > 0 && s.levelValue < minLevel) return false;
-        if (genreFilter !== 'all' && s.genre !== genreFilter) return false;
-        if (medalFilter === 'sss+' && s.rank !== 'SSS+') return false;
-        if (medalFilter === 'under-sss' && s.achievement >= 100.0) return false;
-        if (medalFilter === 'ap' && s.fc !== 'AP' && s.fc !== 'AP+') return false;
-        if (medalFilter === 'fc' && !s.fc) return false;
-        if (medalFilter === 'no-fc' && s.fc) return false;
-        if (q) {
-          const hay = `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.difficulty}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+    const q = deferredQuery.trim().toLowerCase();
+    const out: SongScore[] = [];
+    for (let i = 0; i < indexedSongs.length; i++) {
+      const { song: s, hay } = indexedSongs[i];
+      if (diffFilter !== 'All' && s.difficulty !== diffFilter) continue;
+      if (chartType !== 'ALL' && s.chartType !== chartType) continue;
+      if (minLevel > 0 && s.levelValue < minLevel) continue;
+      if (genreFilter !== 'all' && s.genre !== genreFilter) continue;
+      if (medalFilter === 'sss+' && s.rank !== 'SSS+') continue;
+      if (medalFilter === 'under-sss' && s.achievement >= 100.0) continue;
+      if (medalFilter === 'ap' && s.fc !== 'AP' && s.fc !== 'AP+') continue;
+      if (medalFilter === 'fc' && !s.fc) continue;
+      if (medalFilter === 'no-fc' && s.fc) continue;
+      if (q && !hay.includes(q)) continue;
+      out.push(s);
+    }
+    return out.sort((a, b) => {
+      switch (sortBy) {
+        case 'achievement':
+          return b.achievement - a.achievement;
+        case 'level':
+          return b.levelValue - a.levelValue || b.achievement - a.achievement;
+        case 'dxPct': {
+          const pctA = a.dxScoreMax ? a.dxScore / a.dxScoreMax : 0;
+          const pctB = b.dxScoreMax ? b.dxScore / b.dxScoreMax : 0;
+          return pctB - pctA;
         }
-        return true;
-      })
-      .sort((a, b) => {
-        switch (sortBy) {
-          case 'achievement':
-            return b.achievement - a.achievement;
-          case 'level':
-            return b.levelValue - a.levelValue || b.achievement - a.achievement;
-          case 'dxPct': {
-            const pctA = a.dxScoreMax ? a.dxScore / a.dxScoreMax : 0;
-            const pctB = b.dxScoreMax ? b.dxScore / b.dxScoreMax : 0;
-            return pctB - pctA;
-          }
-          case 'title':
-            return a.title.localeCompare(b.title);
-          case 'rating':
-          default:
-            return b.rating - a.rating || b.achievement - a.achievement;
+        case 'title':
+          return a.title.localeCompare(b.title);
+        case 'rating':
+        default:
+          return b.rating - a.rating || b.achievement - a.achievement;
+      }
+    });
+  }, [indexedSongs, deferredQuery, diffFilter, chartType, minLevel, genreFilter, medalFilter, sortBy]);
+
+  // Reset progressive render window whenever filters or sort change
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [deferredQuery, diffFilter, chartType, minLevel, genreFilter, medalFilter, sortBy, viewMode]);
+
+  const loadMore = useCallback(() => {
+    setVisibleCount((prev) => Math.min(filtered.length, prev + PAGE_SIZE));
+  }, [filtered.length]);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || visibleCount >= filtered.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          loadMore();
         }
-      });
-  }, [songs, searchQuery, diffFilter, chartType, minLevel, genreFilter, medalFilter, sortBy]);
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visibleCount, filtered.length, loadMore]);
+
+  const visibleSongs = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleCount < filtered.length;
 
   return (
     <Stack spacing={2.5}>
@@ -356,156 +561,55 @@ export function SongsPage({
                 </TableRow>
               </TableHead>
               <TableBody>
-                {filtered.map((song) => {
-                  const dxPct = song.dxScoreMax
-                    ? ((song.dxScore / song.dxScoreMax) * 100).toFixed(1)
-                    : '—';
-                  return (
-                    <TableRow
-                      key={song.id}
-                      hover
-                      onClick={() => onInspect({ kind: 'song', data: song })}
-                      sx={{ cursor: 'pointer' }}
-                    >
-                      <TableCell sx={{ py: 1.3 }}>
-                        <Stack direction="row" spacing={1.4} alignItems="center">
-                          <SongArtThumb
-                            title={song.title}
-                            difficulty={song.difficulty}
-                            jacketUrl={song.jacketUrl}
-                            size={40}
-                          />
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography variant="subtitle2" fontWeight={700} noWrap sx={{ maxWidth: 260 }}>
-                              {song.title}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" noWrap display="block">
-                              {song.artist ? `${song.artist}` : song.genre}
-                              {song.bpm ? ` • ${song.bpm} BPM` : ''}
-                              {song.version ? ` • ${song.version}` : ''}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                      </TableCell>
-                      <TableCell>
-                        <Stack direction="row" spacing={0.7} alignItems="center">
-                          <DifficultyPill difficulty={song.difficulty} level={song.level} />
-                          <ChartTypeBadge chartType={song.chartType} />
-                        </Stack>
-                      </TableCell>
-                      <TableCell align="right">
-                        <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
-                          {song.achievement.toFixed(4)}%
-                        </Typography>
-                      </TableCell>
-                      <TableCell>
-                        <ScoreBadges
-                          rank={song.rank}
-                          fc={song.fc}
-                          fs={song.fs}
-                          dxStars={song.dxStars}
-                        />
-                      </TableCell>
-                      <TableCell align="right">
-                        <Typography variant="caption" className="mono-num" fontWeight={700} display="block">
-                          {song.dxScore.toLocaleString()}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" className="mono-num">
-                          {dxPct}%
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="right">
-                        <Chip
-                          size="small"
-                          label={song.rating}
-                          className="mono-num"
-                          sx={{
-                            fontWeight: 800,
-                            bgcolor: theme.m3.primaryContainer,
-                            color: theme.m3.onPrimaryContainer,
-                          }}
-                        />
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                {visibleSongs.map((song) => (
+                  <SongTableRow
+                    key={song.id}
+                    song={song}
+                    onInspect={onInspect}
+                    primaryContainer={theme.m3.primaryContainer}
+                    onPrimaryContainer={theme.m3.onPrimaryContainer}
+                  />
+                ))}
               </TableBody>
             </Table>
           </TableContainer>
         </Card>
       ) : (
         <Grid container spacing={2}>
-          {filtered.map((song) => (
-            <Grid key={song.id} size={{ xs: 12, sm: 6, lg: 4 }}>
-              <Card
-                role="button"
-                tabIndex={0}
-                onClick={() => onInspect({ kind: 'song', data: song })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') onInspect({ kind: 'song', data: song });
-                }}
-                sx={{
-                  height: '100%',
-                  cursor: 'pointer',
-                  '&:hover': { borderColor: theme.palette.primary.main },
-                }}
-              >
-                <CardContent sx={{ p: 2 }}>
-                  <Stack direction="row" spacing={1.5} alignItems="center">
-                    <SongArtThumb
-                      title={song.title}
-                      difficulty={song.difficulty}
-                      jacketUrl={song.jacketUrl}
-                      size={50}
-                    />
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography variant="subtitle2" fontWeight={800} noWrap>
-                        {song.title}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" noWrap display="block">
-                        {song.artist || song.genre}
-                        {song.bpm ? ` • ${song.bpm} BPM` : ''}
-                      </Typography>
-                      <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6 }}>
-                        <DifficultyPill difficulty={song.difficulty} level={song.level} />
-                        <ChartTypeBadge chartType={song.chartType} />
-                      </Stack>
-                    </Box>
-                    <IconButton size="small" sx={{ pointerEvents: 'none' }}>
-                      <Chip
-                        size="small"
-                        label={song.rating}
-                        className="mono-num"
-                        sx={{
-                          fontWeight: 800,
-                          bgcolor: theme.m3.primaryContainer,
-                          color: theme.m3.onPrimaryContainer,
-                        }}
-                      />
-                    </IconButton>
-                  </Stack>
-
-                  <Stack
-                    direction="row"
-                    justifyContent="space-between"
-                    alignItems="center"
-                    sx={{ mt: 1.5, pt: 1.2, borderTop: `1px solid ${theme.m3.outlineVariant}44` }}
-                  >
-                    <Typography variant="subtitle1" className="mono-num" fontWeight={800}>
-                      {song.achievement.toFixed(4)}%
-                    </Typography>
-                    <ScoreBadges
-                      rank={song.rank}
-                      fc={song.fc}
-                      fs={song.fs}
-                      dxStars={song.dxStars}
-                    />
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
+          {visibleSongs.map((song) => (
+            <SongGridCard
+              key={song.id}
+              song={song}
+              onInspect={onInspect}
+              primaryMain={theme.palette.primary.main}
+              primaryContainer={theme.m3.primaryContainer}
+              onPrimaryContainer={theme.m3.onPrimaryContainer}
+              outlineVariant={theme.m3.outlineVariant}
+            />
           ))}
         </Grid>
+      )}
+
+      {filtered.length > 0 && (
+        <Box
+          ref={loadMoreRef}
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 1,
+            py: 1.5,
+          }}
+        >
+          <Typography variant="caption" className="mono-num" color="text.secondary">
+            Showing {visibleSongs.length.toLocaleString()} of {filtered.length.toLocaleString()} charts
+          </Typography>
+          {hasMore && (
+            <Button size="small" variant="outlined" onClick={loadMore}>
+              Load More (+{Math.min(PAGE_SIZE, filtered.length - visibleSongs.length)})
+            </Button>
+          )}
+        </Box>
       )}
     </Stack>
   );

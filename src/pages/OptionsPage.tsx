@@ -35,6 +35,7 @@ import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import SystemUpdateRoundedIcon from '@mui/icons-material/SystemUpdateRounded';
+import GitHubIcon from '@mui/icons-material/GitHub';
 import type {
   FavoriteSongItem,
   GameOptionItem,
@@ -536,43 +537,63 @@ export function OptionsPage({
             </Card>
           </Grid>
 
-          {isNativeApp() && onCheckForUpdates && (
-            <Grid size={{ xs: 12 }}>
-              <Card>
-                <CardContent sx={{ p: 2.8 }}>
-                  <Stack
-                    direction={{ xs: 'column', sm: 'row' }}
-                    justifyContent="space-between"
-                    alignItems={{ xs: 'flex-start', sm: 'center' }}
-                    spacing={2}
-                  >
-                    <Box>
-                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.4 }}>
-                        <SystemUpdateRoundedIcon color="primary" fontSize="small" />
-                        <Typography variant="h6" fontWeight={800}>
-                          App Updates (GitHub Releases)
-                        </Typography>
-                      </Stack>
-                      <Typography variant="body2" color="text.secondary">
-                        Installed version:{' '}
-                        <strong className="mono-num">v{appVersion || '1.0.0'}</strong> • Checks{' '}
-                        <code>betaindo45/maiterial-net</code> releases for new Android APK updates.
+          <Grid size={{ xs: 12 }}>
+            <Card>
+              <CardContent sx={{ p: 2.8 }}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  justifyContent="space-between"
+                  alignItems={{ xs: 'flex-start', sm: 'center' }}
+                  spacing={2}
+                >
+                  <Box>
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.4 }}>
+                      <GitHubIcon color="primary" fontSize="small" />
+                      <Typography variant="h6" fontWeight={800}>
+                        Maiterial Net • App Info &amp; Updates
                       </Typography>
-                    </Box>
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary">
+                      {isNativeApp() ? (
+                        <>
+                          Installed version:{' '}
+                          <strong className="mono-num">v{appVersion || '1.0.0'}</strong> • Open-source
+                          project on <code>betaindo45/maiterial-net</code>.
+                        </>
+                      ) : (
+                        <>
+                          Open-source Material You UI wrapper hosted at{' '}
+                          <code>github.com/betaindo45/maiterial-net</code>.
+                        </>
+                      )}
+                    </Typography>
+                  </Box>
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
+                    {isNativeApp() && onCheckForUpdates && (
+                      <Button
+                        variant="contained"
+                        startIcon={<SystemUpdateRoundedIcon />}
+                        disabled={checkingUpdate}
+                        onClick={onCheckForUpdates}
+                      >
+                        {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+                      </Button>
+                    )}
                     <Button
-                      variant="contained"
-                      startIcon={<SystemUpdateRoundedIcon />}
-                      disabled={checkingUpdate}
-                      onClick={onCheckForUpdates}
-                      sx={{ flexShrink: 0 }}
+                      variant="outlined"
+                      startIcon={<GitHubIcon />}
+                      endIcon={<OpenInNewRoundedIcon fontSize="small" />}
+                      href="https://github.com/betaindo45/maiterial-net"
+                      target="_blank"
+                      rel="noopener noreferrer"
                     >
-                      {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+                      GitHub Repo
                     </Button>
                   </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-          )}
+                </Stack>
+              </CardContent>
+            </Card>
+          </Grid>
 
           <Grid size={{ xs: 12 }}>
             <Card>
