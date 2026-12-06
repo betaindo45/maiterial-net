@@ -109,7 +109,9 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
           bgcolor: theme.m3.surfaceContainerLow,
           borderTopLeftRadius: { xs: 0, sm: '28px' },
           borderBottomLeftRadius: { xs: 0, sm: '28px' },
-          p: 3,
+          px: { xs: 2, sm: 3 },
+          pt: { xs: 'calc(env(safe-area-inset-top, 0px) + 16px)', sm: 3 },
+          pb: { xs: 'calc(env(safe-area-inset-bottom, 0px) + 24px)', sm: 3 },
         },
       }}
     >

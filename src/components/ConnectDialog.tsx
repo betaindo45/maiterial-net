@@ -154,24 +154,49 @@ export function ConnectDialog({
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ pb: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Box>
-          <Typography variant="h6" fontWeight={800}>
+      <DialogTitle
+        sx={{
+          px: { xs: 2, sm: 3 },
+          pt: { xs: 2, sm: 2.5 },
+          pb: 1.25,
+          display: 'flex',
+          alignItems: 'flex-start',
+          justifyContent: 'space-between',
+          gap: 1,
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            variant="h6"
+            fontWeight={800}
+            sx={{ fontSize: { xs: '1.12rem', sm: '1.25rem' }, lineHeight: 1.25 }}
+          >
             Connect to Maiterial Net
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Direct local proxy — credentials are never stored on disk, with automatic `clal` session renewal
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            display="block"
+            sx={{ mt: 0.4, lineHeight: 1.4 }}
+          >
+            Credentials stay in memory only — never written to disk, with automatic <code>clal</code>{' '}
+            session renewal.
           </Typography>
         </Box>
-        <IconButton onClick={onClose} aria-label="Close connect dialog">
-          <CloseRoundedIcon />
+        <IconButton
+          size="small"
+          onClick={onClose}
+          aria-label="Close connect dialog"
+          sx={{ mt: -0.25, mr: -0.5, flexShrink: 0 }}
+        >
+          <CloseRoundedIcon fontSize="small" />
         </IconButton>
       </DialogTitle>
 
-      <Box sx={{ px: 3 }}>
+      <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1, pb: 0.5 }}>
         {/* Target Server Picker */}
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
-          <FormControl size="small" fullWidth>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
+          <FormControl size="small" sx={{ flex: 1, minWidth: 0 }}>
             <InputLabel>Target Server</InputLabel>
             <Select
               label="Target Server"
@@ -186,10 +211,17 @@ export function ConnectDialog({
             </Select>
           </FormControl>
           <Chip
-            label={autoSwitch ? 'Auto-Switch: ON' : 'Auto-Switch: OFF'}
+            size="small"
+            label={autoSwitch ? 'Auto: ON' : 'Auto: OFF'}
             onClick={() => setAutoSwitch((v) => !v)}
             color={autoSwitch ? 'primary' : 'default'}
-            sx={{ fontWeight: 700, borderRadius: 999, flexShrink: 0 }}
+            sx={{
+              fontWeight: 700,
+              borderRadius: 999,
+              flexShrink: 0,
+              height: 36,
+              px: 0.5,
+            }}
           />
         </Stack>
 
@@ -203,12 +235,16 @@ export function ConnectDialog({
           sx={{
             bgcolor: theme.m3.surfaceContainerLow,
             borderRadius: 999,
-            p: 0.5,
-            minHeight: 42,
+            p: 0.45,
+            minHeight: 40,
             '& .MuiTabs-indicator': { display: 'none' },
             '& .MuiTab-root': {
               borderRadius: 999,
               minHeight: 36,
+              py: 0.6,
+              px: { xs: 1, sm: 2 },
+              fontSize: { xs: '0.8rem', sm: '0.875rem' },
+              whiteSpace: 'nowrap',
               zIndex: 1,
               '&.Mui-selected': {
                 bgcolor: theme.m3.primaryContainer,
@@ -217,16 +253,16 @@ export function ConnectDialog({
             },
           }}
         >
-          <Tab icon={<LockRoundedIcon fontSize="small" />} iconPosition="start" label="SEGA ID Login" />
+          <Tab icon={<LockRoundedIcon sx={{ fontSize: 17 }} />} iconPosition="start" label="SEGA ID" />
           <Tab
-            icon={<CookieRoundedIcon fontSize="small" />}
+            icon={<CookieRoundedIcon sx={{ fontSize: 17 }} />}
             iconPosition="start"
-            label="Session Cookie (SNS / DevTools)"
+            label="Session Cookie"
           />
         </Tabs>
       </Box>
 
-      <DialogContent sx={{ pt: 2.5 }}>
+      <DialogContent sx={{ px: { xs: 2, sm: 3 }, pt: 2, pb: 2 }}>
         {error && (
           <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>
             {error}
@@ -287,21 +323,24 @@ export function ConnectDialog({
 
               <Box
                 sx={{
-                  p: 2,
-                  borderRadius: 4,
+                  p: { xs: 1.5, sm: 2 },
+                  borderRadius: 3.5,
                   bgcolor: theme.m3.surfaceContainerLow,
                   border: `1px solid ${theme.m3.outlineVariant}88`,
                 }}
               >
                 <FormControlLabel
+                  sx={{ alignItems: 'flex-start', mx: 0, gap: 0.5 }}
                   control={
                     <Checkbox
+                      size="small"
                       checked={agreedTerms}
                       onChange={(e) => setAgreedTerms(e.target.checked)}
+                      sx={{ p: 0.5, mt: -0.2 }}
                     />
                   }
                   label={
-                    <Typography variant="body2">
+                    <Typography variant="body2" sx={{ fontSize: '0.84rem', lineHeight: 1.4 }}>
                       I agree to the{' '}
                       <Link
                         href="https://maimaidx-eng.com/maimai-mobile/termsOfService/"
@@ -323,7 +362,7 @@ export function ConnectDialog({
                   }
                 />
                 <FormControlLabel
-                  sx={{ mt: 0.5 }}
+                  sx={{ mt: 1, alignItems: 'center', mx: 0, gap: 0.75 }}
                   control={
                     <Switch
                       checked={retention}
@@ -332,14 +371,19 @@ export function ConnectDialog({
                     />
                   }
                   label={
-                    <Typography variant="caption" color="text.secondary">
-                      Keep auto-login enabled (`clal` token auto-renews expired sessions)
+                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, display: 'block' }}>
+                      Keep auto-login enabled (<code>clal</code> token auto-renews expired sessions)
                     </Typography>
                   }
                 />
               </Box>
 
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                justifyContent="space-between"
+                alignItems={{ xs: 'flex-start', sm: 'center' }}
+                spacing={0.5}
+              >
                 <Link
                   href="https://gw.sega.jp/gw/login/remind.html"
                   target="_blank"
@@ -351,7 +395,7 @@ export function ConnectDialog({
                   <OpenInNewRoundedIcon sx={{ fontSize: 13 }} />
                 </Link>
                 <Typography variant="caption" color="text.secondary">
-                  Uses X/Facebook/LINE? Switch to Cookie tab →
+                  Uses X/Facebook/LINE? Switch to Session Cookie →
                 </Typography>
               </Stack>
             </Stack>
@@ -414,8 +458,18 @@ export function ConnectDialog({
       </DialogContent>
 
       <Divider />
-      <DialogActions sx={{ px: 3, py: 2, justifyContent: 'space-between' }}>
-        <Button onClick={onClose} color="inherit">
+      <DialogActions
+        sx={{
+          px: { xs: 2, sm: 3 },
+          py: { xs: 1.5, sm: 2 },
+          flexDirection: { xs: 'column-reverse', sm: 'row' },
+          justifyContent: { sm: 'space-between' },
+          alignItems: { xs: 'stretch', sm: 'center' },
+          gap: 1,
+          '& > :not(style) ~ :not(style)': { ml: { xs: 0, sm: 1 } },
+        }}
+      >
+        <Button onClick={onClose} color="inherit" sx={{ whiteSpace: 'nowrap' }}>
           Continue in Demo Mode
         </Button>
         {tab === 0 ? (
@@ -425,6 +479,7 @@ export function ConnectDialog({
             variant="contained"
             disabled={loading || !agreedTerms || !sid.trim() || !password}
             startIcon={loading ? <CircularProgress size={16} color="inherit" /> : undefined}
+            sx={{ whiteSpace: 'nowrap' }}
           >
             {loading ? 'Signing in…' : 'Sign In to Live NET'}
           </Button>
@@ -435,6 +490,7 @@ export function ConnectDialog({
             variant="contained"
             disabled={loading || !cookieString.trim()}
             startIcon={loading ? <CircularProgress size={16} color="inherit" /> : undefined}
+            sx={{ whiteSpace: 'nowrap' }}
           >
             {loading ? 'Verifying…' : 'Sync with Session Cookie'}
           </Button>

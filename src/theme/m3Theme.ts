@@ -390,10 +390,21 @@ export function createM3Theme(mode: 'light' | 'dark', seedId: M3SeedId): Theme {
       },
       MuiDialog: {
         styleOverrides: {
+          container: {
+            paddingTop: 'env(safe-area-inset-top, 0px)',
+            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+          },
           paper: {
             borderRadius: 28,
             backgroundColor: m3.surfaceContainerHigh,
             border: `1px solid ${m3.outlineVariant}66`,
+            '@media (max-width: 599.95px)': {
+              margin: 12,
+              width: 'calc(100% - 24px)',
+              maxWidth: 'calc(100% - 24px)',
+              maxHeight: 'calc(100% - 24px)',
+              borderRadius: 24,
+            },
           },
         },
       },

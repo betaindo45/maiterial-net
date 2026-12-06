@@ -289,7 +289,9 @@ export function AppShell({
           sx: {
             width: { xs: 'min(290px, 84vw)', sm: 280 },
             bgcolor: theme.m3.surfaceContainerLow,
-            p: 2,
+            px: 2,
+            pt: 'calc(env(safe-area-inset-top, 0px) + 16px)',
+            pb: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
             display: 'flex',
             flexDirection: 'column',
           },
