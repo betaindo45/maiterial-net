@@ -3,6 +3,7 @@ import { isCapacitorNative, nativeHttpText } from './nativeHttp';
 
 export const GITHUB_REPO = 'betaindo45/maiterial-net';
 const RELEASES_LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const RELEASES_LIST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`;
 const LAST_CHECK_STORAGE_KEY = 'mdxm_update_last_check';
 const SKIPPED_VERSION_STORAGE_KEY = 'mdxm_update_skipped_ver';
 const AUTO_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 3; // 3 hours
@@ -49,9 +50,16 @@ interface AppUpdaterPluginInterface {
 
 const AppUpdater = registerPlugin<AppUpdaterPluginInterface>('AppUpdater');
 
+function normalizeVersionString(raw: string): string {
+  const cleaned = raw.trim().replace(/^[vV][.\-_\s]*/i, '');
+  const m = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(cleaned);
+  if (!m) return '0.0.0';
+  return `${Number(m[1] || 0)}.${Number(m[2] || 0)}.${Number(m[3] || 0)}`;
+}
+
 function parseSemver(raw: string): [number, number, number] {
-  const cleaned = raw.trim().replace(/^v/i, '');
-  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(cleaned);
+  const cleaned = raw.trim().replace(/^[vV][.\-_\s]*/i, '');
+  const m = /(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(cleaned);
   if (!m) return [0, 0, 0];
   return [Number(m[1] || 0), Number(m[2] || 0), Number(m[3] || 0)];
 }
@@ -97,34 +105,18 @@ export async function checkForAppUpdate(options?: {
 
   const installed = await getInstalledAppVersion();
 
-  const res = await nativeHttpText(
-    RELEASES_LATEST_API,
-    {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'MaiterialNet-AndroidUpdater',
-    },
-    10000
-  );
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'MaiterialNet-AndroidUpdater',
+  };
+
+  let res = await nativeHttpText(RELEASES_LATEST_API, headers, 10000);
 
   if (typeof window !== 'undefined') {
     localStorage.setItem(LAST_CHECK_STORAGE_KEY, String(Date.now()));
   }
 
-  if (res.status === 404) {
-    if (manual) {
-      throw new Error('No GitHub Releases published yet.');
-    }
-    return null;
-  }
-
-  if (!res.ok) {
-    if (manual) {
-      throw new Error(`Unable to check GitHub Releases (HTTP ${res.status}).`);
-    }
-    return null;
-  }
-
-  const data = JSON.parse(res.text) as {
+  type GhRelease = {
     tag_name?: string;
     name?: string;
     body?: string;
@@ -139,15 +131,56 @@ export async function checkForAppUpdate(options?: {
     }>;
   };
 
-  if (data.draft) return null;
+  let data: GhRelease | null = null;
+
+  if (res.ok) {
+    const latest = JSON.parse(res.text) as GhRelease;
+    const hasApk = Array.isArray(latest.assets) && latest.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+    if (!latest.draft && hasApk) {
+      data = latest;
+    }
+  }
+
+  // Fallback to recent releases list (handles prereleases or latest release still building its APK)
+  if (!data) {
+    res = await nativeHttpText(RELEASES_LIST_API, headers, 10000);
+    if (!res.ok) {
+      if (manual) {
+        throw new Error(
+          res.status === 404
+            ? 'No GitHub Releases published yet.'
+            : `Unable to check GitHub Releases (HTTP ${res.status}).`
+        );
+      }
+      return null;
+    }
+    const list = JSON.parse(res.text) as GhRelease[];
+    if (Array.isArray(list)) {
+      data =
+        list.find(
+          (r) =>
+            !r.draft &&
+            Array.isArray(r.assets) &&
+            r.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'))
+        ) || null;
+    }
+  }
+
+  if (!data) {
+    if (manual) {
+      throw new Error('No APK release found on GitHub yet.');
+    }
+    return null;
+  }
 
   const tagName = String(data.tag_name || '').trim();
-  const versionName = tagName.replace(/^v/i, '') || '0.0.0';
+  const versionName = normalizeVersionString(tagName);
+  const currentVersion = normalizeVersionString(installed.versionName);
   const assets = Array.isArray(data.assets) ? data.assets : [];
   const apkAsset = assets.find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
 
   const hasUpdate = Boolean(
-    apkAsset?.browser_download_url && compareVersions(versionName, installed.versionName) > 0
+    apkAsset?.browser_download_url && compareVersions(versionName, currentVersion) > 0
   );
 
   if (!manual && hasUpdate && typeof window !== 'undefined') {
@@ -167,7 +200,7 @@ export async function checkForAppUpdate(options?: {
     apkUrl: String(apkAsset?.browser_download_url || ''),
     apkName: String(apkAsset?.name || `Maiterial-Net-${tagName}.apk`),
     apkSize: Number(apkAsset?.size || 0),
-    currentVersion: installed.versionName,
+    currentVersion,
     hasUpdate,
   };
 }

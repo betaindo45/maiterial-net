@@ -63,13 +63,13 @@ jobs:
           else
             TAG="build-${GITHUB_RUN_NUMBER}"
           fi
-          CLEAN_VER="${TAG#v}"
+          CLEAN_VER="$(printf '%s' "$TAG" | sed -E 's/^[vV][._-]*//')"
           if [[ "$CLEAN_VER" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))? ]]; then
             MAJ="${BASH_REMATCH[1]}"
             MIN="${BASH_REMATCH[2]}"
             PAT="${BASH_REMATCH[4]:-0}"
             VER_NAME="${MAJ}.${MIN}.${PAT}"
-            VER_CODE=$(( MAJ * 10000 + MIN * 100 + PAT ))
+            VER_CODE=$(( MAJ * 100000 + MIN * 1000 + PAT * 10 ))
           else
             VER_NAME="1.0.${GITHUB_RUN_NUMBER}"
             VER_CODE=$(( 10000 + GITHUB_RUN_NUMBER ))
