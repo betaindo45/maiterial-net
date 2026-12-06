@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Release APK
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 jobs:
-  android-apk:
+  android-release-apk:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -59,13 +59,7 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Debug APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Build Signed Release APK (when signing secrets are configured)
+      - name: Build Signed Release APK
         working-directory: android
         shell: bash
         env:
@@ -74,32 +68,30 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
-            ANDROID_KEYSTORE_PATH="$PWD/app/release-keystore.jks" ./gradlew assembleRelease --no-daemon
-            rm -f app/release-keystore.jks
-          else
-            echo "Signing secrets not configured; skipping signed release APK (debug APK was built above)."
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing Android signing secrets. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in Settings -> Secrets and variables -> Actions."
+            exit 1
           fi
+          trap 'rm -f app/release-keystore.jks' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+          chmod +x gradlew
+          ANDROID_KEYSTORE_PATH="$PWD/app/release-keystore.jks" ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare APK files
+      - name: Prepare Release APK
         shell: bash
         run: |
           mkdir -p release-assets
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-assets/Maiterial-Net-${{ steps.meta.outputs.tag }}-debug.apk"
-          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "release-assets/Maiterial-Net-${{ steps.meta.outputs.tag }}-release.apk"
-          fi
+          cp android/app/build/outputs/apk/release/app-release.apk "release-assets/Maiterial-Net-${{ steps.meta.outputs.tag }}-release.apk"
           ls -lh release-assets
 
-      - name: Upload Android APK workflow artifact
+      - name: Upload Release APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Maiterial-Net-${{ steps.meta.outputs.tag }}-apk
+          name: Maiterial-Net-${{ steps.meta.outputs.tag }}-release-apk
           path: release-assets/*.apk
           if-no-files-found: error
 
-      - name: Attach APK to GitHub Release
+      - name: Attach Release APK to GitHub Release
         if: ${{ github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') }}
         uses: softprops/action-gh-release@v2
         with:
