@@ -25,14 +25,15 @@
 ## Problems, Bugs, and Missing Features (That I Discovered, There Might Be More Unidentified Bugs)
 
 - **Event and Chiho Area Details**: Currently can't show the progress correctly while on Live Mode.
-- **Friends**: Very limited function wise and still can't show the user friend code correctly (Currently showing as `—`).
+- **Friends**: Very limited function wise.
 - **Account Management**: Basically anything from friend management (unfriend, rivals, favorite) and circle member is not available right now.
-- **Circle**: Circle challange song is now showing the progress and current song correctly.
-- **Songs**: Maybe lagging a lot because it needs to load many things.
+- **Circle**: Circle is mostly not working.
+- **Collection**: Some collections may not displayed correctly.
+- And maybe more undiscovered problems.
 
 ## Data Sources & Attribution
 
-- **Song & Chart Metadata**: Obtained from the [**Zetaraku Arcade Songs Database**](https://arcade-songs.zetaraku.dev/maimai/) (`dp4p6x0xfi5o9.cloudfront.net/maimai/data.json`), providing internal chart constants, artists, BPM, release versions, note counts, note designers, region flags, and cover jackets.
+- **Song & Chart Metadata**: Obtained from the [**Zetaraku Arcade Songs Database**](https://arcade-songs.zetaraku.dev/maimai/), providing internal chart constants, artists, BPM, release versions, note counts, note designers, region flags, and cover jackets.
 - **Chiho & Event Milestone Database**: Enriched from the [**Gamerch Wiki**](https://gamerch.com/maimai/533627) (cached locally under `server/.cache/`).
 - **Live Player Data**: Synced on demand exclusively when signed in via your local BFF session to the official International or Japan NET mobile portal.
 
