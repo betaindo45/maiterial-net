@@ -584,9 +584,27 @@ export function App() {
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 {isNativeApp()
-                  ? 'Enter the URL of your Maiterial Net server (running on your PC/LAN or VPS) to load your dashboard.'
+                  ? 'Unable to reach your configured remote server. Switch to the built-in Internal On-Device Server to use Maiterial Net anywhere, or update your remote URL below.'
                   : 'Unable to reach a local Maiterial Net backend yet. Enter a remote server URL below or start the local server.'}
               </Typography>
+
+              {isNativeApp() && getBackendBaseUrl() && (
+                <Button
+                  variant="contained"
+                  color="success"
+                  fullWidth
+                  sx={{ mb: 2 }}
+                  onClick={async () => {
+                    setBackendBaseUrl('');
+                    setQuickBackendUrl('');
+                    setQuickBackendError(null);
+                    resetPrivateState();
+                    await loadCoreData(false, 'Switched to Internal On-Device Server!');
+                  }}
+                >
+                  Use Internal (On-Device) Server
+                </Button>
+              )}
 
               <Stack
                 component="form"

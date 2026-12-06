@@ -1,4 +1,4 @@
-import { resolveApiUrl } from '../services/api';
+import { fetchOnDeviceDataUrl, isUsingOnDeviceBackend, resolveApiUrl } from '../services/api';
 import type { ClearRank, Difficulty, FcStatus, FsStatus, PlayerProfile, RatingBreakdown, SongScore } from '../types/maimai';
 import { DIFFICULTY_META, getRatingTier } from './rating';
 
@@ -107,25 +107,38 @@ const FONT_MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
 
 /**
  * Route external jacket/icon URLs through our same-origin `/api/asset` proxy
- * so HTML5 Canvas remains completely untainted for PNG export.
+ * (or on-device native HTTP bridge on Android) so HTML5 Canvas remains completely untainted for PNG export.
  */
 function toCanvasSafeImageUrl(url?: string): string | null {
   if (!url || typeof url !== 'string') return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
+  if (trimmed.startsWith('data:image/')) return trimmed;
   if (trimmed.startsWith('/api/')) return resolveApiUrl(trimmed);
   if (trimmed.startsWith('/')) return trimmed;
   if (/^https?:\/\/[^/]+\/api\/asset\?/i.test(trimmed)) return trimmed;
   if (trimmed.startsWith('https://')) {
+    if (isUsingOnDeviceBackend()) {
+      return trimmed;
+    }
     return resolveApiUrl(`/api/asset?url=${encodeURIComponent(trimmed)}`);
   }
   return null;
 }
 
-function loadImage(src: string, timeoutMs = 8000): Promise<HTMLImageElement | null> {
+async function loadImage(src: string, timeoutMs = 8000): Promise<HTMLImageElement | null> {
+  let effectiveSrc = src;
+  if (isUsingOnDeviceBackend() && src.startsWith('https://')) {
+    const dataUrl = await fetchOnDeviceDataUrl(src);
+    if (!dataUrl) return null;
+    effectiveSrc = dataUrl;
+  }
+
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!effectiveSrc.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     let settled = false;
 
     const finish = (result: HTMLImageElement | null) => {
@@ -138,7 +151,7 @@ function loadImage(src: string, timeoutMs = 8000): Promise<HTMLImageElement | nu
     const timer = window.setTimeout(() => finish(null), timeoutMs);
     img.onload = () => finish(img);
     img.onerror = () => finish(null);
-    img.src = src;
+    img.src = effectiveSrc;
   });
 }
 

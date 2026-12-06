@@ -28,6 +28,24 @@ export function isNativeApp(): boolean {
   return Boolean(cap?.isNativePlatform?.());
 }
 
+export function isUsingOnDeviceBackend(): boolean {
+  return isNativeApp() && !getBackendBaseUrl();
+}
+
+let onDeviceBackendPromise: Promise<typeof import('../native/onDeviceBackend')> | null = null;
+function loadOnDeviceBackend() {
+  if (!onDeviceBackendPromise) {
+    onDeviceBackendPromise = import('../native/onDeviceBackend');
+  }
+  return onDeviceBackendPromise;
+}
+
+export async function fetchOnDeviceDataUrl(url: string): Promise<string | null> {
+  if (!isUsingOnDeviceBackend()) return null;
+  const mod = await loadOnDeviceBackend();
+  return mod.fetchOnDeviceImageAsDataUrl(url);
+}
+
 export function normalizeBackendBaseUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
@@ -92,7 +110,8 @@ function rewriteAssetUrlsDeep<T>(value: T, base: string): T {
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const base = getBackendBaseUrl();
   if (isNativeApp() && !base) {
-    throw new Error('BACKEND_NOT_CONFIGURED');
+    const mod = await loadOnDeviceBackend();
+    return mod.handleOnDeviceApi<T>(url, init);
   }
   const fullUrl = resolveApiUrl(url);
   const storedSid = base ? getStoredSessionToken() : '';

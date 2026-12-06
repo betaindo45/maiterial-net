@@ -1,0 +1,349 @@
+import type {
+  CatalogSheetSummary,
+  ChartNoteCounts,
+  ChartRegions,
+  ChartType,
+  Difficulty,
+  FavoriteSongItem,
+  PlayRecord,
+  SongCatalogMetadata,
+  SongScore,
+} from '../types/maimai';
+import { isCapacitorNative, nativeHttpText } from './nativeHttp';
+
+const CDN_BASE = 'https://dp4p6x0xfi5o9.cloudfront.net/maimai';
+const DATA_URL = `${CDN_BASE}/data.json`;
+const CACHE_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+
+interface ZetarakuSheet {
+  type: string;
+  difficulty: string;
+  level: string;
+  levelValue: number;
+  internalLevel: string | null;
+  internalLevelValue: number | null;
+  noteDesigner: string | null;
+  noteCounts?: ChartNoteCounts;
+  regions?: ChartRegions;
+  version?: string;
+}
+
+interface ZetarakuSong {
+  songId: string;
+  category: string;
+  title: string;
+  artist: string;
+  bpm: number | null;
+  imageName: string;
+  version: string;
+  releaseDate: string | null;
+  isNew: boolean;
+  isLocked: boolean;
+  comment: string | null;
+  sheets: ZetarakuSheet[];
+}
+
+interface ZetarakuPayload {
+  songs: ZetarakuSong[];
+  updateTime?: string;
+}
+
+const DIFF_FROM_ZETARAKU: Record<string, Difficulty> = {
+  basic: 'Basic',
+  advanced: 'Advanced',
+  expert: 'Expert',
+  master: 'Master',
+  remaster: 'Re:MASTER',
+};
+
+const DIFF_TO_ZETARAKU: Record<Difficulty, string> = {
+  Basic: 'basic',
+  Advanced: 'advanced',
+  Expert: 'expert',
+  Master: 'master',
+  'Re:MASTER': 'remaster',
+};
+
+const GENRE_TRANSLATIONS: Record<string, string> = {
+  'POPS＆アニメ': 'POPS & ANIME',
+  'niconico＆ボーカロイド': 'niconico & VOCALOID',
+  '東方Project': 'Touhou Project',
+  'ゲーム＆バラエティ': 'GAME & VARIETY',
+  maimai: 'maimai',
+  'オンゲキ＆CHUNITHM': 'ONGEKI & CHUNITHM',
+  '宴会場': 'UTAGE',
+};
+
+let exactMap = new Map<string, ZetarakuSong>();
+let normalizedMap = new Map<string, ZetarakuSong>();
+let loadedAt = 0;
+let catalogUpdateTime = '';
+let catalogCount = 0;
+let inflightPromise: Promise<void> | null = null;
+
+function normalizeTitle(str: string): string {
+  return str
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[～〜~]/g, '~')
+    .replace(/[’'`]/g, "'")
+    .replace(/[＆&]/g, '&')
+    .replace(/[・･]/g, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function indexSongs(payload: ZetarakuPayload): void {
+  const nextExact = new Map<string, ZetarakuSong>();
+  const nextNorm = new Map<string, ZetarakuSong>();
+
+  for (const song of payload.songs || []) {
+    if (!song.title) continue;
+    const isUtage = song.category === '宴会場';
+    const keyExact = song.title.toLowerCase();
+    const keyNorm = normalizeTitle(song.title);
+
+    if (!nextExact.has(keyExact) || !isUtage) {
+      nextExact.set(keyExact, song);
+    }
+    if (!nextNorm.has(keyNorm) || !isUtage) {
+      nextNorm.set(keyNorm, song);
+    }
+  }
+
+  exactMap = nextExact;
+  normalizedMap = nextNorm;
+  catalogCount = payload.songs?.length || 0;
+  catalogUpdateTime = payload.updateTime || '';
+  loadedAt = Date.now();
+}
+
+export async function ensureCatalogLoaded(force = false): Promise<void> {
+  const isFresh = loadedAt > 0 && Date.now() - loadedAt < CACHE_TTL_MS && exactMap.size > 0;
+  if (!force && isFresh) return;
+  if (inflightPromise) return inflightPromise;
+
+  inflightPromise = (async () => {
+    try {
+      let rawText = '';
+      if (isCapacitorNative()) {
+        const res = await nativeHttpText(
+          DATA_URL,
+          { 'User-Agent': 'maiterial-net/1.0', Accept: 'application/json' },
+          15000
+        );
+        if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
+        rawText = res.text;
+      } else {
+        const res = await fetch(DATA_URL, { headers: { Accept: 'application/json' } });
+        if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
+        rawText = await res.text();
+      }
+      const payload = JSON.parse(rawText) as ZetarakuPayload;
+      if (Array.isArray(payload.songs) && payload.songs.length > 0) {
+        indexSongs(payload);
+      }
+    } catch (err) {
+      console.warn('[browserSongCatalog] Failed to load catalog:', err);
+    } finally {
+      inflightPromise = null;
+    }
+  })();
+
+  await inflightPromise;
+}
+
+export function getCatalogMeta() {
+  return {
+    loaded: exactMap.size > 0,
+    songCount: catalogCount,
+    updateTime: catalogUpdateTime,
+    sourceUrl: 'https://arcade-songs.zetaraku.dev/maimai/',
+  };
+}
+
+export function findCatalogSong(title: string): ZetarakuSong | undefined {
+  const cleaned = title.replace(/\s+/g, ' ').trim();
+  const byExact = exactMap.get(cleaned.toLowerCase());
+  if (byExact) return byExact;
+
+  const norm = normalizeTitle(cleaned);
+  const byNorm = normalizedMap.get(norm);
+  if (byNorm) return byNorm;
+
+  const stripped = normalizeTitle(cleaned.replace(/^\[[^\]]+\]\s*/, '').replace(/\s*\(dx\)$/i, ''));
+  if (stripped && stripped !== norm) {
+    const hit = normalizedMap.get(stripped);
+    if (hit) return hit;
+  }
+
+  if (norm.length >= 4) {
+    for (const [k, song] of normalizedMap.entries()) {
+      if (k.startsWith(norm) || norm.startsWith(k)) {
+        if (Math.abs(k.length - norm.length) <= 4) {
+          return song;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function buildMetadataForChart(
+  entry: ZetarakuSong,
+  chartType: ChartType,
+  difficulty: Difficulty
+): {
+  meta: SongCatalogMetadata;
+  matchedSheet?: ZetarakuSheet;
+  genreEn?: string;
+} {
+  const zType = chartType.toLowerCase();
+  const zDiff = DIFF_TO_ZETARAKU[difficulty];
+
+  const matchedSheet =
+    entry.sheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
+    entry.sheets.find((s) => s.difficulty === zDiff) ||
+    entry.sheets[0];
+
+  const otherCharts: CatalogSheetSummary[] = entry.sheets
+    .filter((s) => (s.type === 'dx' || s.type === 'std') && DIFF_FROM_ZETARAKU[s.difficulty])
+    .map((s) => ({
+      type: s.type === 'dx' ? 'DX' : 'STD',
+      difficulty: DIFF_FROM_ZETARAKU[s.difficulty],
+      level: s.level,
+      levelValue: s.internalLevelValue ?? s.levelValue,
+      internalLevel: s.internalLevelValue ?? undefined,
+      noteDesigner: s.noteDesigner && s.noteDesigner !== '-' ? s.noteDesigner : undefined,
+      noteCounts: s.noteCounts,
+      regions: s.regions,
+      version: s.version || entry.version,
+    }));
+
+  const jacketUrl = entry.imageName ? `${CDN_BASE}/img/cover-m/${entry.imageName}` : undefined;
+  const jacketFullUrl = entry.imageName ? `${CDN_BASE}/img/cover/${entry.imageName}` : undefined;
+
+  const meta: SongCatalogMetadata = {
+    artist: entry.artist || undefined,
+    bpm: entry.bpm ?? null,
+    version: matchedSheet?.version || entry.version || undefined,
+    releaseDate: entry.releaseDate ?? null,
+    isLocked: entry.isLocked,
+    comment: entry.comment ?? null,
+    jacketUrl,
+    jacketFullUrl,
+    noteDesigner:
+      matchedSheet?.noteDesigner && matchedSheet.noteDesigner !== '-'
+        ? matchedSheet.noteDesigner
+        : undefined,
+    noteCounts: matchedSheet?.noteCounts,
+    regions: matchedSheet?.regions,
+    otherCharts,
+    zetarakuUrl: `https://arcade-songs.zetaraku.dev/maimai/?title=${encodeURIComponent(entry.title)}`,
+  };
+
+  return {
+    meta,
+    matchedSheet,
+    genreEn: GENRE_TRANSLATIONS[entry.category] || entry.category,
+  };
+}
+
+function calcRating(levelValue: number, ach: number): number {
+  const capped = Math.min(ach, 100.5);
+  let factor = 5.0;
+  if (ach >= 100.5) factor = 22.4;
+  else if (ach >= 100.0) factor = 21.6;
+  else if (ach >= 99.5) factor = 21.1;
+  else if (ach >= 99.0) factor = 20.8;
+  else if (ach >= 98.0) factor = 20.3;
+  else if (ach >= 97.0) factor = 20.0;
+  else if (ach >= 94.0) factor = 16.8;
+  else if (ach >= 90.0) factor = 15.2;
+  else if (ach >= 80.0) factor = 13.6;
+  else if (ach >= 75.0) factor = 12.0;
+  else if (ach >= 70.0) factor = 11.2;
+  else if (ach >= 60.0) factor = 9.6;
+  else if (ach >= 50.0) factor = 8.0;
+  return Math.floor((levelValue * factor * capped) / 100);
+}
+
+export function enrichSongScore(song: SongScore): SongScore {
+  const entry = findCatalogSong(song.title);
+  if (!entry) return song;
+
+  const { meta, matchedSheet, genreEn } = buildMetadataForChart(
+    entry,
+    song.chartType,
+    song.difficulty
+  );
+
+  const levelValue =
+    matchedSheet?.internalLevelValue ?? matchedSheet?.levelValue ?? song.levelValue;
+  const level = matchedSheet?.level || song.level;
+  const dxScoreMax =
+    matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
+      ? matchedSheet.noteCounts.total * 3
+      : song.dxScoreMax;
+
+  const adjustedDxScore =
+    song.dxScoreMax > 0 && dxScoreMax !== song.dxScoreMax && song.dxScore > dxScoreMax
+      ? Math.round((song.dxScore / song.dxScoreMax) * dxScoreMax)
+      : song.dxScore;
+
+  return {
+    ...song,
+    ...meta,
+    genre: genreEn || song.genre,
+    level,
+    levelValue,
+    dxScore: adjustedDxScore,
+    dxScoreMax,
+    rating: calcRating(levelValue, song.achievement),
+    jacketUrl: meta.jacketUrl || song.jacketUrl,
+    jacketFullUrl: meta.jacketFullUrl || song.jacketFullUrl,
+  };
+}
+
+export function enrichPlayRecord(record: PlayRecord): PlayRecord {
+  const entry = findCatalogSong(record.title);
+  if (!entry) return record;
+
+  const { meta, matchedSheet } = buildMetadataForChart(
+    entry,
+    record.chartType,
+    record.difficulty
+  );
+
+  const levelValue =
+    matchedSheet?.internalLevelValue ?? matchedSheet?.levelValue ?? record.levelValue;
+  const level = matchedSheet?.level || record.level;
+  const dxScoreMax =
+    matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
+      ? matchedSheet.noteCounts.total * 3
+      : record.dxScoreMax;
+
+  return {
+    ...record,
+    ...meta,
+    level,
+    levelValue,
+    dxScoreMax,
+    rating: calcRating(levelValue, record.achievement),
+    notesDesigner: meta.noteDesigner || record.notesDesigner,
+    jacketUrl: meta.jacketUrl || record.jacketUrl,
+    jacketFullUrl: meta.jacketFullUrl || record.jacketFullUrl,
+  };
+}
+
+export function enrichFavoriteSong(fav: FavoriteSongItem): FavoriteSongItem {
+  const entry = findCatalogSong(fav.title);
+  if (!entry) return fav;
+  return {
+    ...fav,
+    artist: entry.artist || fav.artist,
+    bpm: entry.bpm ?? null,
+    version: entry.version || undefined,
+    jacketUrl: entry.imageName ? `${CDN_BASE}/img/cover-m/${entry.imageName}` : fav.jacketUrl,
+  };
+}

@@ -36,7 +36,13 @@ import CheckBoxOutlinedIcon from '@mui/icons-material/CheckBoxOutlined';
 import SelectAllRoundedIcon from '@mui/icons-material/SelectAllRounded';
 import ZoomInRoundedIcon from '@mui/icons-material/ZoomInRounded';
 import type { AlbumData, AlbumPhotoItem, Difficulty } from '../types/maimai';
-import { getBackendBaseUrl, getStoredSessionToken } from '../services/api';
+import {
+  fetchOnDeviceDataUrl,
+  getBackendBaseUrl,
+  getStoredSessionToken,
+  isUsingOnDeviceBackend,
+} from '../services/api';
+import { saveBlobFile } from '../native/nativeHttp';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
 import { ChartTypeBadge, DifficultyPill } from '../components/RatingBadge';
 import { createZipBlob, type ZipEntryInput } from '../utils/zipBuilder';
@@ -69,7 +75,37 @@ function inferExtFromMime(mime: string, fallbackFilename: string): string {
   return `${fallbackFilename}${ext}`;
 }
 
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  const header = comma >= 0 ? dataUrl.slice(0, comma) : '';
+  const body = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const mimeMatch = /data:([^;]+);base64/i.exec(header);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
 async function fetchPhotoBlob(photo: AlbumPhotoItem): Promise<{ blob: Blob; filename: string }> {
+  if (photo.imageUrl.startsWith('data:')) {
+    const blob = dataUrlToBlob(photo.imageUrl);
+    const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
+    return { blob, filename };
+  }
+
+  if (isUsingOnDeviceBackend() && photo.imageUrl.startsWith('https://')) {
+    const dataUrl = await fetchOnDeviceDataUrl(photo.imageUrl);
+    if (!dataUrl) {
+      throw new Error('Unable to download cabinet photo on device.');
+    }
+    const blob = dataUrlToBlob(dataUrl);
+    const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
+    return { blob, filename };
+  }
+
   const sid = getBackendBaseUrl() ? getStoredSessionToken() : '';
   const res = await fetch(photo.imageUrl, {
     credentials: 'include',
@@ -81,17 +117,6 @@ async function fetchPhotoBlob(photo: AlbumPhotoItem): Promise<{ blob: Blob; file
   const blob = await res.blob();
   const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
   return { blob, filename };
-}
-
-function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function AlbumPage({ album, onNotify }: AlbumPageProps) {
@@ -165,8 +190,8 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
     setDownloadingId(photo.id);
     try {
       const { blob, filename } = await fetchPhotoBlob(photo);
-      triggerBlobDownload(blob, filename);
-      onNotify?.(`Downloaded ${filename}`, 'success');
+      const savedPath = await saveBlobFile(blob, filename);
+      onNotify?.(`Saved ${savedPath}`, 'success');
     } catch (err) {
       onNotify?.(
         err instanceof Error ? err.message : 'Unable to download cabinet photo.',
@@ -251,12 +276,12 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
 
       const zipBlob = createZipBlob(entries);
       const stamp = new Date().toISOString().slice(0, 10);
-      const zipName = `maimai-album-${stamp}-${entries.length}photos.zip`;
-      triggerBlobDownload(zipBlob, zipName);
+      const zipName = `maiterial-album-${stamp}-${entries.length}photos.zip`;
+      const savedPath = await saveBlobFile(zipBlob, zipName);
       onNotify?.(
         failed > 0
-          ? `Downloaded ${entries.length} photos as ZIP (${failed} skipped).`
-          : `Downloaded ${entries.length} photos in ${zipName}!`,
+          ? `Saved ${entries.length} photos as ${savedPath} (${failed} skipped).`
+          : `Saved ${entries.length} photos to ${savedPath}!`,
         'success'
       );
     } finally {

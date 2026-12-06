@@ -73,24 +73,20 @@ Open **`http://localhost:3001`** in your browser.
 
 ## Android App Build (Capacitor APK)
 
-Maiterial Net includes a native **Capacitor Android** project (`android/`, package `net.maiterial.app`) plus a GitHub Actions workflow (`.github/workflows/android-build.yml`) that automatically builds `app-debug.apk` on every push to `main`.
+Maiterial Net includes a native **Capacitor Android** project (`android/`, package `net.maiterial.app`) with a built-in **Internal On-Device Server** powered by native Android HTTP (`CapacitorHttp`) and a GitHub Actions workflow (`.github/workflows/android-build.yml`) that automatically builds a signed Release APK on every push to `main` or `v*` tag.
 
-### Build the APK Locally
+- **Works Anywhere (No PC or VPS Required)**: By default on Android, Maiterial Net runs its full BFF engine internally on your phone over Wi-Fi or mobile data — including Live Mode login/cookies, Demo Sandbox, Zetaraku song catalog, Gamerch Chiho milestones, B50 PNG card export, and Cabinet Picture Album single/ZIP downloads (saved directly to `Downloads/MaiterialNet/`).
+- **Optional Remote Server**: If you prefer connecting to a PC/LAN or self-hosted Maiterial Net server, open the **Server Switcher** (top-bar server pill) → enter your URL → **Test & Save**, or tap **Use Internal (On-Device)** to switch back anytime.
+
+### Build the Release APK Locally
 Requires **JDK 21** and the **Android SDK** (`ANDROID_HOME`):
 ```bash
 npm run android:sync
 cd android
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
-The compiled APK is written to:
-`android/app/build/outputs/apk/debug/app-debug.apk`
-
-### Connecting the Android App to Your Maiterial Net Server
-1. Start Maiterial Net on your PC, NAS, or VPS reachable from your phone (for same-Wi-Fi LAN access, bind to `0.0.0.0`):
-   ```bash
-   HOST=0.0.0.0 npm start
-   ```
-2. Open **Maiterial Net** on Android → tap **Configure Server URL** (or the top-bar server pill) → enter your server URL (e.g. `http://192.168.1.50:3001` or `https://your-server.example.com`) → **Test & Save**.
+The compiled Release APK is written to:
+`android/app/build/outputs/apk/release/`
 
 ---
 

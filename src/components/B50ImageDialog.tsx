@@ -26,6 +26,7 @@ import {
   type B50RenderResult,
   type B50ThemeId,
 } from '../utils/b50ImageGenerator';
+import { saveBlobFile } from '../native/nativeHttp';
 
 interface B50ImageDialogProps {
   open: boolean;
@@ -58,6 +59,7 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
   const [result, setResult] = useState<B50RenderResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
 
   const activeUrlRef = useRef<string | null>(null);
   const renderRunRef = useRef(0);
@@ -75,6 +77,7 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
       setRendering(true);
       setError(null);
       setCopied(false);
+      setSavedPath(null);
       setProgress({ loaded: 0, total: 0 });
 
       try {
@@ -120,13 +123,16 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
 
   useEffect(() => revokePreviousUrl, [revokePreviousUrl]);
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!result) return;
     const filename = `maiterial-net-b50-${sanitizeFileSegment(profile.name)}-${rating.totalRating}.png`;
-    const a = document.createElement('a');
-    a.href = result.dataUrl;
-    a.download = filename;
-    a.click();
+    try {
+      const saved = await saveBlobFile(result.blob, filename);
+      setSavedPath(saved);
+      window.setTimeout(() => setSavedPath(null), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save PNG file.');
+    }
   };
 
   const handleCopyImage = async () => {
@@ -302,11 +308,11 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
           </Button>
           <Button
             variant="contained"
-            startIcon={<DownloadRoundedIcon />}
+            startIcon={savedPath ? <CheckRoundedIcon /> : <DownloadRoundedIcon />}
             disabled={!result || rendering}
             onClick={handleDownload}
           >
-            Download PNG
+            {savedPath ? 'Saved PNG!' : 'Download PNG'}
           </Button>
         </Stack>
       </DialogActions>

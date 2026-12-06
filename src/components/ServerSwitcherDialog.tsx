@@ -28,6 +28,7 @@ import type { ServerHealthStatus, ServerId, ServerState } from '../types/maimai'
 import {
   getBackendBaseUrl,
   isNativeApp,
+  isUsingOnDeviceBackend,
   setBackendBaseUrl,
   testBackendHealth,
 } from '../services/api';
@@ -68,6 +69,7 @@ export function ServerSwitcherDialog({
 }: ServerSwitcherDialogProps) {
   const theme = useTheme();
   const nativeAndroid = isNativeApp();
+  const usingInternal = isUsingOnDeviceBackend();
   const [customUrl, setCustomUrl] = useState(serverState?.customOrigin || '');
   const [backendUrlInput, setBackendUrlInput] = useState(() => getBackendBaseUrl());
   const [backendStatus, setBackendStatus] = useState<{
@@ -93,7 +95,12 @@ export function ServerSwitcherDialog({
     const trimmed = backendUrlInput.trim();
     if (!trimmed) {
       setBackendBaseUrl('');
-      setBackendStatus({ severity: 'info', message: 'Cleared remote backend URL (using same-origin).' });
+      setBackendStatus({
+        severity: 'info',
+        message: nativeAndroid
+          ? 'Switched to Internal On-Device Server (works anywhere on Wi-Fi or 5G).'
+          : 'Cleared remote backend URL (using same-origin).',
+      });
       await onBackendUrlChanged?.();
       return;
     }
@@ -123,7 +130,12 @@ export function ServerSwitcherDialog({
   const handleClearBackendUrl = async () => {
     setBackendBaseUrl('');
     setBackendUrlInput('');
-    setBackendStatus({ severity: 'info', message: 'Reset to local same-origin backend.' });
+    setBackendStatus({
+      severity: 'success',
+      message: nativeAndroid
+        ? 'Switched back to Internal On-Device Server (no PC/VPS needed).'
+        : 'Reset to local same-origin backend.',
+    });
     await onBackendUrlChanged?.();
   };
 
@@ -186,7 +198,7 @@ export function ServerSwitcherDialog({
 
       <DialogContent sx={{ pt: 1.5 }}>
         <Stack spacing={2}>
-          {/* Android / Remote Maiterial Net BFF Server URL */}
+          {/* Android On-Device Engine / Optional Remote Backend URL */}
           <Box
             sx={{
               p: 2,
@@ -197,21 +209,50 @@ export function ServerSwitcherDialog({
                 : `1px solid ${theme.m3.outlineVariant}66`,
             }}
           >
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.6 }}>
-              <PhoneAndroidRoundedIcon fontSize="small" color="primary" />
-              <Typography variant="subtitle2" fontWeight={800}>
-                Maiterial Net Backend URL {nativeAndroid ? '(Android App)' : '(Mobile / Remote)'}
-              </Typography>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              justifyContent="space-between"
+              flexWrap="wrap"
+              useFlexGap
+              sx={{ mb: 0.8 }}
+            >
+              <Stack direction="row" spacing={1} alignItems="center">
+                <PhoneAndroidRoundedIcon fontSize="small" color="primary" />
+                <Typography variant="subtitle2" fontWeight={800}>
+                  {nativeAndroid
+                    ? 'Backend Engine (On-Device / Optional Remote)'
+                    : 'Maiterial Net Backend URL (Mobile / Remote)'}
+                </Typography>
+              </Stack>
+              {nativeAndroid && (
+                <Chip
+                  size="small"
+                  icon={usingInternal ? <CheckCircleRoundedIcon fontSize="small" /> : undefined}
+                  label={usingInternal ? 'Internal (On-Device)' : 'Remote Server'}
+                  color={usingInternal ? 'success' : 'primary'}
+                  sx={{ fontWeight: 800, height: 22 }}
+                />
+              )}
             </Stack>
+
+            {nativeAndroid && usingInternal && (
+              <Alert severity="success" sx={{ mb: 1.4, borderRadius: 3 }}>
+                <strong>Internal On-Device Server Active</strong> — Running directly inside your phone with no PC or external server required. Works anywhere on Wi-Fi or mobile data.
+              </Alert>
+            )}
+
             <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.4 }}>
-              Point the Android app (or remote browser) to your PC/LAN or self-hosted Maiterial Net server. On your PC, start with{' '}
-              <code>HOST=0.0.0.0 npm start</code> on the same Wi-Fi network.
+              {nativeAndroid
+                ? 'Leave empty to run 100% on-device anywhere. Optionally enter a PC/LAN or self-hosted Maiterial Net URL below if you prefer a remote backend.'
+                : 'Point a remote browser to your PC/LAN or self-hosted Maiterial Net server. On your PC, start with HOST=0.0.0.0 npm start on the same Wi-Fi network.'}
             </Typography>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <TextField
                 size="small"
                 fullWidth
-                label="Backend Server URL"
+                label={nativeAndroid ? 'Optional Remote Backend URL' : 'Backend Server URL'}
                 placeholder="http://192.168.1.50:3001 or https://maiterial.example.com"
                 value={backendUrlInput}
                 onChange={(e) => setBackendUrlInput(e.target.value)}
@@ -233,7 +274,7 @@ export function ServerSwitcherDialog({
                   onClick={handleClearBackendUrl}
                   sx={{ flexShrink: 0 }}
                 >
-                  Reset
+                  {nativeAndroid ? 'Use Internal (On-Device)' : 'Reset'}
                 </Button>
               )}
             </Stack>

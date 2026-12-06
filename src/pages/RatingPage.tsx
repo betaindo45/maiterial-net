@@ -26,6 +26,7 @@ import {
 import { B50ImageDialog } from '../components/B50ImageDialog';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { getNextRatingTarget } from '../utils/rating';
+import { saveBlobFile } from '../native/nativeHttp';
 
 interface RatingPageProps {
   profile: PlayerProfile;
@@ -83,14 +84,9 @@ export function RatingPage({ profile, rating, allSongs, onInspect }: RatingPageP
       .slice(0, 3);
   }, [allSongs, rating.newFloor, rating.oldFloor, rating.newCandidates, rating.oldCandidates]);
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     const blob = new Blob([JSON.stringify(rating, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `maimai-b50-${rating.totalRating}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    await saveBlobFile(blob, `maiterial-b50-${rating.totalRating}.json`);
   };
 
   const newSharePct =
