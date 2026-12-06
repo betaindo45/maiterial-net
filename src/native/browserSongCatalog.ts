@@ -48,13 +48,23 @@ interface ZetarakuPayload {
   updateTime?: string;
 }
 
-const DIFF_FROM_ZETARAKU: Record<string, Difficulty> = {
+const MAX_CATALOG_CHARS = 25 * 1024 * 1024;
+const SAFE_IMAGE_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function safeImageName(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!SAFE_IMAGE_NAME_RE.test(trimmed) || trimmed.includes('..')) return undefined;
+  return trimmed;
+}
+
+const DIFF_FROM_ZETARAKU: Record<string, Difficulty> = Object.assign(Object.create(null), {
   basic: 'Basic',
   advanced: 'Advanced',
   expert: 'Expert',
   master: 'Master',
   remaster: 'Re:MASTER',
-};
+});
 
 const DIFF_TO_ZETARAKU: Record<Difficulty, string> = {
   Basic: 'basic',
@@ -64,7 +74,7 @@ const DIFF_TO_ZETARAKU: Record<Difficulty, string> = {
   'Re:MASTER': 'remaster',
 };
 
-const GENRE_TRANSLATIONS: Record<string, string> = {
+const GENRE_TRANSLATIONS: Record<string, string> = Object.assign(Object.create(null), {
   'POPS＆アニメ': 'POPS & ANIME',
   'niconico＆ボーカロイド': 'niconico & VOCALOID',
   '東方Project': 'Touhou Project',
@@ -72,7 +82,7 @@ const GENRE_TRANSLATIONS: Record<string, string> = {
   maimai: 'maimai',
   'オンゲキ＆CHUNITHM': 'ONGEKI & CHUNITHM',
   '宴会場': 'UTAGE',
-};
+});
 
 let exactMap = new Map<string, ZetarakuSong>();
 let normalizedMap = new Map<string, ZetarakuSong>();
@@ -106,7 +116,7 @@ function indexSongs(payload: ZetarakuPayload): void {
   };
 
   for (const song of payload.songs || []) {
-    if (!song.title) continue;
+    if (!song || typeof song !== 'object' || typeof song.title !== 'string' || !song.title) continue;
     const isUtage = song.category === '宴会場';
     const keyExact = song.title.toLowerCase();
     const keyNorm = normalizeTitle(song.title);
@@ -120,8 +130,11 @@ function indexSongs(payload: ZetarakuPayload): void {
 
     if (!isUtage && Array.isArray(song.sheets)) {
       for (const sh of song.sheets) {
+        if (!sh || typeof sh !== 'object') continue;
         if (sh.type !== 'dx' && sh.type !== 'std') continue;
-        const diff = DIFF_FROM_ZETARAKU[sh.difficulty];
+        const diff = Object.hasOwn(DIFF_FROM_ZETARAKU, sh.difficulty)
+          ? DIFF_FROM_ZETARAKU[sh.difficulty]
+          : undefined;
         if (!diff) continue;
         if (!sh.regions || sh.regions.intl) {
           totals.intl[diff] += 1;
@@ -155,14 +168,24 @@ export async function ensureCatalogLoaded(force = false): Promise<void> {
         const res = await nativeHttpText(
           DATA_URL,
           { 'User-Agent': 'maiterial-net/1.0', Accept: 'application/json' },
-          15000
+          15000,
+          {
+            isAllowedUrl: (u) => u.startsWith('https://dp4p6x0xfi5o9.cloudfront.net/'),
+            maxChars: MAX_CATALOG_CHARS,
+          }
         );
         if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
         rawText = res.text;
       } else {
-        const res = await fetch(DATA_URL, { headers: { Accept: 'application/json' } });
+        const res = await fetch(DATA_URL, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(15_000),
+        });
         if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
         rawText = await res.text();
+        if (rawText.length > MAX_CATALOG_CHARS) {
+          throw new Error('Catalog exceeds maximum size');
+        }
       }
       const payload = JSON.parse(rawText) as ZetarakuPayload;
       if (Array.isArray(payload.songs) && payload.songs.length > 0) {
@@ -232,13 +255,14 @@ function buildMetadataForChart(
   const zType = chartType.toLowerCase();
   const zDiff = DIFF_TO_ZETARAKU[difficulty];
 
+  const sheets = Array.isArray(entry.sheets) ? entry.sheets.filter((s) => s && typeof s === 'object') : [];
   const matchedSheet =
-    entry.sheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
-    entry.sheets.find((s) => s.difficulty === zDiff) ||
-    entry.sheets[0];
+    sheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
+    sheets.find((s) => s.difficulty === zDiff) ||
+    sheets[0];
 
-  const otherCharts: CatalogSheetSummary[] = entry.sheets
-    .filter((s) => (s.type === 'dx' || s.type === 'std') && DIFF_FROM_ZETARAKU[s.difficulty])
+  const otherCharts: CatalogSheetSummary[] = sheets
+    .filter((s) => (s.type === 'dx' || s.type === 'std') && Object.hasOwn(DIFF_FROM_ZETARAKU, s.difficulty))
     .map((s) => ({
       type: s.type === 'dx' ? 'DX' : 'STD',
       difficulty: DIFF_FROM_ZETARAKU[s.difficulty],
@@ -251,8 +275,9 @@ function buildMetadataForChart(
       version: s.version || entry.version,
     }));
 
-  const jacketUrl = entry.imageName ? `${CDN_BASE}/img/cover-m/${entry.imageName}` : undefined;
-  const jacketFullUrl = entry.imageName ? `${CDN_BASE}/img/cover/${entry.imageName}` : undefined;
+  const img = safeImageName(entry.imageName);
+  const jacketUrl = img ? `${CDN_BASE}/img/cover-m/${img}` : undefined;
+  const jacketFullUrl = img ? `${CDN_BASE}/img/cover/${img}` : undefined;
 
   const meta: SongCatalogMetadata = {
     artist: entry.artist || undefined,
@@ -276,7 +301,9 @@ function buildMetadataForChart(
   return {
     meta,
     matchedSheet,
-    genreEn: GENRE_TRANSLATIONS[entry.category] || entry.category,
+    genreEn: Object.hasOwn(GENRE_TRANSLATIONS, entry.category)
+      ? GENRE_TRANSLATIONS[entry.category]
+      : entry.category,
   };
 }
 
@@ -370,11 +397,12 @@ export function enrichPlayRecord(record: PlayRecord): PlayRecord {
 export function enrichFavoriteSong(fav: FavoriteSongItem): FavoriteSongItem {
   const entry = findCatalogSong(fav.title);
   if (!entry) return fav;
+  const img = safeImageName(entry.imageName);
   return {
     ...fav,
     artist: entry.artist || fav.artist,
     bpm: entry.bpm ?? null,
     version: entry.version || undefined,
-    jacketUrl: entry.imageName ? `${CDN_BASE}/img/cover-m/${entry.imageName}` : fav.jacketUrl,
+    jacketUrl: img ? `${CDN_BASE}/img/cover-m/${img}` : fav.jacketUrl,
   };
 }

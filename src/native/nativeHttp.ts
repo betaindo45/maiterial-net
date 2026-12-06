@@ -18,6 +18,9 @@ interface FileSaverPluginInterface {
 
 const FileSaver = registerPlugin<FileSaverPluginInterface>('FileSaver');
 
+const MAX_TEXT_CHARS = 25 * 1024 * 1024;
+const MAX_IMAGE_BASE64_CHARS = Math.ceil((8 * 1024 * 1024 * 4) / 3) + 64;
+
 export function isCapacitorNative(): boolean {
   try {
     return Capacitor.isNativePlatform();
@@ -98,21 +101,53 @@ export async function nativeHttpRequest(options: {
 export async function nativeHttpText(
   url: string,
   headers?: Record<string, string>,
-  timeoutMs = 12000
+  timeoutMs = 12000,
+  options?: {
+    isAllowedUrl?: (candidateUrl: string) => boolean;
+    maxChars?: number;
+    maxRedirects?: number;
+  }
 ): Promise<{ ok: boolean; status: number; text: string }> {
-  const res = await nativeHttpRequest({
-    url,
-    method: 'GET',
-    headers,
-    disableRedirects: false,
-    responseType: 'text',
-    timeoutMs,
-  });
-  return {
-    ok: res.status >= 200 && res.status < 300,
-    status: res.status,
-    text: res.data,
-  };
+  const maxChars = options?.maxChars ?? MAX_TEXT_CHARS;
+  const maxRedirects = options?.maxRedirects ?? 5;
+  const checkUrl = options?.isAllowedUrl;
+
+  let currentUrl = url;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (checkUrl && !checkUrl(currentUrl)) {
+      return { ok: false, status: 0, text: '' };
+    }
+    const res = await nativeHttpRequest({
+      url: currentUrl,
+      method: 'GET',
+      headers,
+      disableRedirects: true,
+      responseType: 'text',
+      timeoutMs,
+    });
+
+    const loc = res.headers['location'];
+    if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
+      try {
+        const nextUrl = new URL(loc, currentUrl);
+        if (nextUrl.protocol !== 'https:') return { ok: false, status: 0, text: '' };
+        currentUrl = nextUrl.toString();
+        continue;
+      } catch {
+        return { ok: false, status: 0, text: '' };
+      }
+    }
+
+    if (res.data.length > maxChars) {
+      return { ok: false, status: 413, text: '' };
+    }
+    return {
+      ok: res.status >= 200 && res.status < 300,
+      status: res.status,
+      text: res.data,
+    };
+  }
+  return { ok: false, status: 0, text: '' };
 }
 
 const ALLOWED_IMAGE_MIME = new Set([
@@ -126,27 +161,55 @@ const ALLOWED_IMAGE_MIME = new Set([
 
 export async function nativeFetchImageAsDataUrl(
   url: string,
-  headers?: Record<string, string>
+  headers?: Record<string, string>,
+  isAllowedUrl?: (candidateUrl: string) => boolean
 ): Promise<string | null> {
   try {
-    const res = await nativeHttpRequest({
-      url,
-      method: 'GET',
-      headers,
-      disableRedirects: false,
-      responseType: 'blob',
-      timeoutMs: 12000,
-    });
-    if (res.status < 200 || res.status >= 300 || !res.data) return null;
-    const rawMime = (res.headers['content-type'] || 'image/jpeg').split(';')[0].trim().toLowerCase();
-    const mime = ALLOWED_IMAGE_MIME.has(rawMime)
-      ? rawMime === 'image/jpg'
-        ? 'image/jpeg'
-        : rawMime
-      : 'image/jpeg';
-    const b64 = res.data.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
-    if (!b64) return null;
-    return `data:${mime};base64,${b64}`;
+    let currentUrl = url;
+    let currentHeaders: Record<string, string> = { ...(headers || {}) };
+
+    for (let hop = 0; hop <= 5; hop++) {
+      if (isAllowedUrl && !isAllowedUrl(currentUrl)) return null;
+      const curOrigin = new URL(currentUrl).origin;
+
+      const res = await nativeHttpRequest({
+        url: currentUrl,
+        method: 'GET',
+        headers: currentHeaders,
+        disableRedirects: true,
+        responseType: 'blob',
+        timeoutMs: 12000,
+      });
+
+      const loc = res.headers['location'];
+      if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
+        const nextUrl = new URL(loc, currentUrl);
+        if (nextUrl.protocol !== 'https:') return null;
+        if (isAllowedUrl && !isAllowedUrl(nextUrl.toString())) return null;
+        if (nextUrl.origin !== curOrigin) {
+          // Strip sensitive headers on cross-origin redirect hops
+          const nextHeaders: Record<string, string> = {};
+          for (const [k, v] of Object.entries(currentHeaders)) {
+            const lk = k.toLowerCase();
+            if (lk !== 'cookie' && lk !== 'referer' && lk !== 'authorization') {
+              nextHeaders[k] = v;
+            }
+          }
+          currentHeaders = nextHeaders;
+        }
+        currentUrl = nextUrl.toString();
+        continue;
+      }
+
+      if (res.status < 200 || res.status >= 300 || !res.data) return null;
+      const rawMime = (res.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_IMAGE_MIME.has(rawMime)) return null;
+      const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const b64 = res.data.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+      if (!b64 || b64.length > MAX_IMAGE_BASE64_CHARS) return null;
+      return `data:${mime};base64,${b64}`;
+    }
+    return null;
   } catch {
     return null;
   }

@@ -23,6 +23,7 @@ import AutoStoriesRoundedIcon from '@mui/icons-material/AutoStoriesRounded';
 import type { EventMapDetail, EventMapItem } from '../types/maimai';
 import { maimaiApi } from '../services/api';
 import { useBackHandler } from '../native/backNavigation';
+import { toSafeExternalHttpUrl } from '../utils/safeUrl';
 
 const GAMERCH_VERSIONS = [
   '',
@@ -330,30 +331,36 @@ export function EventDetailSheet({ map, onClose }: EventDetailSheetProps) {
               )}
             </Box>
             <Stack direction="row" spacing={0.6} alignItems="center">
-              {detail?.wikiUrl && (
-                <Button
-                  size="small"
-                  href={detail.wikiUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '14px !important' }} />}
-                  sx={{ py: 0.25, px: 1.0, fontSize: '0.72rem' }}
-                >
-                  Gamerch Wiki
-                </Button>
-              )}
-              {detail?.upstreamUrl && (
-                <Button
-                  size="small"
-                  href={detail.upstreamUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '14px !important' }} />}
-                  sx={{ py: 0.25, px: 1.0, fontSize: '0.72rem' }}
-                >
-                  Official Page
-                </Button>
-              )}
+              {(() => {
+                const safeWikiUrl = toSafeExternalHttpUrl(detail?.wikiUrl, ['gamerch.com']);
+                return safeWikiUrl ? (
+                  <Button
+                    size="small"
+                    href={safeWikiUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                    sx={{ py: 0.25, px: 1.0, fontSize: '0.72rem' }}
+                  >
+                    Gamerch Wiki
+                  </Button>
+                ) : null;
+              })()}
+              {(() => {
+                const safeUpstreamUrl = toSafeExternalHttpUrl(detail?.upstreamUrl);
+                return safeUpstreamUrl ? (
+                  <Button
+                    size="small"
+                    href={safeUpstreamUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                    sx={{ py: 0.25, px: 1.0, fontSize: '0.72rem' }}
+                  >
+                    Official Page
+                  </Button>
+                ) : null;
+              })()}
             </Stack>
           </Stack>
 

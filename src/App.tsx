@@ -631,6 +631,8 @@ export function App() {
   ) => {
     const res = await maimaiApi.selectServer({ serverId, customOrigin, autoSwitch });
     setServerState(res);
+    setOfflineBanner(null);
+    await clearLiveSnapshot();
     resetPrivateState();
     await loadCoreData(false, `Switched server to ${serverId.toUpperCase()}`);
   };
@@ -638,6 +640,8 @@ export function App() {
   const handleAutoSelectServer = async (customOrigin?: string) => {
     const res = await maimaiApi.autoSelectServer(customOrigin);
     setServerState(res);
+    setOfflineBanner(null);
+    await clearLiveSnapshot();
     resetPrivateState();
     await loadCoreData(false, res.reason);
   };
@@ -806,6 +810,8 @@ export function App() {
     if (sessionExpiredPromptRef.current) {
       sessionExpiredPromptRef.current = false;
       setSessionExpiredPrompt(false);
+      setOfflineBanner(null);
+      void clearLiveSnapshot();
       resetPrivateState();
       void loadCoreData(false, 'Switched to Demo Sandbox mode.');
     }
@@ -881,6 +887,8 @@ export function App() {
                     setBackendBaseUrl('');
                     setQuickBackendUrl('');
                     setQuickBackendError(null);
+                    setOfflineBanner(null);
+                    await clearLiveSnapshot();
                     resetPrivateState();
                     await loadCoreData(false, 'Switched to Internal On-Device Server!');
                   }}
@@ -904,6 +912,8 @@ export function App() {
                     }
                     const saved = setBackendBaseUrl(quickBackendUrl);
                     setQuickBackendUrl(saved);
+                    setOfflineBanner(null);
+                    await clearLiveSnapshot();
                     resetPrivateState();
                     await loadCoreData(false, `Connected to ${saved}!`);
                   } finally {
@@ -1141,6 +1151,11 @@ export function App() {
           setIsLive(false);
           setOfflineBanner(null);
           await clearLiveSnapshot();
+          if (isNativeApp() && profile?.name) {
+            // On Android "Disconnect & Forget", also clear local rating progress history cleanly
+            clearProgressHistory(profile.name);
+            setProgressHistory(loadProgressHistory(profile.name));
+          }
           resetPrivateState();
           await loadCoreData(false);
           setToast({ message: 'Disconnected. Returned to Demo Sandbox mode.', severity: 'info' });
@@ -1155,6 +1170,8 @@ export function App() {
         onAutoSelect={handleAutoSelectServer}
         onProbeAll={handleProbeServers}
         onBackendUrlChanged={async () => {
+          setOfflineBanner(null);
+          await clearLiveSnapshot();
           resetPrivateState();
           await loadCoreData(false, 'Updated Maiterial Net backend server URL.');
         }}

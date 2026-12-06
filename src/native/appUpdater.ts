@@ -90,6 +90,61 @@ export function skipUpdateVersion(versionName: string): void {
   }
 }
 
+const GITHUB_API_HOSTS = new Set(['api.github.com']);
+
+function isAllowedGithubApiUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' && GITHUB_API_HOSTS.has(u.hostname.toLowerCase()) && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+function validateReleaseHtmlUrl(raw?: string): string {
+  const fallback = `https://github.com/${GITHUB_REPO}/releases`;
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    const u = new URL(raw);
+    if (
+      u.protocol === 'https:' &&
+      u.hostname.toLowerCase() === 'github.com' &&
+      !u.username &&
+      !u.password &&
+      (u.port === '' || u.port === '443') &&
+      u.pathname.toLowerCase().startsWith(`/${GITHUB_REPO.toLowerCase()}/`)
+    ) {
+      return u.toString();
+    }
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
+function validateReleaseApkUrl(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  try {
+    const lowerRaw = raw.toLowerCase();
+    if (lowerRaw.includes('..') || lowerRaw.includes('%2e') || lowerRaw.includes('\\')) return '';
+    const u = new URL(raw);
+    if (
+      u.protocol === 'https:' &&
+      u.hostname.toLowerCase() === 'github.com' &&
+      !u.username &&
+      !u.password &&
+      (u.port === '' || u.port === '443') &&
+      u.pathname.toLowerCase().startsWith(`/${GITHUB_REPO.toLowerCase()}/releases/download/`) &&
+      u.pathname.toLowerCase().endsWith('.apk')
+    ) {
+      return u.toString();
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
 export async function checkForAppUpdate(options?: {
   manual?: boolean;
 }): Promise<UpdateReleaseInfo | null> {
@@ -110,7 +165,10 @@ export async function checkForAppUpdate(options?: {
     'User-Agent': 'MaiterialNet-AndroidUpdater',
   };
 
-  let res = await nativeHttpText(RELEASES_LATEST_API, headers, 10000);
+  let res = await nativeHttpText(RELEASES_LATEST_API, headers, 10000, {
+    isAllowedUrl: isAllowedGithubApiUrl,
+    maxChars: 2 * 1024 * 1024,
+  });
 
   if (typeof window !== 'undefined') {
     localStorage.setItem(LAST_CHECK_STORAGE_KEY, String(Date.now()));
@@ -143,7 +201,10 @@ export async function checkForAppUpdate(options?: {
 
   // Fallback to recent releases list (handles prereleases or latest release still building its APK)
   if (!data) {
-    res = await nativeHttpText(RELEASES_LIST_API, headers, 10000);
+    res = await nativeHttpText(RELEASES_LIST_API, headers, 10000, {
+      isAllowedUrl: isAllowedGithubApiUrl,
+      maxChars: 2 * 1024 * 1024,
+    });
     if (!res.ok) {
       if (manual) {
         throw new Error(
@@ -179,8 +240,9 @@ export async function checkForAppUpdate(options?: {
   const assets = Array.isArray(data.assets) ? data.assets : [];
   const apkAsset = assets.find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
 
+  const safeApkUrl = validateReleaseApkUrl(apkAsset?.browser_download_url);
   const hasUpdate = Boolean(
-    apkAsset?.browser_download_url && compareVersions(versionName, currentVersion) > 0
+    safeApkUrl && compareVersions(versionName, currentVersion) > 0
   );
 
   if (!manual && hasUpdate && typeof window !== 'undefined') {
@@ -196,8 +258,8 @@ export async function checkForAppUpdate(options?: {
     title: String(data.name || tagName || 'New Release').trim(),
     notes: String(data.body || '').trim(),
     publishedAt: String(data.published_at || ''),
-    htmlUrl: String(data.html_url || `https://github.com/${GITHUB_REPO}/releases`),
-    apkUrl: String(apkAsset?.browser_download_url || ''),
+    htmlUrl: validateReleaseHtmlUrl(data.html_url),
+    apkUrl: safeApkUrl,
     apkName: String(apkAsset?.name || `Maiterial-Net-${tagName}.apk`),
     apkSize: Number(apkAsset?.size || 0),
     currentVersion,
@@ -210,12 +272,16 @@ export async function downloadAndInstallApk(
   versionName: string,
   onProgress?: (progress: UpdateDownloadProgress) => void
 ): Promise<{ status: 'installing' | 'needs_permission' }> {
+  const safeApkUrl = validateReleaseApkUrl(apkUrl);
+  if (!safeApkUrl) {
+    throw new Error('Blocked untrusted APK download URL.');
+  }
   let listener: PluginListenerHandle | null = null;
   try {
     if (onProgress) {
       listener = await AppUpdater.addListener('downloadProgress', onProgress);
     }
-    const res = await AppUpdater.downloadAndInstall({ url: apkUrl, versionName });
+    const res = await AppUpdater.downloadAndInstall({ url: safeApkUrl, versionName });
     return { status: res.status };
   } finally {
     if (listener) {

@@ -9,26 +9,32 @@ concurrency:
   group: android-release-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  android-release-apk:
+  # Job 1: Unprivileged build — compiles web bundle & unsigned release APK (no signing secrets, read-only repo access)
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: 24
           cache: npm
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
         with:
           distribution: zulu
           java-version: 21
@@ -49,22 +55,26 @@ jobs:
       - name: Typecheck & build web bundle
         run: |
           npm run build
-          npx tsc -p tsconfig.node.json --noEmit
+          npx --no-install tsc -p tsconfig.node.json --noEmit
 
       - name: Sync Capacitor Android project
-        run: npx cap sync android
+        run: npx --no-install cap sync android
 
-      - name: Determine release version label
+      - name: Determine & validate release version label
         id: meta
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
           else
             TAG="build-${GITHUB_RUN_NUMBER}"
           fi
+
+          if [[ ! "$TAG" =~ ^(v\.?[0-9]+\.[0-9]+(\.[0-9]+)?([-.][0-9A-Za-z._-]+)?|build-[0-9]+)$ ]]; then
+            echo "::error::Invalid release tag format."
+            exit 1
+          fi
+
           CLEAN_VER="$(printf '%s' "$TAG" | sed -E 's/^[vV][._-]*//')"
           if [[ "$CLEAN_VER" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))? ]]; then
             MAJ="${BASH_REMATCH[1]}"
@@ -76,52 +86,119 @@ jobs:
             VER_NAME="1.0.${GITHUB_RUN_NUMBER}"
             VER_CODE=$(( 10000 + GITHUB_RUN_NUMBER ))
           fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Signed Release APK
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'version_name=%s\n' "$VER_NAME" >> "$GITHUB_OUTPUT"
+          printf 'version_code=%s\n' "$VER_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Build Unsigned Release APK
         working-directory: android
+        shell: bash
+        env:
+          APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          ls -lh app/build/outputs/apk/release/
+
+      - name: Upload Unsigned APK artifact
+        uses: actions/upload-artifact@b4b15b8c7c6ac21eacc8fcf01d525b29225785e1 # v4.4.3
+        with:
+          name: unsigned-release-apk
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  # Job 2: Isolated signing — no repo checkout, no npm/Gradle, no contents: write
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Download Unsigned APK
+        uses: actions/download-artifact@fa0a91b85d4f404e4f4e00ecd3349419a4f93885 # v4.1.8
+        with:
+          name: unsigned-release-apk
+          path: unsigned-apk
+
+      - name: Align & Sign Release APK
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
             echo "::error::Missing Android signing secrets. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in Settings -> Secrets and variables -> Actions."
             exit 1
           fi
-          trap 'rm -f app/release-keystore.jks' EXIT
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
-          chmod +x gradlew
-          ANDROID_KEYSTORE_PATH="$PWD/app/release-keystore.jks" ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare Release APK
-        shell: bash
-        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BUILD_TOOLS_DIR="$(find "$SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            echo "::error::Android SDK build-tools not found."
+            exit 1
+          fi
+
+          umask 077
+          KS_PATH="${RUNNER_TEMP}/release-keystore.jks"
+          trap 'rm -f "$KS_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+          chmod 600 "$KS_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+
           mkdir -p release-assets
-          cp android/app/build/outputs/apk/release/app-release.apk "release-assets/Maiterial-Net-${{ steps.meta.outputs.tag }}-release.apk"
+          ALIGNED_APK="${RUNNER_TEMP}/app-aligned.apk"
+          SIGNED_APK="release-assets/Maiterial-Net-${TAG}-release.apk"
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 unsigned-apk/app-release-unsigned.apk "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KS_PATH" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
+          rm -f "$ALIGNED_APK"
           ls -lh release-assets
 
-      - name: Upload Release APK workflow artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload Signed Release APK artifact
+        uses: actions/upload-artifact@b4b15b8c7c6ac21eacc8fcf01d525b29225785e1 # v4.4.3
         with:
-          name: Maiterial-Net-${{ steps.meta.outputs.tag }}-release-apk
+          name: Maiterial-Net-${{ needs.build.outputs.tag }}-release-apk
           path: release-assets/*.apk
           if-no-files-found: error
 
+  # Job 3: Release publishing — tag pushes only, no signing secrets
+  publish:
+    needs: [build, sign]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository for changelog generation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download Signed Release APK
+        uses: actions/download-artifact@fa0a91b85d4f404e4f4e00ecd3349419a4f93885 # v4.1.8
+        with:
+          name: Maiterial-Net-${{ needs.build.outputs.tag }}-release-apk
+          path: release-assets
+
       - name: Generate release changelog
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        id: notes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          VER_NAME: ${{ steps.meta.outputs.version_name }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VER_NAME: ${{ needs.build.outputs.version_name }}
         run: |
           mkdir -p release-assets
           NOTES_FILE="release-assets/release-notes.md"
@@ -173,10 +250,9 @@ jobs:
           cat "$NOTES_FILE"
 
       - name: Attach Release APK to GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@c062e08bd532815e2082a7e09ce9571a6592a176 # v2.2.1
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Maiterial Net ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: Maiterial Net ${{ needs.build.outputs.tag }}
           body_path: release-assets/release-notes.md
           files: release-assets/*.apk

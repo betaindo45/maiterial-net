@@ -28,6 +28,7 @@ import {
   type UpdateReleaseInfo,
 } from '../native/appUpdater';
 import { useBackHandler } from '../native/backNavigation';
+import { toSafeExternalHttpUrl } from '../utils/safeUrl';
 
 interface UpdateDialogProps {
   open: boolean;
@@ -259,7 +260,10 @@ export function UpdateDialog({ open, release, onClose }: UpdateDialogProps) {
             size="small"
             color="inherit"
             endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-            href={release.htmlUrl}
+            href={
+              toSafeExternalHttpUrl(release.htmlUrl, ['github.com']) ||
+              'https://github.com/betaindo45/maiterial-net/releases'
+            }
             target="_blank"
             rel="noopener noreferrer"
           >

@@ -4,6 +4,8 @@
  * and IEEE 802.3 CRC-32 checksums so archives extract cleanly on Windows, macOS, iOS, and Linux.
  */
 
+import { sanitizeDownloadFilename } from './safeUrl';
+
 export interface ZipEntryInput {
   filename: string;
   data: Uint8Array;
@@ -43,7 +45,7 @@ function toDosTimeDate(date: Date): { dosTime: number; dosDate: number } {
 }
 
 function deduplicateFilename(rawName: string, used: Set<string>): string {
-  const clean = rawName.replace(/^\/+/, '').replace(/\\/g, '/') || 'photo.jpg';
+  const clean = sanitizeDownloadFilename(rawName, 'photo.jpg');
   if (!used.has(clean.toLowerCase())) {
     used.add(clean.toLowerCase());
     return clean;

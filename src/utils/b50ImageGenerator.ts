@@ -1,4 +1,4 @@
-import { fetchOnDeviceDataUrl, isUsingOnDeviceBackend, resolveApiUrl } from '../services/api';
+import { fetchOnDeviceDataUrl, getBackendBaseUrl, isUsingOnDeviceBackend, resolveApiUrl } from '../services/api';
 import type { ClearRank, Difficulty, FcStatus, FsStatus, PlayerProfile, RatingBreakdown, SongScore } from '../types/maimai';
 import { DIFFICULTY_META, getRatingTier } from './rating';
 
@@ -170,19 +170,33 @@ function resolveNewVersionPairLabel(newSongs: SongScore[]): string {
  * Route external jacket/icon URLs through our same-origin `/api/asset` proxy
  * (or on-device native HTTP bridge on Android) so HTML5 Canvas remains completely untainted for PNG export.
  */
+const SAFE_RASTER_DATA_URI_RE = /^data:image\/(png|jpeg|webp|gif|avif);base64,/i;
+
 function toCanvasSafeImageUrl(url?: string): string | null {
   if (!url || typeof url !== 'string') return null;
   const trimmed = url.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('data:image/')) return trimmed;
+  if (!trimmed || trimmed.startsWith('//')) return null;
+  if (trimmed.startsWith('data:')) {
+    return SAFE_RASTER_DATA_URI_RE.test(trimmed) ? trimmed : null;
+  }
   if (trimmed.startsWith('/api/')) return resolveApiUrl(trimmed);
   if (trimmed.startsWith('/')) return trimmed;
-  if (/^https?:\/\/[^/]+\/api\/asset\?/i.test(trimmed)) return trimmed;
-  if (trimmed.startsWith('https://')) {
-    if (isUsingOnDeviceBackend()) {
-      return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const allowedOrigin = getBackendBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '');
+      if (parsed.pathname === '/api/asset' && parsed.origin === allowedOrigin) {
+        return trimmed;
+      }
+      if (parsed.protocol === 'https:') {
+        if (isUsingOnDeviceBackend()) {
+          return trimmed;
+        }
+        return resolveApiUrl(`/api/asset?url=${encodeURIComponent(trimmed)}`);
+      }
+    } catch {
+      return null;
     }
-    return resolveApiUrl(`/api/asset?url=${encodeURIComponent(trimmed)}`);
   }
   return null;
 }

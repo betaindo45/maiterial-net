@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- capacitor:cleartext created ref -->
+    <!-- Allows optional user-confirmed private LAN PC backends (e.g. http://192.168.x.x:3001);
+         all built-in portals, catalogs, updater, and WebView origins enforce HTTPS in code. -->
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
+import net from 'node:net';
 import * as cheerio from 'cheerio';
 import {
-  assertSafeOutboundUrl,
   normalizeCustomOrigin,
   probeAllServers,
   readResponseBufferWithLimit,
   readResponseTextWithLimit,
   resolveServerDefinition,
+  safeFetch,
 } from './servers.js';
 import type { ServerId } from '../src/types/maimai.js';
 
@@ -15,14 +16,17 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export interface CookieRecord {
+  name: string;
   value: string;
   secure: boolean;
   path: string;
   hostOnly: boolean;
+  expiresAt?: number;
 }
 
 export interface SessionState {
   id: string;
+  ephemeralDemo?: boolean;
   createdAt: number;
   lastAccessAt: number;
   authEpoch: number;
@@ -31,7 +35,7 @@ export interface SessionState {
   customOrigin: string;
   autoSwitch: boolean;
   lastSwitchReason?: string;
-  cookies: Map<string, Map<string, CookieRecord>>; // normalized lowercase domain -> (cookieName -> CookieRecord)
+  cookies: Map<string, Map<string, CookieRecord>>; // normalized lowercase domain -> (cookieKey -> CookieRecord)
   authenticated: boolean;
   mode: 'live' | 'demo';
   playerName?: string;
@@ -39,9 +43,11 @@ export interface SessionState {
   aimeCards?: Array<{ idx: string; name: string }>;
   lastError?: string;
   discoveredPaths: Set<string>;
-  pageCache: Map<string, { html: string; fetchedAt: number }>;
+  pageCache: Map<string, { html: string; bytes: number; fetchedAt: number }>;
+  pageCacheBytes: number;
   lastVisitedUrl: string;
   queue: Promise<unknown>;
+  queueDepth: number;
   lastRequestAt: number;
 }
 
@@ -51,11 +57,19 @@ const SESSION_IDLE_TTL_MS = 1000 * 60 * 60 * 24; // 24h idle TTL
 const SESSION_ABS_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7d absolute TTL
 const MAX_SESSIONS = 200;
 const MAX_PAGE_CACHE_ENTRIES = 60;
+const MAX_PAGE_CACHE_BYTES = 10 * 1024 * 1024; // 10 MB per session
 const MAX_DISCOVERED_PATHS = 200;
+const MAX_QUEUE_DEPTH = 16;
+const MAX_COOKIE_DOMAINS = 12;
+const MAX_COOKIES_PER_DOMAIN = 60;
+const MAX_RAW_COOKIE_STRING_LEN = 16 * 1024;
+const MAX_CONCURRENT_ASSETS = 16;
 const FETCH_TIMEOUT_MS = 15_000;
 const ASSET_TIMEOUT_MS = 10_000;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_ASSET_BYTES = 8 * 1024 * 1024;
+
+let activeAssetFetches = 0;
 
 const ALLOWED_IMAGE_MIME = new Set([
   'image/png',
@@ -72,7 +86,22 @@ const BUILTIN_UPSTREAM_HOSTS = new Set([
   'lng-tgk-aime-gw.am-all.net',
   'gw.sega.jp',
   'my-aime.net',
+  'sega.jp',
+  'www.sega.jp',
+  'maimai.sega.com',
+  'maimai.sega.jp',
 ]);
+
+const SAFE_ASSET_MEDIA_PREFIXES = [
+  '/maimai-mobile/img/',
+  '/maimai-mobile/record/photo/',
+  '/maimai-mobile/playerData/photo/',
+  '/maimai/img/',
+  '/maimai/jacket/',
+];
+
+const SAFE_COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const UNSAFE_HEADER_CHARS_RE = /[\r\n\0]/;
 
 const PUBLIC_SUFFIX_2L = new Set([
   'co.jp',
@@ -83,16 +112,46 @@ const PUBLIC_SUFFIX_2L = new Set([
   'co.uk',
   'org.uk',
   'com.au',
+  'net.au',
   'com.sg',
   'com.tw',
   'com.hk',
   'com.cn',
   'co.kr',
   'co.id',
+  'co.nz',
+  'com.br',
+  'cloudfront.net',
+  'github.io',
+  'pages.dev',
+  'workers.dev',
+  'appspot.com',
 ]);
 
 const sessions = new Map<string, SessionState>();
 const onSessionDestroyedListeners: Array<(sessionId: string) => void> = [];
+
+const STATELESS_DEMO_SESSION: SessionState = {
+  id: 'demo-stateless',
+  ephemeralDemo: true,
+  createdAt: 0,
+  lastAccessAt: 0,
+  authEpoch: 1,
+  abortController: new AbortController(),
+  serverId: 'intl',
+  customOrigin: '',
+  autoSwitch: true,
+  cookies: new Map(),
+  authenticated: false,
+  mode: 'demo',
+  discoveredPaths: new Set(),
+  pageCache: new Map(),
+  pageCacheBytes: 0,
+  lastVisitedUrl: 'https://maimaidx-eng.com/maimai-mobile/home/',
+  queue: Promise.resolve(),
+  queueDepth: 0,
+  lastRequestAt: 0,
+};
 
 export function onSessionDestroyed(listener: (sessionId: string) => void): void {
   onSessionDestroyedListeners.push(listener);
@@ -105,31 +164,45 @@ function isSessionExpired(session: SessionState, now = Date.now()): boolean {
   );
 }
 
+function evictSessionById(id: string, sess: SessionState): void {
+  clearSessionAuth(sess);
+  sessions.delete(id);
+  for (const fn of onSessionDestroyedListeners) fn(id);
+}
+
 function pruneSessions(): void {
   const now = Date.now();
   for (const [id, sess] of sessions.entries()) {
     if (isSessionExpired(sess, now)) {
-      sessions.delete(id);
-      for (const fn of onSessionDestroyedListeners) fn(id);
+      evictSessionById(id, sess);
     }
   }
   while (sessions.size >= MAX_SESSIONS) {
-    let oldestId: string | null = null;
-    let oldestTime = Infinity;
+    // Always evict unauthenticated demo sessions before ever touching authenticated live sessions
+    let candidateId: string | null = null;
+    let candidateTime = Infinity;
     for (const [id, sess] of sessions.entries()) {
-      if (sess.lastAccessAt < oldestTime) {
-        oldestTime = sess.lastAccessAt;
-        oldestId = id;
+      if (!sess.authenticated && sess.lastAccessAt < candidateTime) {
+        candidateTime = sess.lastAccessAt;
+        candidateId = id;
       }
     }
-    if (!oldestId) break;
-    sessions.delete(oldestId);
-    for (const fn of onSessionDestroyedListeners) fn(oldestId);
+    if (!candidateId) {
+      for (const [id, sess] of sessions.entries()) {
+        if (sess.lastAccessAt < candidateTime) {
+          candidateTime = sess.lastAccessAt;
+          candidateId = id;
+        }
+      }
+    }
+    if (!candidateId) break;
+    const victim = sessions.get(candidateId);
+    if (victim) evictSessionById(candidateId, victim);
+    else sessions.delete(candidateId);
   }
 }
 
-// Strict server-issued session lookup: never adopt unknown caller-supplied session IDs (prevents session fixation)
-export function getOrCreateSession(sessionId?: unknown): SessionState {
+export function getExistingSession(sessionId?: unknown): SessionState | null {
   const now = Date.now();
   if (typeof sessionId === 'string' && /^[a-f0-9]{48}$/.test(sessionId)) {
     const existing = sessions.get(sessionId);
@@ -138,11 +211,22 @@ export function getOrCreateSession(sessionId?: unknown): SessionState {
       return existing;
     }
     if (existing) {
-      sessions.delete(sessionId);
-      for (const fn of onSessionDestroyedListeners) fn(sessionId);
+      evictSessionById(sessionId, existing);
     }
   }
+  return null;
+}
 
+export function getStatelessDemoSession(): SessionState {
+  return STATELESS_DEMO_SESSION;
+}
+
+// Strict server-issued session lookup: never adopt unknown caller-supplied session IDs (prevents session fixation)
+export function getOrCreateSession(sessionId?: unknown): SessionState {
+  const existing = getExistingSession(sessionId);
+  if (existing) return existing;
+
+  const now = Date.now();
   pruneSessions();
   const id = crypto.randomBytes(24).toString('hex');
   const session: SessionState = {
@@ -159,22 +243,29 @@ export function getOrCreateSession(sessionId?: unknown): SessionState {
     mode: 'demo',
     discoveredPaths: new Set(),
     pageCache: new Map(),
+    pageCacheBytes: 0,
     lastVisitedUrl: 'https://maimaidx-eng.com/maimai-mobile/home/',
     queue: Promise.resolve(),
+    queueDepth: 0,
     lastRequestAt: 0,
   };
   sessions.set(id, session);
   return session;
 }
 
-// Rotate session ID on privilege escalation (login / cookie sync)
+// Rotate session ID on privilege escalation (login / cookie sync) atomically
 export function rotateSessionId(session: SessionState): SessionState {
   const oldId = session.id;
+  if (!sessions.has(oldId) || !session.authenticated) {
+    throw new Error('SESSION_REVOKED');
+  }
   const newId = crypto.randomBytes(24).toString('hex');
   sessions.delete(oldId);
   session.id = newId;
   session.lastAccessAt = Date.now();
   sessions.set(newId, session);
+  // Clean up any demo state keyed to the old pre-auth session ID
+  for (const fn of onSessionDestroyedListeners) fn(oldId);
   return session;
 }
 
@@ -183,6 +274,7 @@ export function getActiveServerDef(session: SessionState) {
 }
 
 export function clearSessionAuth(session: SessionState): void {
+  if (session.ephemeralDemo) return;
   session.authEpoch += 1;
   try {
     session.abortController.abort();
@@ -199,11 +291,13 @@ export function clearSessionAuth(session: SessionState): void {
   session.lastError = undefined;
   session.discoveredPaths.clear();
   session.pageCache.clear();
+  session.pageCacheBytes = 0;
   session.customOrigin = '';
   session.serverId = 'intl';
 }
 
 export function destroySession(session: SessionState): void {
+  if (session.ephemeralDemo) return;
   const oldId = session.id;
   clearSessionAuth(session);
   sessions.delete(oldId);
@@ -211,13 +305,16 @@ export function destroySession(session: SessionState): void {
 }
 
 export function invalidateSessionCache(session: SessionState, pathPrefix?: string): void {
+  if (session.ephemeralDemo) return;
   if (!pathPrefix) {
     session.pageCache.clear();
+    session.pageCacheBytes = 0;
     return;
   }
-  for (const key of session.pageCache.keys()) {
+  for (const [key, entry] of session.pageCache.entries()) {
     if (key.startsWith(pathPrefix)) {
       session.pageCache.delete(key);
+      session.pageCacheBytes = Math.max(0, session.pageCacheBytes - entry.bytes);
     }
   }
 }
@@ -229,60 +326,69 @@ export function switchSessionServer(
   autoSwitch?: boolean,
   reason?: string
 ): void {
+  if (session.ephemeralDemo) return;
   const prevOrigin = session.customOrigin;
-  if (nextServerId === 'custom') {
-    if (customOrigin !== undefined) {
-      session.customOrigin = normalizeCustomOrigin(customOrigin);
-    }
-  } else {
-    // Clear persisted customOrigin when switching back to built-in servers
-    session.customOrigin = '';
-  }
+  const nextCustomOrigin =
+    nextServerId === 'custom'
+      ? customOrigin !== undefined
+        ? normalizeCustomOrigin(customOrigin)
+        : session.customOrigin
+      : '';
 
   if (autoSwitch !== undefined) {
     session.autoSwitch = Boolean(autoSwitch);
   }
 
-  const changedServer = session.serverId !== nextServerId || prevOrigin !== session.customOrigin;
-  session.serverId = nextServerId;
-  if (reason) session.lastSwitchReason = reason;
-
-  if (changedServer) {
+  const changedServer = session.serverId !== nextServerId || prevOrigin !== nextCustomOrigin;
+  if (changedServer || nextServerId === 'demo') {
+    session.authEpoch += 1;
+    try {
+      session.abortController.abort();
+    } catch {
+      // ignore
+    }
+    session.abortController = new AbortController();
+    session.cookies.clear();
+    session.authenticated = false;
+    session.mode = 'demo';
+    session.playerName = undefined;
+    session.connectedAt = undefined;
+    session.aimeCards = undefined;
     session.pageCache.clear();
+    session.pageCacheBytes = 0;
     session.discoveredPaths.clear();
   }
 
-  if (nextServerId === 'demo') {
-    session.authEpoch += 1;
-    session.authenticated = false;
-    session.mode = 'demo';
-    session.cookies.clear();
-    session.playerName = undefined;
-  } else if (changedServer) {
-    // Switching live server or changing customOrigin always requires fresh auth verification
-    session.authenticated = false;
-    session.mode = 'demo';
-    session.playerName = undefined;
-  }
+  session.customOrigin = nextCustomOrigin;
+  session.serverId = nextServerId;
+  if (reason) session.lastSwitchReason = reason;
 }
 
 function enqueueSessionTask<T>(session: SessionState, task: (epoch: number) => Promise<T>): Promise<T> {
+  if (session.queueDepth >= MAX_QUEUE_DEPTH) {
+    return Promise.reject(new Error('QUEUE_OVERFLOW'));
+  }
   const scheduledEpoch = session.authEpoch;
+  session.queueDepth += 1;
   const run = async (): Promise<T> => {
-    if (session.authEpoch !== scheduledEpoch) {
-      throw new Error('SESSION_REVOKED');
-    }
-    const gap = HUMAN_PACE_MS - (Date.now() - session.lastRequestAt);
-    if (gap > 0) {
-      await new Promise((r) => setTimeout(r, gap));
-    }
-    if (session.authEpoch !== scheduledEpoch) {
-      throw new Error('SESSION_REVOKED');
-    }
     try {
-      return await task(scheduledEpoch);
+      if (session.authEpoch !== scheduledEpoch) {
+        throw new Error('SESSION_REVOKED');
+      }
+      const gap = HUMAN_PACE_MS - (Date.now() - session.lastRequestAt);
+      if (gap > 0) {
+        await new Promise((r) => setTimeout(r, gap));
+      }
+      if (session.authEpoch !== scheduledEpoch) {
+        throw new Error('SESSION_REVOKED');
+      }
+      try {
+        return await task(scheduledEpoch);
+      } finally {
+        session.lastRequestAt = Date.now();
+      }
     } finally {
-      session.lastRequestAt = Date.now();
+      session.queueDepth = Math.max(0, session.queueDepth - 1);
     }
   };
   const next = session.queue.then(run, run);
@@ -300,8 +406,12 @@ function isPublicSuffixDomain(domain: string): boolean {
 function isValidCookieDomainForHost(cookieDomain: string, responseHost: string): boolean {
   const d = cookieDomain.toLowerCase().replace(/^\./, '').trim();
   const h = responseHost.toLowerCase().trim();
-  if (!d || !h || isPublicSuffixDomain(d)) return false;
+  if (!d || !h || net.isIP(h) !== 0 || isPublicSuffixDomain(d)) return false;
   return h === d || h.endsWith(`.${d}`);
+}
+
+function makeCookieKey(path: string, hostOnly: boolean, name: string): string {
+  return `${path}|${hostOnly ? '1' : '0'}|${name}`;
 }
 
 function storeCookiesFromResponse(
@@ -310,9 +420,13 @@ function storeCookiesFromResponse(
   response: Response,
   expectedEpoch: number
 ): void {
-  if (session.authEpoch !== expectedEpoch) return;
+  if (session.authEpoch !== expectedEpoch || session.ephemeralDemo) return;
   const parsedUrl = new URL(url);
   const defaultHost = parsedUrl.hostname.toLowerCase();
+  const isHttpsReq = parsedUrl.protocol === 'https:';
+  const isCustomHost = Boolean(
+    session.customOrigin && new URL(session.customOrigin).hostname.toLowerCase() === defaultHost
+  );
   const setCookies =
     typeof response.headers.getSetCookie === 'function'
       ? response.headers.getSetCookie()
@@ -329,20 +443,24 @@ function storeCookiesFromResponse(
 
     const name = firstSegment.slice(0, eqIdx).trim();
     const val = firstSegment.slice(eqIdx + 1).trim();
+    if (!SAFE_COOKIE_NAME_RE.test(name) || UNSAFE_HEADER_CHARS_RE.test(val)) continue;
 
     let domain = defaultHost;
     let hostOnly = true;
     let cookiePath = '/';
     let secure = false;
     let expired = false;
+    let expiresAt: number | undefined;
     let domainRejected = false;
+    let hasDomainAttr = false;
 
     for (const attr of segments.slice(1)) {
       const lower = attr.toLowerCase();
       if (lower.startsWith('domain=')) {
+        hasDomainAttr = true;
         const d = attr.slice(7).trim().replace(/^\./, '').toLowerCase();
         if (d) {
-          if (!isValidCookieDomainForHost(d, defaultHost)) {
+          if (isCustomHost || !isValidCookieDomainForHost(d, defaultHost)) {
             domainRejected = true;
             break;
           }
@@ -354,26 +472,38 @@ function storeCookiesFromResponse(
         if (p.startsWith('/')) cookiePath = p;
       } else if (lower === 'secure') {
         secure = true;
-      } else if (lower === 'max-age=0' || lower.startsWith('max-age=-')) {
-        expired = true;
+      } else if (lower.startsWith('max-age=')) {
+        const sec = Number.parseInt(attr.slice(8).trim(), 10);
+        if (!Number.isNaN(sec)) {
+          if (sec <= 0) expired = true;
+          else expiresAt = Date.now() + sec * 1000;
+        }
       } else if (lower.startsWith('expires=')) {
         const expDate = Date.parse(attr.slice(8).trim());
-        if (!Number.isNaN(expDate) && expDate < Date.now()) {
-          expired = true;
+        if (!Number.isNaN(expDate)) {
+          if (expDate <= Date.now()) expired = true;
+          else if (expiresAt === undefined) expiresAt = expDate;
         }
       }
     }
 
     if (domainRejected) continue;
+    if (name.startsWith('__Secure-') && (!secure || !isHttpsReq)) continue;
+    if (name.startsWith('__Host-') && (!secure || !isHttpsReq || hasDomainAttr || cookiePath !== '/')) {
+      continue;
+    }
 
     if (!session.cookies.has(domain)) {
+      if (session.cookies.size >= MAX_COOKIE_DOMAINS) continue;
       session.cookies.set(domain, new Map());
     }
     const jar = session.cookies.get(domain)!;
+    const key = makeCookieKey(cookiePath, hostOnly, name);
     if (val === '' || expired) {
-      jar.delete(name);
+      jar.delete(key);
     } else {
-      jar.set(name, { value: val, secure, path: cookiePath, hostOnly });
+      if (!jar.has(key) && jar.size >= MAX_COOKIES_PER_DOMAIN) continue;
+      jar.set(key, { name, value: val, secure, path: cookiePath, hostOnly, expiresAt });
     }
   }
 }
@@ -383,26 +513,48 @@ function getCookieHeader(session: SessionState, url: string): string {
   const host = parsed.hostname.toLowerCase();
   const reqPath = parsed.pathname || '/';
   const isHttps = parsed.protocol === 'https:';
-  const merged = new Map<string, string>();
+  const now = Date.now();
+  const matches: Array<{ name: string; value: string; exact: boolean; pathLen: number }> = [];
 
   for (const [storedDomain, jar] of session.cookies.entries()) {
-    for (const [k, rec] of jar.entries()) {
-      const hostMatch = rec.hostOnly
-        ? host === storedDomain
-        : host === storedDomain || host.endsWith(`.${storedDomain}`);
-      if (!hostMatch) continue;
+    const exact = host === storedDomain;
+    const sub = net.isIP(host) === 0 && host.endsWith(`.${storedDomain}`);
+    if (!exact && !sub) continue;
+
+    for (const [key, rec] of jar.entries()) {
+      if (rec.expiresAt !== undefined && rec.expiresAt <= now) {
+        jar.delete(key);
+        continue;
+      }
+      if (rec.hostOnly && !exact) continue;
       if (rec.secure && !isHttps) continue;
-      if (!reqPath.startsWith(rec.path)) continue;
-      merged.set(k, rec.value);
+      // RFC 6265 §5.1.4 path-match boundary check
+      const pathOk =
+        reqPath === rec.path ||
+        (reqPath.startsWith(rec.path) &&
+          (rec.path.endsWith('/') || reqPath[rec.path.length] === '/'));
+      if (!pathOk) continue;
+      matches.push({ name: rec.name, value: rec.value, exact, pathLen: rec.path.length });
     }
   }
-  return Array.from(merged.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
+
+  matches.sort((a, b) => {
+    if (b.pathLen !== a.pathLen) return b.pathLen - a.pathLen;
+    return Number(b.exact) - Number(a.exact);
+  });
+
+  const emitted = new Set<string>();
+  const pairs: string[] = [];
+  for (const m of matches) {
+    if (emitted.has(m.name)) continue;
+    emitted.add(m.name);
+    pairs.push(`${m.name}=${m.value}`);
+  }
+  return pairs.join('; ');
 }
 
 function recordDiscoveredLinks(session: SessionState, html: string, expectedEpoch: number): void {
-  if (session.authEpoch !== expectedEpoch) return;
+  if (session.authEpoch !== expectedEpoch || session.ephemeralDemo) return;
   const matches = html.matchAll(/href="(?:https?:\/\/[^/]+)?(\/maimai-mobile\/[^"#?]+)"/gi);
   for (const m of matches) {
     if (session.discoveredPaths.size >= MAX_DISCOVERED_PATHS) break;
@@ -410,14 +562,16 @@ function recordDiscoveredLinks(session: SessionState, html: string, expectedEpoc
   }
 }
 
-function isAllowedRedirectHost(session: SessionState, hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  if (BUILTIN_UPSTREAM_HOSTS.has(h) || h.endsWith('.am-all.net') || h.endsWith('.sega.jp') || h.endsWith('.sega.com')) {
-    return true;
+function isAllowedRedirectUrl(session: SessionState, parsed: URL): boolean {
+  if (parsed.username || parsed.password) return false;
+  const h = parsed.hostname.toLowerCase();
+  if (BUILTIN_UPSTREAM_HOSTS.has(h)) {
+    return parsed.protocol === 'https:' && (parsed.port === '' || parsed.port === '443');
   }
   if (session.serverId === 'custom' && session.customOrigin) {
     try {
-      if (new URL(session.customOrigin).hostname.toLowerCase() === h) return true;
+      const cu = new URL(session.customOrigin);
+      if (cu.origin === parsed.origin) return true;
     } catch {
       // ignore
     }
@@ -425,7 +579,11 @@ function isAllowedRedirectHost(session: SessionState, hostname: string): boolean
   return false;
 }
 
-export function resolveSameOriginMaimaiUrl(origin: string, rawPath: string): string {
+export function resolveSameOriginMaimaiUrl(
+  origin: string,
+  rawPath: string,
+  requiredPrefix = '/maimai-mobile/'
+): string {
   const base = new URL(origin);
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
     throw new Error('INVALID_UPSTREAM_PATH');
@@ -434,7 +592,7 @@ export function resolveSameOriginMaimaiUrl(origin: string, rawPath: string): str
   if (resolved.origin !== base.origin) {
     throw new Error('FORBIDDEN_CROSS_ORIGIN_TARGET');
   }
-  if (!resolved.pathname.startsWith('/maimai-mobile/')) {
+  if (!resolved.pathname.startsWith(requiredPrefix)) {
     throw new Error('FORBIDDEN_UPSTREAM_PATH');
   }
   return resolved.toString();
@@ -449,7 +607,7 @@ export async function fetchWithJar(
 ): Promise<{ response: Response; finalUrl: string; text: string }> {
   let currentUrl = targetUrl;
   let method = options.method || 'GET';
-  let body = options.body;
+  let body = typeof options.body === 'string' ? options.body : undefined;
   const extraHeaders = { ...((options.headers as Record<string, string>) || {}) };
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -457,7 +615,10 @@ export async function fetchWithJar(
       throw new Error('SESSION_REVOKED');
     }
 
-    const parsedCurrent = await assertSafeOutboundUrl(currentUrl);
+    const parsedCurrent = new URL(currentUrl);
+    if (!isAllowedRedirectUrl(session, parsedCurrent)) {
+      throw new Error('FORBIDDEN_REDIRECT_HOST');
+    }
     const cookieHeader = getCookieHeader(session, currentUrl);
     const headers: Record<string, string> = {
       'User-Agent': USER_AGENT,
@@ -474,11 +635,10 @@ export async function fetchWithJar(
       AbortSignal.timeout(FETCH_TIMEOUT_MS),
     ]);
 
-    const response = await fetch(currentUrl, {
+    const response = await safeFetch(currentUrl, {
       method,
       headers,
       body,
-      redirect: 'manual',
       signal,
     });
 
@@ -487,15 +647,15 @@ export async function fetchWithJar(
     const status = response.status;
     const location = response.headers.get('location');
     if (location && [301, 302, 303, 307, 308].includes(status)) {
+      await response.body?.cancel().catch(() => {});
       const nextParsed = new URL(location, currentUrl);
-      // Block HTTPS -> HTTP protocol downgrades and unallowlisted redirect hosts
+      // Block HTTPS -> HTTP protocol downgrades and unallowlisted redirect origins
       if (parsedCurrent.protocol === 'https:' && nextParsed.protocol !== 'https:') {
         throw new Error('BLOCKED_HTTPS_DOWNGRADE');
       }
-      if (!isAllowedRedirectHost(session, nextParsed.hostname)) {
+      if (!isAllowedRedirectUrl(session, nextParsed)) {
         throw new Error('FORBIDDEN_REDIRECT_HOST');
       }
-      await assertSafeOutboundUrl(nextParsed.toString());
 
       const crossedOrigin = nextParsed.origin !== parsedCurrent.origin;
       if (crossedOrigin) {
@@ -761,17 +921,18 @@ export async function loginWithSegaId(
 
 function parseRawCookieString(rawCookieString: string): Map<string, CookieRecord> {
   const jar = new Map<string, CookieRecord>();
-  const cleaned = rawCookieString.replace(/^cookie\s*:\s*/i, '').trim();
+  const cleaned = rawCookieString.slice(0, MAX_RAW_COOKIE_STRING_LEN).replace(/^cookie\s*:\s*/i, '').trim();
   const pairs = cleaned.split(/[;\n]+/);
   for (const pair of pairs) {
+    if (jar.size >= MAX_COOKIES_PER_DOMAIN) break;
     const trimmed = pair.trim();
     if (!trimmed) continue;
     const eqIdx = trimmed.indexOf('=');
     if (eqIdx <= 0) continue;
     const k = trimmed.slice(0, eqIdx).trim();
     const v = trimmed.slice(eqIdx + 1).trim();
-    if (k && v) {
-      jar.set(k, { value: v, secure: true, path: '/', hostOnly: true });
+    if (k && v && SAFE_COOKIE_NAME_RE.test(k) && !UNSAFE_HEADER_CHARS_RE.test(v)) {
+      jar.set(makeCookieKey('/', true, k), { name: k, value: v, secure: true, path: '/', hostOnly: true });
     }
   }
   return jar;
@@ -818,10 +979,11 @@ export async function connectWithCookies(
 
       session.cookies.clear();
       session.cookies.set(host, new Map(parsedJar));
-      if (parsedJar.has('clal')) {
+      const clalKey = makeCookieKey('/', true, 'clal');
+      if (parsedJar.has(clalKey)) {
         session.cookies.set(
           'lng-tgk-aime-gw.am-all.net',
-          new Map([['clal', { ...parsedJar.get('clal')!, secure: true, path: '/', hostOnly: true }]])
+          new Map([[clalKey, { ...parsedJar.get(clalKey)!, secure: true, path: '/', hostOnly: true }]])
         );
       }
 
@@ -884,17 +1046,35 @@ async function trySilentReauth(session: SessionState, expectedEpoch: number): Pr
 }
 
 function setBoundedPageCache(session: SessionState, key: string, html: string): void {
+  if (session.ephemeralDemo) return;
+  const bytes = Buffer.byteLength(html, 'utf8');
+  if (bytes > MAX_PAGE_CACHE_BYTES / 2) return;
   const now = Date.now();
   for (const [k, v] of session.pageCache.entries()) {
     if (now - v.fetchedAt > PAGE_CACHE_TTL_MS) {
       session.pageCache.delete(k);
+      session.pageCacheBytes = Math.max(0, session.pageCacheBytes - v.bytes);
     }
   }
-  if (!session.pageCache.has(key) && session.pageCache.size >= MAX_PAGE_CACHE_ENTRIES) {
-    const oldest = session.pageCache.keys().next().value;
-    if (oldest !== undefined) session.pageCache.delete(oldest);
+  const existing = session.pageCache.get(key);
+  if (existing) {
+    session.pageCacheBytes = Math.max(0, session.pageCacheBytes - existing.bytes);
+    session.pageCache.delete(key);
   }
-  session.pageCache.set(key, { html, fetchedAt: now });
+  while (
+    session.pageCache.size >= MAX_PAGE_CACHE_ENTRIES ||
+    session.pageCacheBytes + bytes > MAX_PAGE_CACHE_BYTES
+  ) {
+    const oldestKey = session.pageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = session.pageCache.get(oldestKey);
+    session.pageCache.delete(oldestKey);
+    if (oldest) {
+      session.pageCacheBytes = Math.max(0, session.pageCacheBytes - oldest.bytes);
+    }
+  }
+  session.pageCache.set(key, { html, bytes, fetchedAt: now });
+  session.pageCacheBytes += bytes;
 }
 
 export async function fetchMaimaiPage(
@@ -1002,7 +1182,8 @@ export async function postMaimaiForm(
   session: SessionState,
   targetPath: string,
   fields: Record<string, string>,
-  refererPath = '/maimai-mobile/home/'
+  refererPath = '/maimai-mobile/home/',
+  requiredActionPrefix = '/maimai-mobile/'
 ): Promise<{ finalUrl: string; text: string }> {
   if (!session.authenticated || session.mode !== 'live' || session.serverId === 'demo') {
     throw new Error('NOT_AUTHENTICATED');
@@ -1015,8 +1196,8 @@ export async function postMaimaiForm(
 
     const def = getActiveServerDef(session);
     const origin = def.origin;
-    // Enforce same-origin /maimai-mobile/ target & referer paths (blocks arbitrary absolute URL SSRF)
-    const url = resolveSameOriginMaimaiUrl(origin, targetPath);
+    // Enforce same-origin + endpoint-scoped prefix (blocks cross-endpoint POST confusion & SSRF)
+    const url = resolveSameOriginMaimaiUrl(origin, targetPath, requiredActionPrefix);
     const referer = resolveSameOriginMaimaiUrl(origin, refererPath);
 
     const body = new URLSearchParams(fields).toString();
@@ -1054,82 +1235,164 @@ export async function postMaimaiForm(
   });
 }
 
+function detectRasterImageMagic(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // GIF: GIF87a / GIF89a
+  if (
+    buf[0] === 0x47 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x38 &&
+    (buf[4] === 0x37 || buf[4] === 0x39) &&
+    buf[5] === 0x61
+  ) {
+    return 'image/gif';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  // AVIF: ....ftypavif / ....ftypavis
+  if (
+    buf.toString('ascii', 4, 8) === 'ftyp' &&
+    (buf.toString('ascii', 8, 12) === 'avif' || buf.toString('ascii', 8, 12) === 'avis')
+  ) {
+    return 'image/avif';
+  }
+  return null;
+}
+
 export async function fetchAllowedAsset(
   session: SessionState,
   rawUrl: string
 ): Promise<{ buffer: Buffer; contentType: string; usedCookies: boolean }> {
-  const allowedHosts = new Set([
-    'maimaidx-eng.com',
-    'maimaidx.jp',
-    'lng-tgk-aime-gw.am-all.net',
-    'dp4p6x0xfi5o9.cloudfront.net',
-  ]);
-  if (session.serverId === 'custom' && session.customOrigin) {
-    try {
-      allowedHosts.add(new URL(session.customOrigin).hostname.toLowerCase());
-    } catch {
-      // ignore
-    }
+  if (activeAssetFetches >= MAX_CONCURRENT_ASSETS) {
+    throw new Error('ASSET_CONCURRENCY_LIMIT');
   }
-
-  const validateAssetUrl = async (candidateUrl: string): Promise<URL> => {
-    const parsed = await assertSafeOutboundUrl(candidateUrl);
-    if (parsed.port !== '' && parsed.port !== '443') {
-      throw new Error('FORBIDDEN_ASSET_PORT');
-    }
-    if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
-      throw new Error('FORBIDDEN_ASSET_HOST');
-    }
-    return parsed;
-  };
-
-  let currentUrl = rawUrl;
-  let usedCookies = false;
-  const def = getActiveServerDef(session);
-  const referer =
-    def.id !== 'demo' ? `${def.origin}/maimai-mobile/home/` : 'https://maimaidx-eng.com/maimai-mobile/home/';
-
-  for (let hop = 0; hop <= 4; hop++) {
-    const parsed = await validateAssetUrl(currentUrl);
-    const isCdn = parsed.hostname.toLowerCase() === 'dp4p6x0xfi5o9.cloudfront.net';
-    const cookieHeader =
-      !isCdn && session.authenticated && session.mode === 'live'
-        ? getCookieHeader(session, currentUrl)
-        : '';
-    if (cookieHeader) usedCookies = true;
-
-    const res = await fetch(currentUrl, {
-      redirect: 'manual',
-      signal: AbortSignal.timeout(ASSET_TIMEOUT_MS),
-      headers: {
-        'User-Agent': USER_AGENT,
-        ...(isCdn ? {} : { Referer: referer }),
-        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-      },
-    });
-
-    const loc = res.headers.get('location');
-    if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
-      currentUrl = new URL(loc, currentUrl).toString();
-      continue;
+  activeAssetFetches += 1;
+  try {
+    const startEpoch = session.authEpoch;
+    const allowedHosts = new Set([
+      'maimaidx-eng.com',
+      'maimaidx.jp',
+      'dp4p6x0xfi5o9.cloudfront.net',
+    ]);
+    if (session.serverId === 'custom' && session.customOrigin) {
+      try {
+        allowedHosts.add(new URL(session.customOrigin).hostname.toLowerCase());
+      } catch {
+        // ignore
+      }
     }
 
-    if (!res.ok) {
-      throw new Error(`ASSET_HTTP_${res.status}`);
-    }
-
-    const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!ALLOWED_IMAGE_MIME.has(rawMime)) {
-      throw new Error('FORBIDDEN_ASSET_MIME');
-    }
-
-    const buffer = await readResponseBufferWithLimit(res, MAX_ASSET_BYTES);
-    return {
-      buffer,
-      contentType: rawMime === 'image/jpg' ? 'image/jpeg' : rawMime,
-      usedCookies,
+    const validateAssetUrl = (candidateUrl: string): URL => {
+      const parsed = new URL(candidateUrl);
+      if (parsed.protocol !== 'https:') throw new Error('FORBIDDEN_ASSET_PROTOCOL');
+      if (parsed.username || parsed.password) throw new Error('FORBIDDEN_ASSET_CREDENTIALS');
+      if (parsed.port !== '' && parsed.port !== '443') {
+        throw new Error('FORBIDDEN_ASSET_PORT');
+      }
+      const host = parsed.hostname.toLowerCase();
+      if (!allowedHosts.has(host)) {
+        throw new Error('FORBIDDEN_ASSET_HOST');
+      }
+      // On SEGA/custom portal hosts, restrict asset proxy strictly to known media/photo paths
+      // (blocks authenticated GET CSRF against state-changing portal endpoints like /aimeList/submit/)
+      if (host !== 'dp4p6x0xfi5o9.cloudfront.net') {
+        const okPath = SAFE_ASSET_MEDIA_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
+        if (!okPath) {
+          throw new Error('FORBIDDEN_ASSET_PATH');
+        }
+      }
+      return parsed;
     };
-  }
 
-  throw new Error('TOO_MANY_ASSET_REDIRECTS');
+    let currentUrl = rawUrl;
+    let usedCookies = false;
+    const def = getActiveServerDef(session);
+    const referer =
+      def.id !== 'demo' ? `${def.origin}/maimai-mobile/home/` : 'https://maimaidx-eng.com/maimai-mobile/home/';
+
+    for (let hop = 0; hop <= 4; hop++) {
+      if (session.authEpoch !== startEpoch) throw new Error('SESSION_REVOKED');
+      const parsed = validateAssetUrl(currentUrl);
+      const isCdn = parsed.hostname.toLowerCase() === 'dp4p6x0xfi5o9.cloudfront.net';
+      const isActivePortalOrigin = def.id !== 'demo' && parsed.origin === def.origin;
+      const cookieHeader =
+        !isCdn && isActivePortalOrigin && session.authenticated && session.mode === 'live'
+          ? getCookieHeader(session, currentUrl)
+          : '';
+      if (cookieHeader) usedCookies = true;
+
+      const signal = session.ephemeralDemo
+        ? AbortSignal.timeout(ASSET_TIMEOUT_MS)
+        : AbortSignal.any([session.abortController.signal, AbortSignal.timeout(ASSET_TIMEOUT_MS)]);
+
+      const res = await safeFetch(currentUrl, {
+        method: 'GET',
+        signal,
+        headers: {
+          'User-Agent': USER_AGENT,
+          ...(isCdn ? {} : { Referer: referer }),
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
+      });
+
+      const loc = res.headers.get('location');
+      if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
+        await res.body?.cancel().catch(() => {});
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`ASSET_HTTP_${res.status}`);
+      }
+
+      const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_IMAGE_MIME.has(rawMime)) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error('FORBIDDEN_ASSET_MIME');
+      }
+
+      const buffer = await readResponseBufferWithLimit(res, MAX_ASSET_BYTES);
+      if (session.authEpoch !== startEpoch) throw new Error('SESSION_REVOKED');
+
+      const magicMime = detectRasterImageMagic(buffer);
+      if (!magicMime) {
+        throw new Error('FORBIDDEN_ASSET_MAGIC');
+      }
+
+      return {
+        buffer,
+        contentType: magicMime,
+        usedCookies,
+      };
+    }
+
+    throw new Error('TOO_MANY_ASSET_REDIRECTS');
+  } finally {
+    activeAssetFetches = Math.max(0, activeAssetFetches - 1);
+  }
 }

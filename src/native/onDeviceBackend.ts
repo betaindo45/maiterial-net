@@ -68,7 +68,10 @@ const AUTH_ORIGIN = 'https://lng-tgk-aime-gw.am-all.net';
 const PAGE_CACHE_TTL_MS = 1000 * 60 * 5;
 const MIN_REQUEST_INTERVAL_MS = 350;
 const MAX_PAGE_CACHE = 60;
+const MAX_PAGE_CACHE_ENTRY_CHARS = 2 * 1024 * 1024;
 const MAX_IMAGE_CACHE = 80;
+const MAX_COOKIES_PER_DOMAIN = 60;
+const MAX_COOKIE_DOMAINS = 12;
 
 const BUILTIN_UPSTREAM_HOSTS = new Set([
   'maimaidx-eng.com',
@@ -76,7 +79,21 @@ const BUILTIN_UPSTREAM_HOSTS = new Set([
   'lng-tgk-aime-gw.am-all.net',
   'gw.sega.jp',
   'my-aime.net',
+  'sega.jp',
+  'www.sega.jp',
+  'maimai.sega.com',
+  'maimai.sega.jp',
 ]);
+
+const ALLOWED_IMAGE_CDN_HOSTS = new Set([
+  'dp4p6x0xfi5o9.cloudfront.net',
+  'maimaidx-eng.com',
+  'maimaidx.jp',
+]);
+
+const RASTER_DATA_URI_RE = /^data:image\/(png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const UNSAFE_HEADER_CHARS_RE = /[\r\n\0]/;
 
 const PUBLIC_SUFFIX_2L = new Set([
   'co.jp',
@@ -136,10 +153,12 @@ const BUILTIN_SERVERS: Record<Exclude<ServerId, 'custom'>, ServerDef> = {
 };
 
 interface CookieRecord {
+  name: string;
   value: string;
   secure: boolean;
   path: string;
   hostOnly: boolean;
+  expiresAt?: number;
 }
 
 interface HealthRec {
@@ -155,11 +174,11 @@ interface OnDeviceState {
   autoSwitch: boolean;
   lastSwitchReason?: string;
   cookies: Map<string, Map<string, CookieRecord>>;
+  cookiesDirty: boolean;
   authenticated: boolean;
   mode: 'live' | 'demo';
   retention: boolean;
   authKind?: 'sega' | 'cookie';
-  savedCredentials?: { sid: string; password: string };
   playerName?: string;
   connectedAt?: string;
   lastError?: string;
@@ -186,6 +205,7 @@ const state: OnDeviceState = {
   customOrigin: '',
   autoSwitch: true,
   cookies: new Map(),
+  cookiesDirty: false,
   authenticated: false,
   mode: 'demo',
   retention: false,
@@ -206,29 +226,50 @@ let restorePromise: Promise<void> | null = null;
 
 function serializeCookies(): Array<[string, Array<[string, CookieRecord]>]> {
   const out: Array<[string, Array<[string, CookieRecord]>]> = [];
+  const now = Date.now();
   for (const [host, jar] of state.cookies.entries()) {
-    out.push([host, Array.from(jar.entries())]);
+    const validEntries: Array<[string, CookieRecord]> = [];
+    for (const [k, rec] of jar.entries()) {
+      if (rec.expiresAt !== undefined && rec.expiresAt <= now) continue;
+      validEntries.push([k, rec]);
+    }
+    if (validEntries.length > 0) out.push([host, validEntries]);
   }
   return out;
 }
 
-async function persistSessionIfRemembered(): Promise<void> {
+async function persistSessionIfRemembered(expectedEpoch: number, force = false): Promise<void> {
+  if (state.authEpoch !== expectedEpoch) return;
   if (!state.authenticated || state.mode !== 'live' || !state.retention) return;
+  if (!force && !state.cookiesDirty) return;
+  state.cookiesDirty = false;
   const payload: PersistedAuthSession = {
-    version: 1,
+    version: 2,
     serverId: state.serverId,
     customOrigin: state.customOrigin,
     autoSwitch: state.autoSwitch,
     playerName: state.playerName,
     connectedAt: state.connectedAt,
     retention: true,
-    authKind: state.authKind || (state.savedCredentials ? 'sega' : 'cookie'),
-    ...(state.savedCredentials
-      ? { sid: state.savedCredentials.sid, password: state.savedCredentials.password }
-      : {}),
+    authKind: state.authKind || 'cookie',
     cookies: serializeCookies(),
   };
   await savePersistedAuth(payload);
+}
+
+async function teardownLiveSession(): Promise<void> {
+  state.authEpoch++;
+  state.authenticated = false;
+  state.mode = 'demo';
+  state.retention = false;
+  state.authKind = undefined;
+  state.playerName = undefined;
+  state.connectedAt = undefined;
+  state.cookies.clear();
+  state.cookiesDirty = false;
+  state.imageCache.clear();
+  invalidateCache();
+  await clearPersistedAuth();
 }
 
 async function ensureSessionRestored(): Promise<void> {
@@ -242,33 +283,45 @@ async function ensureSessionRestored(): Promise<void> {
       state.serverId = saved.serverId;
     }
     state.customOrigin = normalizeCustomOrigin(saved.customOrigin);
+    if (state.serverId === 'custom' && !state.customOrigin) {
+      state.serverId = 'intl';
+    }
     state.autoSwitch = Boolean(saved.autoSwitch ?? true);
     state.retention = true;
-    state.authKind = saved.authKind || (saved.sid && saved.password ? 'sega' : 'cookie');
-    if (saved.sid && saved.password) {
-      state.savedCredentials = { sid: saved.sid, password: saved.password };
-    }
+    state.authKind = saved.authKind || 'cookie';
     state.playerName = saved.playerName;
     state.connectedAt = saved.connectedAt;
 
+    const now = Date.now();
     state.cookies.clear();
     for (const [host, entries] of saved.cookies || []) {
-      if (!host || !Array.isArray(entries)) continue;
+      if (!host || !Array.isArray(entries) || state.cookies.size >= MAX_COOKIE_DOMAINS) continue;
       const jar = new Map<string, CookieRecord>();
-      for (const [name, rec] of entries) {
-        if (name && rec && typeof rec.value === 'string') {
-          jar.set(name, {
+      for (const [key, rec] of entries) {
+        if (jar.size >= MAX_COOKIES_PER_DOMAIN) break;
+        if (
+          key &&
+          rec &&
+          typeof rec.name === 'string' &&
+          SAFE_COOKIE_NAME_RE.test(rec.name) &&
+          typeof rec.value === 'string' &&
+          !UNSAFE_HEADER_CHARS_RE.test(rec.value)
+        ) {
+          if (typeof rec.expiresAt === 'number' && rec.expiresAt <= now) continue;
+          jar.set(key, {
+            name: rec.name,
             value: rec.value,
             secure: Boolean(rec.secure),
-            path: rec.path || '/',
+            path: typeof rec.path === 'string' && rec.path.startsWith('/') ? rec.path : '/',
             hostOnly: Boolean(rec.hostOnly),
+            expiresAt: typeof rec.expiresAt === 'number' ? rec.expiresAt : undefined,
           });
         }
       }
       if (jar.size > 0) state.cookies.set(host, jar);
     }
 
-    if (state.cookies.size > 0 || state.savedCredentials) {
+    if (state.cookies.size > 0) {
       state.authenticated = true;
       state.mode = 'live';
     }
@@ -277,15 +330,13 @@ async function ensureSessionRestored(): Promise<void> {
 }
 
 /**
- * Attempt seamless session recovery when an upstream page redirects to login:
- * 1) Try SEGA's `clal` auto-renewal redirect via `/maimai-mobile/`
- * 2) If `clal` expired and encrypted credentials are saved in Android Keystore, silently re-authenticate
+ * Attempt seamless session recovery when an upstream page redirects to login
+ * using SEGA's revocable `clal` auto-renewal cookie (raw passwords are never persisted).
  */
 async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
   const def = getActiveServerDef();
   if (def.id === 'demo') return false;
 
-  // Step 1: Try `clal` auto-renewal first
   try {
     const renew = await fetchWithJar(`${def.origin}/maimai-mobile/`, {}, 12, epoch);
     if (state.authEpoch !== epoch) return false;
@@ -293,38 +344,55 @@ async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
     if (state.authEpoch !== epoch) return false;
     if (homeCheck.ok && homeCheck.homeHtml) {
       cachePage(`${def.origin}/maimai-mobile/home/`, homeCheck.homeHtml);
-      await persistSessionIfRemembered();
+      await persistSessionIfRemembered(epoch);
       return true;
     }
   } catch {
-    // fall through to silent credential re-login
+    // clal expired or rejected; caller will trigger interactive re-login
   }
+  return false;
+}
 
-  // Step 2: Silent re-login using Keystore-saved credentials (if user enabled auto-login)
-  if (!state.savedCredentials) return false;
-  const { sid, password } = state.savedCredentials;
-  const srv = state.serverId === 'demo' ? 'intl' : state.serverId;
-  try {
-    state.cookies.clear();
-    const attempt = await attemptLoginOnServer(srv, sid, password, true, epoch);
-    if (state.authEpoch !== epoch) return false;
-    if (attempt.ok && attempt.homeHtml) {
-      state.authenticated = true;
-      state.mode = 'live';
-      state.connectedAt = new Date().toISOString();
-      state.lastError = undefined;
-      cachePage(`${getActiveServerDef().origin}/maimai-mobile/home/`, attempt.homeHtml);
-      try {
-        const prof = parseHomeAndPlayerData(attempt.homeHtml);
-        if (prof.name) state.playerName = prof.name;
-      } catch {
-        // ignore
-      }
-      await persistSessionIfRemembered();
-      return true;
-    }
-  } catch {
-    // ignore
+function isIpLiteral(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '');
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return true;
+  if (h.includes(':')) return true;
+  return false;
+}
+
+function isDisallowedOrPrivateHost(rawHostname: string): boolean {
+  const h = rawHostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase().trim();
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.lan') ||
+    h === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  // IPv4 literal checks
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b, c, d] = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
+    if ([a, b, c, d].some((n) => n < 0 || n > 255)) return true;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 198 && b === 51 && c === 100) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  // Any IPv6 literal (blocks ::, ::1, ::/96, ::ffff:, 64:ff9b:, fc00::/7, fe80::/10, fec0::/10, ff00::/8, etc.)
+  if (h.includes(':')) {
+    return true;
   }
   return false;
 }
@@ -337,23 +405,16 @@ function normalizeCustomOrigin(raw?: string): string {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return '';
     if (parsed.username || parsed.password) return '';
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
-    ) {
-      return '';
-    }
-    return `${parsed.protocol}//${parsed.host}`;
+    if (parsed.port && parsed.port !== '443') return '';
+    if (isDisallowedOrPrivateHost(parsed.hostname)) return '';
+    return `https://${parsed.hostname.toLowerCase()}`;
   } catch {
     return '';
   }
 }
 
-function getActiveServerDef(): ServerDef {
-  if (state.serverId === 'custom' && state.customOrigin) {
+function getServerDefById(serverId: ServerId): ServerDef {
+  if (serverId === 'custom' && state.customOrigin) {
     return {
       id: 'custom',
       name: 'Custom Mirror Server',
@@ -364,9 +425,13 @@ function getActiveServerDef(): ServerDef {
       description: `Custom HTTPS origin (${state.customOrigin})`,
     };
   }
-  if (state.serverId === 'jp') return BUILTIN_SERVERS.jp;
-  if (state.serverId === 'demo') return BUILTIN_SERVERS.demo;
+  if (serverId === 'jp') return BUILTIN_SERVERS.jp;
+  if (serverId === 'demo') return BUILTIN_SERVERS.demo;
   return BUILTIN_SERVERS.intl;
+}
+
+function getActiveServerDef(): ServerDef {
+  return getServerDefById(state.serverId);
 }
 
 function getServerList(): ServerConfigItem[] {
@@ -412,13 +477,18 @@ function buildServerState(): ServerState {
   };
 }
 
-function isAllowedRedirectHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+function isAllowedRedirectUrl(parsed: URL, extraCustomOrigin?: string): boolean {
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+  const h = parsed.hostname.toLowerCase();
+  if (isDisallowedOrPrivateHost(h)) return false;
   if (BUILTIN_UPSTREAM_HOSTS.has(h)) return true;
-  if (h.endsWith('.am-all.net') || h.endsWith('.sega.jp') || h.endsWith('.sega.com')) return true;
-  if (state.serverId === 'custom' && state.customOrigin) {
+  const activeCustom = extraCustomOrigin || (state.serverId === 'custom' ? state.customOrigin : '');
+  if (activeCustom) {
     try {
-      if (new URL(state.customOrigin).hostname.toLowerCase() === h) return true;
+      const cu = new URL(activeCustom);
+      if (cu.origin === parsed.origin) return true;
     } catch {
       // ignore
     }
@@ -439,10 +509,18 @@ function defaultCookiePath(pathname: string): string {
   return idx <= 0 ? '/' : pathname.slice(0, idx);
 }
 
+function cookieKey(path: string, hostOnly: boolean, name: string): string {
+  return `${path}|${hostOnly ? '1' : '0'}|${name}`;
+}
+
 function storeSetCookies(requestUrl: string, setCookies: string[], expectedEpoch: number): void {
   if (state.authEpoch !== expectedEpoch) return;
   const reqUrl = new URL(requestUrl);
   const reqHost = reqUrl.hostname.toLowerCase();
+  const isHttpsReq = reqUrl.protocol === 'https:';
+  const isCustomHost = Boolean(
+    state.customOrigin && new URL(state.customOrigin).hostname.toLowerCase() === reqHost
+  );
 
   for (const raw of setCookies) {
     const parts = raw.split(';').map((p) => p.trim());
@@ -452,18 +530,29 @@ function storeSetCookies(requestUrl: string, setCookies: string[], expectedEpoch
     if (eq <= 0) continue;
     const name = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
+    if (!SAFE_COOKIE_NAME_RE.test(name) || UNSAFE_HEADER_CHARS_RE.test(value)) continue;
 
     let domain = reqHost;
     let hostOnly = true;
     let cookiePath = defaultCookiePath(reqUrl.pathname);
     let secure = false;
     let expired = false;
+    let expiresAt: number | undefined;
+    let hasDomainAttr = false;
 
     for (const attr of attrs) {
       const lower = attr.toLowerCase();
       if (lower.startsWith('domain=')) {
+        hasDomainAttr = true;
         const cand = attr.slice(7).trim().replace(/^\./, '').toLowerCase();
-        if (cand && !isPublicSuffix(cand) && (reqHost === cand || reqHost.endsWith(`.${cand}`))) {
+        // Reject Domain= on IP literals or custom origins (force host-only on custom origins)
+        if (
+          !isIpLiteral(reqHost) &&
+          !isCustomHost &&
+          cand &&
+          !isPublicSuffix(cand) &&
+          (reqHost === cand || reqHost.endsWith(`.${cand}`))
+        ) {
           domain = cand;
           hostOnly = false;
         } else {
@@ -475,21 +564,42 @@ function storeSetCookies(requestUrl: string, setCookies: string[], expectedEpoch
       } else if (lower === 'secure') {
         secure = true;
       } else if (lower.startsWith('max-age=')) {
-        const sec = parseInt(attr.slice(8).trim(), 10);
-        if (!Number.isNaN(sec) && sec <= 0) expired = true;
+        const sec = Number.parseInt(attr.slice(8).trim(), 10);
+        if (!Number.isNaN(sec)) {
+          if (sec <= 0) expired = true;
+          else expiresAt = Date.now() + sec * 1000;
+        }
       } else if (lower.startsWith('expires=')) {
         const dt = Date.parse(attr.slice(8).trim());
-        if (!Number.isNaN(dt) && dt <= Date.now()) expired = true;
+        if (!Number.isNaN(dt)) {
+          if (dt <= Date.now()) expired = true;
+          else if (expiresAt === undefined) expiresAt = dt;
+        }
       }
     }
 
+    // RFC 6265bis cookie prefix checks
+    if (name.startsWith('__Secure-') && (!secure || !isHttpsReq)) continue;
+    if (name.startsWith('__Host-') && (!secure || !isHttpsReq || hasDomainAttr || cookiePath !== '/')) {
+      continue;
+    }
+
     if (!domain) continue;
-    if (!state.cookies.has(domain)) state.cookies.set(domain, new Map());
+    if (!state.cookies.has(domain)) {
+      if (state.cookies.size >= MAX_COOKIE_DOMAINS) continue;
+      state.cookies.set(domain, new Map());
+    }
     const jar = state.cookies.get(domain)!;
+    const key = cookieKey(cookiePath, hostOnly, name);
     if (expired || value === '' || value.toLowerCase() === 'deleted') {
-      jar.delete(name);
+      if (jar.delete(key)) state.cookiesDirty = true;
     } else {
-      jar.set(name, { value, secure, path: cookiePath, hostOnly });
+      if (!jar.has(key) && jar.size >= MAX_COOKIES_PER_DOMAIN) continue;
+      const prev = jar.get(key);
+      if (!prev || prev.value !== value || prev.expiresAt !== expiresAt) {
+        state.cookiesDirty = true;
+      }
+      jar.set(key, { name, value, secure, path: cookiePath, hostOnly, expiresAt });
     }
   }
 }
@@ -499,14 +609,19 @@ function getCookieHeader(targetUrl: string): string {
   const host = parsed.hostname.toLowerCase();
   const pathname = parsed.pathname || '/';
   const isHttps = parsed.protocol === 'https:';
-  const collected = new Map<string, string>();
+  const now = Date.now();
+  const matches: Array<{ name: string; value: string; exact: boolean; pathLen: number }> = [];
 
   for (const [domain, jar] of state.cookies.entries()) {
     const exact = host === domain;
-    const sub = host.endsWith(`.${domain}`);
+    const sub = !isIpLiteral(host) && host.endsWith(`.${domain}`);
     if (!exact && !sub) continue;
 
-    for (const [k, rec] of jar.entries()) {
+    for (const [key, rec] of jar.entries()) {
+      if (rec.expiresAt !== undefined && rec.expiresAt <= now) {
+        jar.delete(key);
+        continue;
+      }
       if (rec.hostOnly && !exact) continue;
       if (rec.secure && !isHttps) continue;
       const pathOk =
@@ -514,22 +629,33 @@ function getCookieHeader(targetUrl: string): string {
         (pathname.startsWith(rec.path) &&
           (rec.path.endsWith('/') || pathname[rec.path.length] === '/'));
       if (!pathOk) continue;
-      collected.set(k, rec.value);
+      matches.push({ name: rec.name, value: rec.value, exact, pathLen: rec.path.length });
     }
   }
 
-  return Array.from(collected.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
+  // RFC 6265 §5.4: more specific path & exact-host cookies take precedence
+  matches.sort((a, b) => {
+    if (b.pathLen !== a.pathLen) return b.pathLen - a.pathLen;
+    return Number(b.exact) - Number(a.exact);
+  });
+
+  const emitted = new Set<string>();
+  const pairs: string[] = [];
+  for (const m of matches) {
+    if (emitted.has(m.name)) continue;
+    emitted.add(m.name);
+    pairs.push(`${m.name}=${m.value}`);
+  }
+  return pairs.join('; ');
 }
 
-function resolveSameOriginMaimaiUrl(origin: string, rawPath: string): string {
+function resolveSameOriginMaimaiUrl(origin: string, rawPath: string, requiredPrefix = '/maimai-mobile/'): string {
   const originUrl = new URL(origin);
   const resolved = new URL(rawPath, originUrl);
   if (resolved.origin !== originUrl.origin) {
     throw new Error('FORBIDDEN_CROSS_ORIGIN_TARGET');
   }
-  if (!resolved.pathname.startsWith('/maimai-mobile/')) {
+  if (!resolved.pathname.startsWith(requiredPrefix)) {
     throw new Error('FORBIDDEN_PATH');
   }
   return resolved.toString();
@@ -569,10 +695,7 @@ async function fetchWithJar(
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (state.authEpoch !== expectedEpoch) throw new Error('SESSION_REVOKED');
     const curParsed = new URL(currentUrl);
-    if (curParsed.protocol !== 'https:') {
-      throw new Error('Only HTTPS upstream requests are allowed.');
-    }
-    if (!isAllowedRedirectHost(curParsed.hostname)) {
+    if (!isAllowedRedirectUrl(curParsed)) {
       throw new Error(`Blocked request to untrusted host: ${curParsed.hostname}`);
     }
 
@@ -600,10 +723,7 @@ async function fetchWithJar(
     const loc = res.headers['location'];
     if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
       const nextUrl = new URL(loc, currentUrl);
-      if (nextUrl.protocol !== 'https:') {
-        throw new Error('Blocked HTTPS-to-HTTP redirect downgrade.');
-      }
-      if (!isAllowedRedirectHost(nextUrl.hostname)) {
+      if (!isAllowedRedirectUrl(nextUrl)) {
         throw new Error(`Blocked redirect to untrusted host: ${nextUrl.hostname}`);
       }
       const crossOrigin = nextUrl.origin !== curParsed.origin;
@@ -650,6 +770,7 @@ function isGenericErrorPage(finalUrl: string, html: string): boolean {
 }
 
 function cachePage(key: string, html: string): void {
+  if (html.length > MAX_PAGE_CACHE_ENTRY_CHARS) return;
   if (state.pageCache.size >= MAX_PAGE_CACHE) {
     const firstKey = state.pageCache.keys().next().value;
     if (firstKey) state.pageCache.delete(firstKey);
@@ -710,9 +831,7 @@ async function attemptLoginOnServer(
   retention: boolean,
   epoch: number
 ): Promise<{ ok: boolean; error?: string; homeHtml?: string }> {
-  const prevServer = state.serverId;
-  state.serverId = serverId;
-  const def = getActiveServerDef();
+  const def = getServerDefById(serverId);
   const origin = def.origin;
 
   try {
@@ -724,6 +843,7 @@ async function attemptLoginOnServer(
       12,
       epoch
     );
+    if (state.authEpoch !== epoch) return { ok: false, error: 'Session revoked.' };
 
     const $ = cheerio.load(entry.text);
     const $form = $('form[action*="login"]').first().length ? $('form[action*="login"]').first() : $('form').first();
@@ -757,19 +877,16 @@ async function attemptLoginOnServer(
       12,
       epoch
     );
+    if (state.authEpoch !== epoch) return { ok: false, error: 'Session revoked.' };
 
     if (loginRes.finalUrl.includes('am-all.net') && /error|incorrect|invalid|誤り/i.test(loginRes.text)) {
       return { ok: false, error: 'Invalid SEGA ID or password.' };
     }
 
     const homeCheck = await selectFirstAimeIfNeeded(origin, loginRes, epoch);
-    if (!homeCheck.ok) {
-      state.serverId = prevServer;
-      return homeCheck;
-    }
+    if (state.authEpoch !== epoch) return { ok: false, error: 'Session revoked.' };
     return homeCheck;
   } catch (err) {
-    state.serverId = prevServer;
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Unable to reach authentication gateway.',
@@ -801,8 +918,10 @@ async function loginWithSegaIdOnDevice(
 
     let lastErr = 'Unable to sign in.';
     for (const srv of candidates) {
+      if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
       state.cookies.clear();
       const attempt = await attemptLoginOnServer(srv, sid, password, retention, epoch);
+      if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
       if (attempt.ok && attempt.homeHtml) {
         const switchedServer = srv !== startServer;
         state.serverId = srv;
@@ -810,7 +929,6 @@ async function loginWithSegaIdOnDevice(
         state.mode = 'live';
         state.retention = retention;
         state.authKind = 'sega';
-        state.savedCredentials = retention ? { sid, password } : undefined;
         state.connectedAt = new Date().toISOString();
         state.lastError = undefined;
         invalidateCache();
@@ -822,7 +940,7 @@ async function loginWithSegaIdOnDevice(
           // ignore
         }
         if (retention) {
-          await persistSessionIfRemembered();
+          await persistSessionIfRemembered(epoch, true);
         } else {
           await clearPersistedAuth();
         }
@@ -863,6 +981,7 @@ async function connectWithCookiesOnDevice(
     }
 
     const pairs = cookieString
+      .slice(0, 16384)
       .replace(/^Cookie:\s*/i, '')
       .split(';')
       .map((s) => s.trim())
@@ -873,31 +992,33 @@ async function connectWithCookiesOnDevice(
     }
 
     for (const srv of candidates) {
-      state.serverId = srv;
-      const def = getActiveServerDef();
+      if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
+      const def = getServerDefById(srv);
       const host = new URL(def.origin).hostname.toLowerCase();
       state.cookies.clear();
       const jar = new Map<string, CookieRecord>();
       for (const pair of pairs) {
+        if (jar.size >= MAX_COOKIES_PER_DOMAIN) break;
         const eq = pair.indexOf('=');
         if (eq <= 0) continue;
         const name = pair.slice(0, eq).trim();
         const value = pair.slice(eq + 1).trim();
-        if (name && value) {
-          jar.set(name, { value, secure: true, path: '/', hostOnly: true });
+        if (name && value && SAFE_COOKIE_NAME_RE.test(name) && !UNSAFE_HEADER_CHARS_RE.test(value)) {
+          jar.set(cookieKey('/', true, name), { name, value, secure: true, path: '/', hostOnly: true });
         }
       }
       state.cookies.set(host, jar);
 
       try {
         const res = await fetchWithJar(`${def.origin}/maimai-mobile/home/`, {}, 12, epoch);
+        if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
         if (!isAuthErrorPage(res.finalUrl, res.text) && !isGenericErrorPage(res.finalUrl, res.text)) {
           const switchedServer = srv !== startServer;
+          state.serverId = srv;
           state.authenticated = true;
           state.mode = 'live';
           state.retention = retention;
           state.authKind = 'cookie';
-          state.savedCredentials = undefined;
           state.connectedAt = new Date().toISOString();
           state.lastError = undefined;
           invalidateCache();
@@ -909,7 +1030,7 @@ async function connectWithCookiesOnDevice(
             // ignore
           }
           if (retention) {
-            await persistSessionIfRemembered();
+            await persistSessionIfRemembered(epoch, true);
           } else {
             await clearPersistedAuth();
           }
@@ -922,7 +1043,8 @@ async function connectWithCookiesOnDevice(
             connectedAt: state.connectedAt,
           };
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && err.message === 'SESSION_REVOKED') throw err;
         // try next candidate
       }
     }
@@ -984,7 +1106,7 @@ async function fetchMaimaiPage(
       throw new Error('Upstream page error.');
     }
     cachePage(url, res.text);
-    void persistSessionIfRemembered();
+    void persistSessionIfRemembered(epoch);
     return res.text;
   });
 }
@@ -995,7 +1117,7 @@ async function fetchFirstAvailable(paths: string[]): Promise<{ path: string; htm
       const html = await fetchMaimaiPage(p, { optional: true });
       return { path: p, html };
     } catch (e) {
-      if (e instanceof Error && e.message === 'SESSION_EXPIRED') throw e;
+      if (e instanceof Error && (e.message === 'SESSION_EXPIRED' || e.message === 'SESSION_REVOKED')) throw e;
     }
   }
   return null;
@@ -1004,14 +1126,15 @@ async function fetchFirstAvailable(paths: string[]): Promise<{ path: string; htm
 async function postMaimaiForm(
   targetPath: string,
   fields: Record<string, string>,
-  refererPath = '/maimai-mobile/home/'
+  refererPath = '/maimai-mobile/home/',
+  requiredActionPrefix = '/maimai-mobile/'
 ): Promise<{ finalUrl: string; text: string }> {
   return enqueueTask(async (epoch) => {
     if (!state.authenticated || state.mode !== 'live' || state.authEpoch !== epoch) {
       throw new Error('NOT_AUTHENTICATED');
     }
     const def = getActiveServerDef();
-    const url = resolveSameOriginMaimaiUrl(def.origin, targetPath);
+    const url = resolveSameOriginMaimaiUrl(def.origin, targetPath, requiredActionPrefix);
     const referer = resolveSameOriginMaimaiUrl(def.origin, refererPath);
     const body = new URLSearchParams(fields).toString();
     let res = await fetchWithJar(
@@ -1035,7 +1158,7 @@ async function postMaimaiForm(
       if (recovered) {
         const activeDef = getActiveServerDef();
         res = await fetchWithJar(
-          resolveSameOriginMaimaiUrl(activeDef.origin, targetPath),
+          resolveSameOriginMaimaiUrl(activeDef.origin, targetPath, requiredActionPrefix),
           {
             method: 'POST',
             headers: {
@@ -1059,42 +1182,65 @@ async function postMaimaiForm(
     if (isGenericErrorPage(res.finalUrl, res.text)) {
       throw new Error('Action rejected by the upstream NET server (page error).');
     }
-    void persistSessionIfRemembered();
+    void persistSessionIfRemembered(epoch);
     return { finalUrl: res.finalUrl, text: res.text };
   });
 }
 
+function isAllowedImageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (isDisallowedOrPrivateHost(host)) return false;
+    if (ALLOWED_IMAGE_CDN_HOSTS.has(host)) return true;
+    if (state.serverId === 'custom' && state.customOrigin) {
+      if (new URL(state.customOrigin).origin === parsed.origin) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Fetch an image natively via CapacitorHttp (with session cookies for SEGA hosts, no cookies for CDN)
+ * Fetch an image natively via CapacitorHttp (with session cookies ONLY for the active portal origin)
  * and return a canvas/download-safe data:image/...;base64,... URL.
  */
-export async function fetchOnDeviceImageAsDataUrl(rawUrl: string): Promise<string | null> {
+export async function fetchOnDeviceImageAsDataUrl(
+  rawUrl: string,
+  expectedEpoch?: number
+): Promise<string | null> {
   let target = rawUrl;
   if (target.startsWith('/api/asset?')) {
     const qs = new URLSearchParams(target.split('?')[1] || '');
     target = qs.get('url') || '';
   }
   if (!target) return null;
-  if (target.startsWith('data:image/')) return target;
-  if (!target.startsWith('https://')) return null;
+  if (target.startsWith('data:')) {
+    return RASTER_DATA_URI_RE.test(target) ? target : null;
+  }
+  if (!isAllowedImageUrl(target)) return null;
 
   const cached = state.imageCache.get(target);
   if (cached) return cached;
 
   const parsed = new URL(target);
-  const isCdn = parsed.hostname.toLowerCase() === 'dp4p6x0xfi5o9.cloudfront.net';
   const def = getActiveServerDef();
+  const isActivePortalOrigin = def.id !== 'demo' && parsed.origin === def.origin;
   const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
-  if (!isCdn) {
-    headers.Referer = `${def.id === 'demo' ? 'https://maimaidx-eng.com' : def.origin}/maimai-mobile/home/`;
+  if (isActivePortalOrigin) {
+    headers.Referer = `${def.origin}/maimai-mobile/home/`;
     if (state.authenticated && state.mode === 'live') {
       const ck = getCookieHeader(target);
       if (ck) headers.Cookie = ck;
     }
   }
 
-  const dataUrl = await nativeFetchImageAsDataUrl(target, headers);
-  if (dataUrl) {
+  const dataUrl = await nativeFetchImageAsDataUrl(target, headers, isAllowedImageUrl);
+  if (dataUrl && (expectedEpoch === undefined || state.authEpoch === expectedEpoch)) {
     if (state.imageCache.size >= MAX_IMAGE_CACHE) {
       const firstKey = state.imageCache.keys().next().value;
       if (firstKey) state.imageCache.delete(firstKey);
@@ -1105,14 +1251,15 @@ export async function fetchOnDeviceImageAsDataUrl(rawUrl: string): Promise<strin
 }
 
 /**
- * Unwrap `/api/asset?url=...` into direct HTTPS URLs for fast <img> rendering on Android.
+ * Unwrap `/api/asset?url=...` into allowlisted direct HTTPS URLs for fast <img> rendering on Android.
  */
 function unwrapAssetUrlsDeep<T>(value: T): T {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
     if (value.startsWith('/api/asset?')) {
       const qs = new URLSearchParams(value.split('?')[1] || '');
-      return (qs.get('url') || value) as unknown as T;
+      const unwrapped = qs.get('url') || '';
+      return (isAllowedImageUrl(unwrapped) ? unwrapped : '') as unknown as T;
     }
     return value;
   }
@@ -1218,21 +1365,17 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   if (pathname === '/api/servers/select' && method === 'POST') {
     const validIds: ServerId[] = ['intl', 'jp', 'custom', 'demo'];
     const nextId: ServerId = validIds.includes(body.serverId) ? body.serverId : state.serverId;
-    if (nextId !== 'custom') state.customOrigin = '';
-    else if (typeof body.customOrigin === 'string') {
-      state.customOrigin = normalizeCustomOrigin(body.customOrigin);
-    }
+    const nextCustomOrigin =
+      nextId !== 'custom'
+        ? ''
+        : typeof body.customOrigin === 'string'
+          ? normalizeCustomOrigin(body.customOrigin)
+          : state.customOrigin;
     if (typeof body.autoSwitch === 'boolean') state.autoSwitch = body.autoSwitch;
-    if (nextId !== state.serverId) {
-      state.authEpoch++;
-      state.authenticated = false;
-      state.mode = 'demo';
-      state.retention = false;
-      state.savedCredentials = undefined;
-      state.cookies.clear();
-      invalidateCache();
-      await clearPersistedAuth();
+    if (nextId !== state.serverId || nextCustomOrigin !== state.customOrigin) {
+      await teardownLiveSession();
     }
+    state.customOrigin = nextCustomOrigin;
     state.serverId = nextId;
     state.lastSwitchReason = `Selected ${getActiveServerDef().name}`;
     return { ok: true, ...buildServerState() } as unknown as T;
@@ -1249,6 +1392,9 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
         : jpH?.health === 'online'
           ? 'jp'
           : 'intl';
+    if (pick !== state.serverId) {
+      await teardownLiveSession();
+    }
     state.serverId = pick;
     state.autoSwitch = true;
     state.lastSwitchReason = `Auto-selected ${pick.toUpperCase()} server.`;
@@ -1293,18 +1439,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   }
 
   if (pathname === '/api/auth/logout' && method === 'POST') {
-    state.authEpoch++;
-    state.authenticated = false;
-    state.mode = 'demo';
-    state.retention = false;
-    state.authKind = undefined;
-    state.savedCredentials = undefined;
-    state.playerName = undefined;
-    state.connectedAt = undefined;
-    state.cookies.clear();
-    state.imageCache.clear();
-    invalidateCache();
-    await clearPersistedAuth();
+    await teardownLiveSession();
     return { ok: true, mode: 'demo' } as unknown as T;
   }
 
@@ -1317,9 +1452,11 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
         state.demoPlayerNameOverride ? { ...p, name: state.demoPlayerNameOverride } : p
       ) as unknown as T;
     }
+    const profileEpoch = state.authEpoch;
     const homeHtml = await fetchMaimaiPage('/maimai-mobile/home/');
     const playerHtml = await fetchMaimaiPage('/maimai-mobile/playerData/', { optional: true }).catch(() => undefined);
     const friendCodeHtml = await fetchMaimaiPage('/maimai-mobile/friend/userFriendCode/', { optional: true }).catch(() => undefined);
+    if (state.authEpoch !== profileEpoch) throw new Error('SESSION_REVOKED');
     const profile = parseHomeAndPlayerData(homeHtml, playerHtml, friendCodeHtml);
     const regionKey: 'intl' | 'jp' = state.serverId === 'jp' ? 'jp' : 'intl';
     const chartTotals = getCatalogChartTotals(regionKey);
@@ -1327,9 +1464,9 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     if (!profile.clearSummary.totalCharts || profile.clearSummary.totalCharts <= 0) {
       profile.clearSummary.totalCharts = chartTotals.All;
     }
-    if (state.authenticated) state.playerName = profile.name;
+    if (state.authenticated && state.authEpoch === profileEpoch) state.playerName = profile.name;
     if (profile.iconUrl) {
-      const dataUrl = await fetchOnDeviceImageAsDataUrl(profile.iconUrl);
+      const dataUrl = await fetchOnDeviceImageAsDataUrl(profile.iconUrl, profileEpoch);
       if (dataUrl) profile.iconUrl = dataUrl;
     }
     return unwrapAssetUrlsDeep(profile) as unknown as T;
@@ -1473,15 +1610,18 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
       return unwrapAssetUrlsDeep(buildDemoAlbum()) as unknown as T;
     }
     try {
+      const albumEpoch = state.authEpoch;
       const html = await fetchMaimaiPage('/maimai-mobile/playerData/photo/', { optional: true });
+      if (state.authEpoch !== albumEpoch) throw new Error('SESSION_REVOKED');
       const parsed = parsePhotoAlbum(html, '/maimai-mobile/playerData/photo/');
       // Pre-resolve private cabinet photo URLs using authenticated CapacitorHttp into data URLs
       const resolvedPhotos = await Promise.all(
         parsed.photos.map(async (photo) => {
-          const dataUrl = await fetchOnDeviceImageAsDataUrl(photo.imageUrl);
+          const dataUrl = await fetchOnDeviceImageAsDataUrl(photo.imageUrl, albumEpoch);
           return dataUrl ? { ...photo, imageUrl: dataUrl } : unwrapAssetUrlsDeep(photo);
         })
       );
+      if (state.authEpoch !== albumEpoch) throw new Error('SESSION_REVOKED');
       return { ...parsed, photos: resolvedPhotos } as unknown as T;
     } catch (e) {
       if (e instanceof Error && e.message === 'PAGE_UNAVAILABLE') {
@@ -1817,9 +1957,9 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     if (trophyHtml) {
       const $t = cheerio.load(trophyHtml);
       const genreOpts = $t('select[name="genre"] option')
-        .map((_, o) => $t(o).attr('value') || '')
+        .map((_, o) => ($t(o).attr('value') || '').trim())
         .get()
-        .filter((v) => v && v !== '0');
+        .filter((v) => /^\d{1,4}$/.test(v) && v !== '0');
       const targetGenres = genreOpts.includes('99')
         ? ['99']
         : Array.from(new Set(genreOpts)).slice(0, 8);
@@ -1833,7 +1973,10 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
             const key = t.idx || t.name;
             if (!titleItemsMap.has(key)) titleItemsMap.set(key, t);
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof Error && (err.message === 'SESSION_EXPIRED' || err.message === 'SESSION_REVOKED')) {
+            throw err;
+          }
           // Non-fatal
         }
       }
@@ -1863,6 +2006,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     await postMaimaiForm(
       String(body.formAction || ''),
       { idx: String(body.idx || ''), ...(body.token ? { token: String(body.token) } : {}) },
+      '/maimai-mobile/collection/',
       '/maimai-mobile/collection/'
     );
     invalidateCache('/maimai-mobile/collection/');
@@ -1924,6 +2068,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     await postMaimaiForm(
       String(body.formAction || '/maimai-mobile/home/userOption/updateUserOption/update/'),
       { ...(body.hiddenFields || {}), ...(body.values || {}) },
+      '/maimai-mobile/home/userOption/updateUserOption/',
       '/maimai-mobile/home/userOption/updateUserOption/'
     );
     invalidateCache('/maimai-mobile/home/userOption/');
@@ -1974,7 +2119,8 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
         musicId: String(body.musicId || ''),
         ...(body.token ? { token: String(body.token) } : {}),
       },
-      '/maimai-mobile/home/userOption/favorite/musicList'
+      '/maimai-mobile/home/userOption/favorite/musicList',
+      '/maimai-mobile/home/userOption/favorite/'
     );
     invalidateCache('/maimai-mobile/home/userOption/favorite/');
     return { ok: true, message: 'Removed song from Favorites!' } as unknown as T;

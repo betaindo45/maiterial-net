@@ -1,3 +1,4 @@
+import { isLoopbackHost, isLoopbackOrPrivateLanHost } from '../utils/safeUrl';
 import type {
   AlbumData,
   AuthStatus,
@@ -52,10 +53,28 @@ export function normalizeBackendBaseUrl(raw: string): string {
   if (!trimmed) return '';
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-    return `${parsed.protocol}//${parsed.host}`;
+    if (parsed.username || parsed.password) return '';
+    if (parsed.protocol === 'https:') {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+    // Allow cleartext http:// ONLY for loopback or RFC1918 private LAN PC servers (block public cleartext http://)
+    if (parsed.protocol === 'http:' && isLoopbackOrPrivateLanHost(parsed.hostname)) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+    return '';
   } catch {
     return '';
+  }
+}
+
+export function isCleartextLanBackend(rawUrl: string): boolean {
+  const normalized = normalizeBackendBaseUrl(rawUrl);
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    return parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname);
+  } catch {
+    return false;
   }
 }
 
@@ -116,6 +135,52 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
   const fullUrl = resolveApiUrl(url);
   const storedSid = base ? getStoredSessionToken() : '';
+  const isLogout = url === '/api/auth/logout';
+
+  // On native Android (https://localhost WebView with allowMixedContent: false),
+  // route optional LAN http:// PC backend calls via CapacitorHttp so WebView stays strictly HTTPS.
+  if (isNativeApp() && base && base.startsWith('http://')) {
+    const { nativeHttpRequest } = await import('../native/nativeHttp');
+    const reqHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'maiterial-net',
+      Origin: window.location.origin,
+      ...(storedSid ? { 'X-Maiterial-Session': storedSid } : {}),
+    };
+    if (init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)) {
+      Object.assign(reqHeaders, init.headers as Record<string, string>);
+    }
+    const nativeRes = await nativeHttpRequest({
+      url: fullUrl,
+      method: (init?.method as 'GET' | 'POST' | undefined) || 'GET',
+      headers: reqHeaders,
+      data: typeof init?.body === 'string' ? init.body : undefined,
+      disableRedirects: true,
+      responseType: 'text',
+      timeoutMs: 15000,
+    });
+    if (isLogout) {
+      sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    } else {
+      const nextSid = nativeRes.headers['x-maiterial-session'];
+      if (nextSid && /^[a-f0-9]{48}$/.test(nextSid)) {
+        sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, nextSid);
+      }
+    }
+    let data: { error?: string } | T;
+    try {
+      data = JSON.parse(nativeRes.data);
+    } catch {
+      if (nativeRes.status < 200 || nativeRes.status >= 300) {
+        throw new Error(`Request failed (${nativeRes.status})`);
+      }
+      throw new Error('BACKEND_NOT_CONFIGURED');
+    }
+    if (nativeRes.status < 200 || nativeRes.status >= 300) {
+      throw new Error((data as { error?: string })?.error || `Request failed (${nativeRes.status})`);
+    }
+    return rewriteAssetUrlsDeep(data as T, base);
+  }
 
   const res = await fetch(fullUrl, {
     credentials: 'include',
@@ -129,11 +194,13 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   if (base) {
-    const nextSid = res.headers.get('X-Maiterial-Session');
-    if (nextSid && /^[a-f0-9]{48}$/.test(nextSid)) {
-      sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, nextSid);
-    } else if (url === '/api/auth/logout') {
+    if (isLogout) {
       sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    } else {
+      const nextSid = res.headers.get('X-Maiterial-Session');
+      if (nextSid && /^[a-f0-9]{48}$/.test(nextSid)) {
+        sessionStorage.setItem(SESSION_TOKEN_STORAGE_KEY, nextSid);
+      }
     }
   }
 
@@ -156,18 +223,53 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 export async function testBackendHealth(rawUrl: string): Promise<{ ok: boolean; service?: string; error?: string }> {
   const base = normalizeBackendBaseUrl(rawUrl);
   if (!base) {
-    return { ok: false, error: 'Enter a valid http:// or https:// server URL (e.g. http://192.168.1.50:3001).' };
+    return {
+      ok: false,
+      error:
+        'Use https:// for remote servers (cleartext http:// is allowed only for localhost or private LAN IPs like 192.168.x.x).',
+    };
   }
   try {
-    const res = await fetch(`${base}/api/health`, {
-      headers: { 'X-Requested-With': 'maiterial-net' },
-      signal: AbortSignal.timeout(6000),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.ok) {
-      return { ok: false, error: `Server responded with HTTP ${res.status}.` };
+    let ok = false;
+    let status = 0;
+    let data: { ok?: boolean; service?: string } = {};
+
+    if (isNativeApp() && base.startsWith('http://')) {
+      const { nativeHttpRequest } = await import('../native/nativeHttp');
+      const nativeRes = await nativeHttpRequest({
+        url: `${base}/api/health`,
+        method: 'GET',
+        headers: { 'X-Requested-With': 'maiterial-net', Origin: window.location.origin },
+        disableRedirects: true,
+        responseType: 'text',
+        timeoutMs: 6000,
+      });
+      status = nativeRes.status;
+      ok = status >= 200 && status < 300;
+      try {
+        data = JSON.parse(nativeRes.data) as { ok?: boolean; service?: string };
+      } catch {
+        data = {};
+      }
+    } else {
+      const res = await fetch(`${base}/api/health`, {
+        headers: { 'X-Requested-With': 'maiterial-net' },
+        signal: AbortSignal.timeout(6000),
+      });
+      status = res.status;
+      ok = res.ok;
+      data = await res.json().catch(() => ({}));
     }
-    return { ok: true, service: String(data.service || 'maiterial-net-bff') };
+
+    if (!ok || data?.ok !== true || data?.service !== 'maiterial-net-bff') {
+      return {
+        ok: false,
+        error: !ok
+          ? `Server responded with HTTP ${status}.`
+          : 'Target server did not identify as a valid Maiterial Net BFF.',
+      };
+    }
+    return { ok: true, service: data.service };
   } catch (err) {
     return {
       ok: false,
@@ -245,10 +347,17 @@ export const maimaiApi = {
       body: JSON.stringify({ cookieString, serverId, autoSwitch, retention }),
     }),
 
-  logout: () =>
-    fetchJson<{ ok: boolean; mode: 'demo' }>('/api/auth/logout', {
-      method: 'POST',
-    }),
+  logout: async () => {
+    try {
+      return await fetchJson<{ ok: boolean; mode: 'demo' }>('/api/auth/logout', {
+        method: 'POST',
+      });
+    } finally {
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      }
+    }
+  },
 
   getProfile: () => fetchJson<PlayerProfile>('/api/profile'),
 

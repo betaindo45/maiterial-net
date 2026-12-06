@@ -82,16 +82,51 @@ const VERSION_RELEASE_DATES: Array<{ version: string; start: string }> = [
   { version: 'でらっくす', start: '2019/07/11' },
 ];
 
+const MAX_GAMERCH_HTML_CHARS = 5 * 1024 * 1024;
+const MAX_PAGES_PER_LOOKUP = 5;
+const MAX_CHIHOS = 2500;
+const MAX_DIRECT_LINKS = 1200;
+const MAX_PARSED_PAGES = 250;
+const MAX_VERSIONS = 80;
+const MAX_AREA_PAGES = 80;
+const SAFE_ANCHOR_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function isSafeDictKey(key: string): boolean {
+  return Boolean(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
+function normalizeGamerchUrl(raw?: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const u = new URL(raw.trim(), 'https://gamerch.com');
+    if (u.protocol !== 'https:') return null;
+    if (u.hostname.toLowerCase() !== 'gamerch.com') return null;
+    if (u.port !== '' && u.port !== '443') return null;
+    if (u.username || u.password) return null;
+    if (!/^\/maimai\/\d+$/.test(u.pathname)) return null;
+    return `https://gamerch.com${u.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeAnchorId(raw?: string): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return SAFE_ANCHOR_RE.test(trimmed) ? trimmed : undefined;
+}
+
 let cache: GamerchCacheSchema = {
   indexFetchedAt: 0,
   versions: [...DEFAULT_VERSIONS],
   areaPages: [...DEFAULT_AREA_PAGES],
-  directLinks: {},
-  parsedPages: {},
-  chihos: {},
+  directLinks: Object.create(null),
+  parsedPages: Object.create(null),
+  chihos: Object.create(null),
 };
 let cacheLoaded = false;
 let indexPromise: Promise<void> | null = null;
+const inflightPageFetches = new Map<string, Promise<void>>();
 
 export function normalizeChihoName(raw: string): string {
   return raw
@@ -131,18 +166,89 @@ function loadCacheFromStorage(): void {
   cacheLoaded = true;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
+    if (!raw || raw.length > 5 * 1024 * 1024) return;
     const parsed = JSON.parse(raw) as Partial<GamerchCacheSchema>;
-    if (parsed && typeof parsed === 'object') {
-      cache = {
-        indexFetchedAt: typeof parsed.indexFetchedAt === 'number' ? parsed.indexFetchedAt : 0,
-        versions: Array.isArray(parsed.versions) && parsed.versions.length ? parsed.versions : [...DEFAULT_VERSIONS],
-        areaPages: Array.isArray(parsed.areaPages) && parsed.areaPages.length ? parsed.areaPages : [...DEFAULT_AREA_PAGES],
-        directLinks: parsed.directLinks && typeof parsed.directLinks === 'object' ? parsed.directLinks : {},
-        parsedPages: parsed.parsedPages && typeof parsed.parsedPages === 'object' ? parsed.parsedPages : {},
-        chihos: parsed.chihos && typeof parsed.chihos === 'object' ? parsed.chihos : {},
-      };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+
+    const versions: Array<{ version: string; url: string }> = [];
+    if (Array.isArray(parsed.versions)) {
+      for (const v of parsed.versions) {
+        if (versions.length >= MAX_VERSIONS) break;
+        const cleanUrl = normalizeGamerchUrl(v?.url);
+        if (typeof v?.version === 'string' && v.version.trim() && cleanUrl) {
+          versions.push({ version: v.version.trim(), url: cleanUrl });
+        }
+      }
     }
+
+    const areaPages: Array<{ areaName: string; url: string }> = [];
+    if (Array.isArray(parsed.areaPages)) {
+      for (const a of parsed.areaPages) {
+        if (areaPages.length >= MAX_AREA_PAGES) break;
+        const cleanUrl = normalizeGamerchUrl(a?.url);
+        if (typeof a?.areaName === 'string' && a.areaName.trim() && cleanUrl) {
+          areaPages.push({ areaName: a.areaName.trim(), url: cleanUrl });
+        }
+      }
+    }
+
+    const directLinks: Record<string, { name: string; url: string; hash?: string }> = Object.create(null);
+    if (parsed.directLinks && typeof parsed.directLinks === 'object' && !Array.isArray(parsed.directLinks)) {
+      let count = 0;
+      for (const [k, v] of Object.entries(parsed.directLinks)) {
+        if (count >= MAX_DIRECT_LINKS) break;
+        const cleanUrl = normalizeGamerchUrl(v?.url);
+        if (isSafeDictKey(k) && typeof v?.name === 'string' && cleanUrl) {
+          directLinks[k] = { name: v.name, url: cleanUrl, hash: sanitizeAnchorId(v.hash) };
+          count++;
+        }
+      }
+    }
+
+    const parsedPages: Record<string, number> = Object.create(null);
+    if (parsed.parsedPages && typeof parsed.parsedPages === 'object' && !Array.isArray(parsed.parsedPages)) {
+      let count = 0;
+      for (const [k, v] of Object.entries(parsed.parsedPages)) {
+        if (count >= MAX_PARSED_PAGES) break;
+        const cleanUrl = normalizeGamerchUrl(k);
+        if (cleanUrl && typeof v === 'number' && Number.isFinite(v)) {
+          parsedPages[cleanUrl] = v;
+          count++;
+        }
+      }
+    }
+
+    const chihos: Record<string, GamerchChihoEntry> = Object.create(null);
+    if (parsed.chihos && typeof parsed.chihos === 'object' && !Array.isArray(parsed.chihos)) {
+      let count = 0;
+      for (const [k, entry] of Object.entries(parsed.chihos)) {
+        if (count >= MAX_CHIHOS) break;
+        if (
+          !isSafeDictKey(k) ||
+          !entry ||
+          typeof entry !== 'object' ||
+          typeof entry.name !== 'string' ||
+          typeof entry.normalizedName !== 'string' ||
+          !Array.isArray(entry.milestones)
+        ) {
+          continue;
+        }
+        const [rawBase, rawHash] = String(entry.wikiUrl || '').split('#');
+        const cleanBase = normalizeGamerchUrl(rawBase) || GAMERCH_INDEX_URL;
+        const safeHash = sanitizeAnchorId(rawHash);
+        chihos[k] = { ...entry, wikiUrl: safeHash ? `${cleanBase}#${safeHash}` : cleanBase };
+        count++;
+      }
+    }
+
+    cache = {
+      indexFetchedAt: typeof parsed.indexFetchedAt === 'number' && Number.isFinite(parsed.indexFetchedAt) ? parsed.indexFetchedAt : 0,
+      versions: versions.length ? versions : [...DEFAULT_VERSIONS],
+      areaPages: areaPages.length ? areaPages : [...DEFAULT_AREA_PAGES],
+      directLinks,
+      parsedPages,
+      chihos,
+    };
   } catch {
     // ignore storage errors
   }
@@ -156,16 +262,22 @@ function saveCacheToStorage(): void {
   }
 }
 
-async function fetchGamerchHtml(url: string): Promise<string | null> {
+async function fetchGamerchHtml(rawUrl: string): Promise<string | null> {
   if (!isCapacitorNative()) return null;
+  const cleanUrl = normalizeGamerchUrl(rawUrl);
+  if (!cleanUrl) return null;
   try {
     const res = await nativeHttpText(
-      url,
+      cleanUrl,
       {
         'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36',
         Accept: 'text/html,application/xhtml+xml',
       },
-      10000
+      10000,
+      {
+        isAllowedUrl: (u) => Boolean(normalizeGamerchUrl(u)),
+        maxChars: MAX_GAMERCH_HTML_CHARS,
+      }
     );
     return res.ok ? res.text : null;
   } catch {
@@ -295,6 +407,8 @@ function parseGamerchChihoPage(html: string, pageUrl: string, defaultVersion?: s
     const normalizedName = normalizeChihoName(rawHeading);
     if (!normalizedName) return;
 
+    const safeBase = normalizeGamerchUrl(baseUrl) || GAMERCH_INDEX_URL;
+    const safeAnchor = sanitizeAnchorId(anchorId);
     const version = defaultVersion || inferVersionFromDateText(period);
     const entry: GamerchChihoEntry = {
       name: rawHeading,
@@ -302,14 +416,19 @@ function parseGamerchChihoPage(html: string, pageUrl: string, defaultVersion?: s
       version,
       period,
       totalKm,
-      wikiUrl: anchorId ? `${baseUrl}#${anchorId}` : baseUrl,
+      wikiUrl: safeAnchor ? `${safeBase}#${safeAnchor}` : safeBase,
       milestones,
     };
     parsed.push(entry);
-    cache.chihos[normalizedName] = entry;
+    if (isSafeDictKey(normalizedName) && (Object.hasOwn(cache.chihos, normalizedName) || Object.keys(cache.chihos).length < MAX_CHIHOS)) {
+      cache.chihos[normalizedName] = entry;
+    }
   });
 
-  cache.parsedPages[baseUrl] = Date.now();
+  const safeBaseKey = normalizeGamerchUrl(baseUrl);
+  if (safeBaseKey && (Object.hasOwn(cache.parsedPages, safeBaseKey) || Object.keys(cache.parsedPages).length < MAX_PARSED_PAGES)) {
+    cache.parsedPages[safeBaseKey] = Date.now();
+  }
   return parsed;
 }
 
@@ -330,11 +449,15 @@ export async function ensureGamerchIndexLoaded(): Promise<void> {
         $('a[href*="gamerch.com/maimai/"]').each((_, a) => {
           const href = $(a).attr('href') || '';
           const text = $(a).text().replace(/\s+/g, ' ').trim();
-          if (!text || !/\/maimai\/\d+/.test(href)) return;
-          const [cleanUrl, hash] = href.split('#');
+          if (!text) return;
+          const [rawBase, rawHash] = href.split('#');
+          const cleanUrl = normalizeGamerchUrl(rawBase);
+          if (!cleanUrl) return;
           if (text.includes('ちほー') && !text.includes('一覧') && !text.includes('編集')) {
             const norm = normalizeChihoName(text);
-            if (norm) cache.directLinks[norm] = { name: text, url: cleanUrl, hash };
+            if (isSafeDictKey(norm) && Object.keys(cache.directLinks).length < MAX_DIRECT_LINKS) {
+              cache.directLinks[norm] = { name: text, url: cleanUrl, hash: sanitizeAnchorId(rawHash) };
+            }
           }
         });
 
@@ -346,9 +469,10 @@ export async function ensureGamerchIndexLoaded(): Promise<void> {
           let steps = 0;
           while (cur.length && !/^h2$/i.test(cur[0].tagName) && steps < 6) {
             cur.find('a[href*="gamerch.com/maimai/"]').each((__, a) => {
-              const url = ($(a).attr('href') || '').split('#')[0];
+              if (discoveredVersions.length >= MAX_VERSIONS) return;
+              const url = normalizeGamerchUrl(($(a).attr('href') || '').split('#')[0]);
               const version = $(a).text().replace(/\s+/g, ' ').trim();
-              if (version && /\/maimai\/\d+$/.test(url) && !seenVerUrls.has(url)) {
+              if (version && url && !seenVerUrls.has(url)) {
                 seenVerUrls.add(url);
                 discoveredVersions.push({ version, url });
               }
@@ -366,9 +490,10 @@ export async function ensureGamerchIndexLoaded(): Promise<void> {
         const discoveredAreas: Array<{ areaName: string; url: string }> = [];
         const seenAreaUrls = new Set<string>();
         $a('a[href*="gamerch.com/maimai/"]').each((_, a) => {
-          const url = ($a(a).attr('href') || '').split('#')[0];
+          if (discoveredAreas.length >= MAX_AREA_PAGES) return;
+          const url = normalizeGamerchUrl(($a(a).attr('href') || '').split('#')[0]);
           const areaName = $a(a).text().replace(/\s+/g, ' ').trim();
-          if (areaName.includes('エリア') && /\/maimai\/\d+$/.test(url) && !seenAreaUrls.has(url)) {
+          if (areaName.includes('エリア') && url && !seenAreaUrls.has(url)) {
             seenAreaUrls.add(url);
             discoveredAreas.push({ areaName, url });
           }
@@ -391,8 +516,8 @@ export async function ensureGamerchIndexLoaded(): Promise<void> {
 
 function findInMemoryCache(chihoName: string): GamerchChihoEntry | null {
   const norm = normalizeChihoName(chihoName);
-  if (!norm) return null;
-  if (cache.chihos[norm]) return cache.chihos[norm];
+  if (!isSafeDictKey(norm)) return null;
+  if (Object.hasOwn(cache.chihos, norm)) return cache.chihos[norm];
 
   const stripped = norm.replace(/ちほー$/, '');
   for (const entry of Object.values(cache.chihos)) {
@@ -423,14 +548,26 @@ function findInMemoryCache(chihoName: string): GamerchChihoEntry | null {
 }
 
 async function fetchAndParsePageIfNeeded(url: string, versionLabel?: string): Promise<void> {
-  const cleanUrl = url.split('#')[0];
-  const lastParsed = cache.parsedPages[cleanUrl] || 0;
+  const cleanUrl = normalizeGamerchUrl(url.split('#')[0]);
+  if (!cleanUrl) return;
+  const lastParsed = Object.hasOwn(cache.parsedPages, cleanUrl) ? cache.parsedPages[cleanUrl] : 0;
   if (Date.now() - lastParsed < PAGE_TTL_MS) return;
 
-  const html = await fetchGamerchHtml(cleanUrl);
-  if (!html) return;
-  parseGamerchChihoPage(html, cleanUrl, versionLabel);
-  saveCacheToStorage();
+  const existing = inflightPageFetches.get(cleanUrl);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const html = await fetchGamerchHtml(cleanUrl);
+      if (!html) return;
+      parseGamerchChihoPage(html, cleanUrl, versionLabel);
+      saveCacheToStorage();
+    } finally {
+      inflightPageFetches.delete(cleanUrl);
+    }
+  })();
+  inflightPageFetches.set(cleanUrl, task);
+  return task;
 }
 
 export async function lookupChihoFromGamerch(
@@ -444,7 +581,7 @@ export async function lookupChihoFromGamerch(
   if (cached) return cached;
 
   const norm = normalizeChihoName(chihoName);
-  const direct = cache.directLinks[norm];
+  const direct = isSafeDictKey(norm) && Object.hasOwn(cache.directLinks, norm) ? cache.directLinks[norm] : undefined;
   if (direct) {
     await fetchAndParsePageIfNeeded(direct.url);
     const hit = findInMemoryCache(chihoName);
@@ -474,9 +611,14 @@ export async function lookupChihoFromGamerch(
           ...cache.versions.map((v) => ({ url: v.url, version: v.version })),
         ];
 
+  let fetchedCount = 0;
   for (const target of searchOrder) {
-    const cleanUrl = target.url.split('#')[0];
-    if (Date.now() - (cache.parsedPages[cleanUrl] || 0) < PAGE_TTL_MS) continue;
+    if (fetchedCount >= MAX_PAGES_PER_LOOKUP) break;
+    const cleanUrl = normalizeGamerchUrl(target.url.split('#')[0]);
+    if (!cleanUrl) continue;
+    const lastParsed = Object.hasOwn(cache.parsedPages, cleanUrl) ? cache.parsedPages[cleanUrl] : 0;
+    if (Date.now() - lastParsed < PAGE_TTL_MS) continue;
+    fetchedCount += 1;
     await fetchAndParsePageIfNeeded(cleanUrl, target.version);
     const hit = findInMemoryCache(chihoName);
     if (hit) return hit;

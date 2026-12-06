@@ -44,6 +44,7 @@ import { saveBlobFile } from '../native/nativeHttp';
 import { useBackHandler } from '../native/backNavigation';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
 import { ChartTypeBadge, DifficultyPill } from '../components/RatingBadge';
+import { sanitizeDownloadFilename } from '../utils/safeUrl';
 import { createZipBlob, type ZipEntryInput } from '../utils/zipBuilder';
 
 interface AlbumPageProps {
@@ -51,25 +52,38 @@ interface AlbumPageProps {
   onNotify?: (message: string, severity?: 'success' | 'info' | 'warning') => void;
 }
 
+const ALLOWED_PHOTO_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
 function inferExtFromMime(mime: string, fallbackFilename: string): string {
+  const safeBase = sanitizeDownloadFilename(fallbackFilename, 'maiterial-photo.jpg');
   const lower = mime.toLowerCase();
   let ext = '.jpg';
   if (lower.includes('png')) ext = '.png';
   else if (lower.includes('webp')) ext = '.webp';
   else if (lower.includes('gif')) ext = '.gif';
 
-  if (/\.(jpe?g|png|webp|gif)$/i.test(fallbackFilename)) {
-    return fallbackFilename.replace(/\.(jpe?g|png|webp|gif)$/i, ext);
+  if (/\.(jpe?g|png|webp|gif)$/i.test(safeBase)) {
+    return safeBase.replace(/\.(jpe?g|png|webp|gif)$/i, ext);
   }
-  return `${fallbackFilename}${ext}`;
+  return `${safeBase}${ext}`;
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
   const comma = dataUrl.indexOf(',');
   const header = comma >= 0 ? dataUrl.slice(0, comma) : '';
   const body = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
-  const mimeMatch = /data:([^;]+);base64/i.exec(header);
-  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const mimeMatch = /^data:([^;]+);base64$/i.exec(header.trim());
+  const rawMime = mimeMatch ? mimeMatch[1].toLowerCase().trim() : '';
+  const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  if (!ALLOWED_PHOTO_MIME.has(mime)) {
+    throw new Error('Unsupported photo image format.');
+  }
   const binary = atob(body);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -95,9 +109,18 @@ async function fetchPhotoBlob(photo: AlbumPhotoItem): Promise<{ blob: Blob; file
     return { blob, filename };
   }
 
-  const sid = getBackendBaseUrl() ? getStoredSessionToken() : '';
-  const res = await fetch(photo.imageUrl, {
-    credentials: 'include',
+  // Strictly scope session cookies & X-Maiterial-Session header ONLY to our active backend /api/ origin
+  const target = new URL(photo.imageUrl, window.location.origin);
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+    throw new Error('Blocked unsupported photo URL.');
+  }
+  const activeBackendOrigin = getBackendBaseUrl() || window.location.origin;
+  const isBackendApiRequest =
+    target.origin === activeBackendOrigin && target.pathname.startsWith('/api/');
+
+  const sid = isBackendApiRequest && getBackendBaseUrl() ? getStoredSessionToken() : '';
+  const res = await fetch(target.toString(), {
+    credentials: isBackendApiRequest ? 'include' : 'omit',
     headers: sid ? { 'X-Maiterial-Session': sid } : undefined,
   });
   if (!res.ok) {

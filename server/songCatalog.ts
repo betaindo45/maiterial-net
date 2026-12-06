@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readResponseTextWithLimit, safeFetch } from './servers.js';
 import type {
   CatalogSheetSummary,
   ChartNoteCounts,
@@ -21,6 +22,15 @@ const DATA_URL = `${CDN_BASE}/data.json`;
 const CACHE_DIR = path.resolve(__dirname, '.cache');
 const CACHE_FILE = path.join(CACHE_DIR, 'zetaraku-maimai.json');
 const CACHE_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+const MAX_CATALOG_BYTES = 25 * 1024 * 1024;
+const SAFE_IMAGE_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+function safeImageName(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!SAFE_IMAGE_NAME_RE.test(trimmed) || trimmed.includes('..')) return undefined;
+  return trimmed;
+}
 
 interface ZetarakuSheet {
   type: string;
@@ -55,13 +65,13 @@ interface ZetarakuPayload {
   updateTime?: string;
 }
 
-const DIFF_FROM_ZETARAKU: Record<string, Difficulty> = {
+const DIFF_FROM_ZETARAKU: Record<string, Difficulty> = Object.assign(Object.create(null), {
   basic: 'Basic',
   advanced: 'Advanced',
   expert: 'Expert',
   master: 'Master',
   remaster: 'Re:MASTER',
-};
+});
 
 const DIFF_TO_ZETARAKU: Record<Difficulty, string> = {
   Basic: 'basic',
@@ -71,7 +81,7 @@ const DIFF_TO_ZETARAKU: Record<Difficulty, string> = {
   'Re:MASTER': 'remaster',
 };
 
-const GENRE_TRANSLATIONS: Record<string, string> = {
+const GENRE_TRANSLATIONS: Record<string, string> = Object.assign(Object.create(null), {
   'POPS＆アニメ': 'POPS & ANIME',
   'niconico＆ボーカロイド': 'niconico & VOCALOID',
   '東方Project': 'Touhou Project',
@@ -79,7 +89,7 @@ const GENRE_TRANSLATIONS: Record<string, string> = {
   maimai: 'maimai',
   'オンゲキ＆CHUNITHM': 'ONGEKI & CHUNITHM',
   '宴会場': 'UTAGE',
-};
+});
 
 let exactMap = new Map<string, ZetarakuSong>();
 let normalizedMap = new Map<string, ZetarakuSong>();
@@ -113,7 +123,7 @@ function indexSongs(payload: ZetarakuPayload): void {
   };
 
   for (const song of payload.songs || []) {
-    if (!song.title) continue;
+    if (!song || typeof song !== 'object' || typeof song.title !== 'string' || !song.title) continue;
     // Skip utage duplicates if a standard entry already exists
     const isUtage = song.category === '宴会場';
     const keyExact = song.title.toLowerCase();
@@ -128,8 +138,11 @@ function indexSongs(payload: ZetarakuPayload): void {
 
     if (!isUtage && Array.isArray(song.sheets)) {
       for (const sh of song.sheets) {
+        if (!sh || typeof sh !== 'object') continue;
         if (sh.type !== 'dx' && sh.type !== 'std') continue;
-        const diff = DIFF_FROM_ZETARAKU[sh.difficulty];
+        const diff = Object.hasOwn(DIFF_FROM_ZETARAKU, sh.difficulty)
+          ? DIFF_FROM_ZETARAKU[sh.difficulty]
+          : undefined;
         if (!diff) continue;
         if (!sh.regions || sh.regions.intl) {
           totals.intl[diff] += 1;
@@ -154,13 +167,13 @@ function indexSongs(payload: ZetarakuPayload): void {
 function loadFromDiskCache(): boolean {
   try {
     if (!fs.existsSync(CACHE_FILE)) return false;
-    const stat = fs.statSync(CACHE_FILE);
+    const lstat = fs.lstatSync(CACHE_FILE);
+    if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > MAX_CATALOG_BYTES) return false;
     const raw = fs.readFileSync(CACHE_FILE, 'utf8');
     const parsed = JSON.parse(raw) as ZetarakuPayload;
-    if (Array.isArray(parsed.songs) && parsed.songs.length > 0) {
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.songs) && parsed.songs.length > 0) {
       indexSongs(parsed);
-      // Preserve disk cache freshness timestamp so cold-start doesn't always re-download 3.4MB unnecessarily
-      loadedAt = stat.mtimeMs || Date.now();
+      loadedAt = lstat.mtimeMs || Date.now();
       return true;
     }
   } catch {
@@ -181,26 +194,33 @@ export async function ensureCatalogLoaded(force = false): Promise<void> {
 
   inflightPromise = (async () => {
     try {
-      const res = await fetch(DATA_URL, {
+      const res = await safeFetch(DATA_URL, {
+        method: 'GET',
         signal: AbortSignal.timeout(12_000),
         headers: {
           'User-Agent': 'maiterial-net/1.0',
           Accept: 'application/json',
         },
       });
-      if (!res.ok) throw new Error(`Zetaraku catalog HTTP ${res.status}`);
-      const cl = Number(res.headers.get('content-length') || '0');
-      if (Number.isFinite(cl) && cl > 25 * 1024 * 1024) {
-        throw new Error('Zetaraku catalog exceeds 25 MiB limit');
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        throw new Error(`Zetaraku catalog HTTP ${res.status}`);
       }
-      const payload = (await res.json()) as ZetarakuPayload;
-      if (Array.isArray(payload.songs) && payload.songs.length > 0) {
+      const rawJson = await readResponseTextWithLimit(res, MAX_CATALOG_BYTES);
+      const payload = JSON.parse(rawJson) as ZetarakuPayload;
+      if (payload && typeof payload === 'object' && Array.isArray(payload.songs) && payload.songs.length > 0) {
         indexSongs(payload);
+        const tmpFile = `${CACHE_FILE}.${process.pid}.${Date.now()}.tmp`;
         try {
-          fs.mkdirSync(CACHE_DIR, { recursive: true });
-          fs.writeFileSync(CACHE_FILE, JSON.stringify(payload), 'utf8');
+          fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+          fs.writeFileSync(tmpFile, rawJson, { encoding: 'utf8', mode: 0o600 });
+          fs.renameSync(tmpFile, CACHE_FILE);
         } catch {
-          // disk cache is best-effort
+          try {
+            if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+          } catch {
+            // ignore
+          }
         }
       }
     } catch (err) {
@@ -275,13 +295,14 @@ function buildMetadataForChart(
   const zType = chartType.toLowerCase();
   const zDiff = DIFF_TO_ZETARAKU[difficulty];
 
+  const sheets = Array.isArray(entry.sheets) ? entry.sheets.filter((s) => s && typeof s === 'object') : [];
   const matchedSheet =
-    entry.sheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
-    entry.sheets.find((s) => s.difficulty === zDiff) ||
-    entry.sheets[0];
+    sheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
+    sheets.find((s) => s.difficulty === zDiff) ||
+    sheets[0];
 
-  const otherCharts: CatalogSheetSummary[] = entry.sheets
-    .filter((s) => (s.type === 'dx' || s.type === 'std') && DIFF_FROM_ZETARAKU[s.difficulty])
+  const otherCharts: CatalogSheetSummary[] = sheets
+    .filter((s) => (s.type === 'dx' || s.type === 'std') && Object.hasOwn(DIFF_FROM_ZETARAKU, s.difficulty))
     .map((s) => ({
       type: s.type === 'dx' ? 'DX' : 'STD',
       difficulty: DIFF_FROM_ZETARAKU[s.difficulty],
@@ -294,8 +315,9 @@ function buildMetadataForChart(
       version: s.version || entry.version,
     }));
 
-  const jacketUrl = entry.imageName ? `${CDN_BASE}/img/cover-m/${entry.imageName}` : undefined;
-  const jacketFullUrl = entry.imageName ? `${CDN_BASE}/img/cover/${entry.imageName}` : undefined;
+  const img = safeImageName(entry.imageName);
+  const jacketUrl = img ? `${CDN_BASE}/img/cover-m/${img}` : undefined;
+  const jacketFullUrl = img ? `${CDN_BASE}/img/cover/${img}` : undefined;
 
   const meta: SongCatalogMetadata = {
     artist: entry.artist || undefined,
@@ -319,7 +341,9 @@ function buildMetadataForChart(
   return {
     meta,
     matchedSheet,
-    genreEn: GENRE_TRANSLATIONS[entry.category] || entry.category,
+    genreEn: Object.hasOwn(GENRE_TRANSLATIONS, entry.category)
+      ? GENRE_TRANSLATIONS[entry.category]
+      : entry.category,
   };
 }
 
@@ -414,11 +438,12 @@ export function enrichPlayRecord(record: PlayRecord): PlayRecord {
 export function enrichFavoriteSong(fav: FavoriteSongItem): FavoriteSongItem {
   const entry = findCatalogSong(fav.title);
   if (!entry) return fav;
+  const img = safeImageName(entry.imageName);
   return {
     ...fav,
     artist: entry.artist || fav.artist,
     bpm: entry.bpm ?? null,
     version: entry.version || undefined,
-    jacketUrl: entry.imageName ? `${CDN_BASE}/img/cover-m/${entry.imageName}` : fav.jacketUrl,
+    jacketUrl: img ? `${CDN_BASE}/img/cover-m/${img}` : fav.jacketUrl,
   };
 }

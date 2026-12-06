@@ -5,12 +5,11 @@ const config: CapacitorConfig = {
   appName: 'Maiterial Net',
   webDir: 'dist',
   server: {
-    // Use http scheme so LAN self-hosted backends (e.g. http://192.168.x.x:3001) work alongside HTTPS servers
-    androidScheme: 'http',
-    cleartext: true,
+    androidScheme: 'https',
+    cleartext: false,
   },
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
     backgroundColor: '#0F1419',
   },
 };

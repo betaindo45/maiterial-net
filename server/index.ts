@@ -12,7 +12,9 @@ import {
   fetchFirstAvailableMaimaiPage,
   fetchMaimaiPage,
   getActiveServerDef,
+  getExistingSession,
   getOrCreateSession,
+  getStatelessDemoSession,
   invalidateSessionCache,
   loginWithSegaId,
   onSessionDestroyed,
@@ -85,6 +87,9 @@ const HOST = process.env.HOST || '127.0.0.1';
 const SESSION_COOKIE = 'mdxm_sid';
 
 app.disable('x-powered-by');
+if (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
+  app.set('trust proxy', 1);
+}
 
 // Wrap Express 4 async handlers so any thrown error or rejected Promise forwards to Express error middleware
 const wrapAsync =
@@ -159,32 +164,90 @@ onSessionDestroyed((sid) => {
   }
 });
 
+// Capacitor Android / iOS WebView origins (only origins permitted to use X-Maiterial-Session bearer header)
+const CAPACITOR_ORIGINS = new Set<string>([
+  'capacitor://localhost',
+  'https://localhost',
+  'http://localhost',
+]);
+
 // Strict local origin allowlist (never reflects arbitrary origins with credentials!)
+const IS_PROD = process.env.NODE_ENV === 'production';
 const ALLOWED_ORIGINS = new Set<string>([
   `http://localhost:${PORT}`,
   `http://127.0.0.1:${PORT}`,
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://localhost:4173',
-  'http://127.0.0.1:4173',
-  // Capacitor Android / iOS WebView origins
-  'http://localhost',
-  'https://localhost',
-  'capacitor://localhost',
+  ...CAPACITOR_ORIGINS,
+  ...(IS_PROD
+    ? []
+    : [
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:4173',
+        'http://127.0.0.1:4173',
+      ]),
 ]);
-if (process.env.ALLOWED_ORIGIN) {
-  for (const o of process.env.ALLOWED_ORIGIN.split(',')) {
+const envOriginsRaw = process.env.ALLOWED_ORIGINS || process.env.ALLOWED_ORIGIN || '';
+if (envOriginsRaw) {
+  for (const o of envOriginsRaw.split(',')) {
     const trimmed = o.trim();
     if (trimmed) ALLOWED_ORIGINS.add(trimmed);
   }
 }
 
-// Baseline security headers on all responses (prevents clickjacking, MIME sniffing, referrer leakage)
-app.use((_req, res, next) => {
+function isCapacitorMobileRequest(req: express.Request): boolean {
+  const originHeader = req.headers.origin;
+  return (
+    typeof originHeader === 'string' &&
+    CAPACITOR_ORIGINS.has(originHeader) &&
+    req.headers['x-requested-with'] === 'maiterial-net'
+  );
+}
+
+// Lightweight per-IP sliding-window rate limiter
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function rateLimit(bucket: string, maxRequests: number, windowMs: number): express.RequestHandler {
+  return (req, res, next) => {
+    const now = Date.now();
+    if (rateBuckets.size > 4000) {
+      for (const [k, v] of rateBuckets.entries()) {
+        if (v.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${bucket}:${ip}`;
+    const entry = rateBuckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > maxRequests) {
+      res.status(429).json({ ok: false, error: 'Too many requests. Please wait a moment and try again.' });
+      return;
+    }
+    next();
+  };
+}
+
+const SPA_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+// Baseline security headers on all responses (prevents clickjacking, MIME sniffing, referrer leakage, caching)
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  if (req.secure) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+  } else {
+    res.setHeader('Content-Security-Policy', SPA_CSP);
+  }
   next();
 });
 
@@ -257,7 +320,7 @@ ensureCatalogLoaded().catch(() => {});
 ensureGamerchIndexLoaded().catch(() => {});
 
 function setSessionCookie(req: express.Request, res: express.Response, sessionId: string): void {
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const isHttps = req.secure;
   res.cookie(SESSION_COOKIE, sessionId, {
     httpOnly: true,
     sameSite: 'lax',
@@ -265,32 +328,60 @@ function setSessionCookie(req: express.Request, res: express.Response, sessionId
     path: '/',
     maxAge: 1000 * 60 * 60 * 24 * 7,
   });
-  if (req.headers['x-requested-with'] === 'maiterial-net') {
+  // Emit bearer session header ONLY to verified Capacitor mobile WebView origins (preserves HttpOnly on web browsers)
+  if (isCapacitorMobileRequest(req)) {
     res.setHeader('X-Maiterial-Session', sessionId);
   }
 }
 
-function resolveSession(req: express.Request, res: express.Response) {
-  const headerSid =
-    typeof req.headers['x-maiterial-session'] === 'string'
-      ? req.headers['x-maiterial-session']
-      : undefined;
-  const existingId = req.cookies?.[SESSION_COOKIE] || headerSid;
+function getCallerSessionId(req: express.Request): string | undefined {
+  const cookieSid = typeof req.cookies?.[SESSION_COOKIE] === 'string' ? req.cookies[SESSION_COOKIE] : undefined;
+  if (cookieSid) return cookieSid;
+  if (isCapacitorMobileRequest(req) && typeof req.headers['x-maiterial-session'] === 'string') {
+    return req.headers['x-maiterial-session'];
+  }
+  return undefined;
+}
+
+/**
+ * Resolve the caller's session.
+ * - For read-only GET requests (default `createIfMissing = false`), anonymous callers receive a
+ *   stateless read-only demo session so cookieless GET floods cannot exhaust the session pool.
+ * - For stateful POST mutations (`createIfMissing = true`), a real server-issued session is allocated.
+ */
+function resolveSession(req: express.Request, res: express.Response, createIfMissing?: boolean) {
+  const shouldCreate = createIfMissing ?? req.method !== 'GET';
+  const existingId = getCallerSessionId(req);
+
+  if (!shouldCreate) {
+    const existing = getExistingSession(existingId);
+    if (!existing) {
+      return getStatelessDemoSession();
+    }
+    if (isCapacitorMobileRequest(req)) {
+      res.setHeader('X-Maiterial-Session', existing.id);
+    }
+    return existing;
+  }
+
   const session = getOrCreateSession(existingId);
   if (existingId !== session.id) {
     setSessionCookie(req, res, session.id);
-  } else if (req.headers['x-requested-with'] === 'maiterial-net') {
+  } else if (isCapacitorMobileRequest(req)) {
     res.setHeader('X-Maiterial-Session', session.id);
   }
   return session;
 }
 
-function buildServerState(session: ReturnType<typeof resolveSession>) {
+function buildServerState(
+  session: ReturnType<typeof resolveSession>,
+  probedServersOverride?: ReturnType<typeof getCachedServerList>
+) {
   return {
     activeServerId: session.serverId,
     autoSwitch: session.autoSwitch,
     customOrigin: session.customOrigin,
-    servers: getCachedServerList(session.customOrigin),
+    servers: probedServersOverride || getCachedServerList(session.customOrigin),
     lastSwitchReason: session.lastSwitchReason,
   };
 }
@@ -313,19 +404,19 @@ app.get('/api/servers', (req, res) => {
   res.json(buildServerState(session));
 });
 
-app.post('/api/servers/probe', async (req, res) => {
-  const session = resolveSession(req, res);
+app.post('/api/servers/probe', rateLimit('probe', 20, 60_000), async (req, res) => {
+  const session = resolveSession(req, res, true);
   const customOrigin =
     typeof req.body?.customOrigin === 'string' ? req.body.customOrigin : session.customOrigin;
   if (typeof req.body?.customOrigin === 'string') {
     switchSessionServer(session, session.serverId, customOrigin);
   }
-  await probeAllServers(session.customOrigin);
-  res.json(buildServerState(session));
+  const probed = await probeAllServers(session.customOrigin);
+  res.json(buildServerState(session, probed));
 });
 
-app.post('/api/servers/select', async (req, res) => {
-  const session = resolveSession(req, res);
+app.post('/api/servers/select', rateLimit('probe', 30, 60_000), async (req, res) => {
+  const session = resolveSession(req, res, true);
   const { serverId, customOrigin, autoSwitch } = req.body || {};
   const validIds: ServerId[] = ['intl', 'jp', 'custom', 'demo'];
   const nextId: ServerId = validIds.includes(serverId) ? serverId : session.serverId;
@@ -348,8 +439,8 @@ app.post('/api/servers/select', async (req, res) => {
   });
 });
 
-app.post('/api/servers/auto-select', async (req, res) => {
-  const session = resolveSession(req, res);
+app.post('/api/servers/auto-select', rateLimit('probe', 20, 60_000), async (req, res) => {
+  const session = resolveSession(req, res, true);
   if (typeof req.body?.customOrigin === 'string') {
     switchSessionServer(session, session.serverId, req.body.customOrigin);
   }
@@ -361,7 +452,7 @@ app.post('/api/servers/auto-select', async (req, res) => {
     ok: true,
     selectedServerId: pick.serverId,
     reason: pick.reason,
-    ...buildServerState(session),
+    ...buildServerState(session, probed),
   });
 });
 
@@ -412,11 +503,13 @@ app.get('/api/auth/status', async (req, res) => {
 });
 
 // Login via SEGA ID
-app.post('/api/auth/login', async (req, res) => {
-  const session = resolveSession(req, res);
+app.post('/api/auth/login', rateLimit('auth', 15, 5 * 60_000), async (req, res) => {
+  const session = resolveSession(req, res, true);
   const { sid, password, retention = true, serverId, autoSwitch } = req.body || {};
+  const cleanSid = typeof sid === 'string' ? sid.trim().slice(0, 256) : '';
+  const cleanPassword = typeof password === 'string' ? password.slice(0, 256) : '';
 
-  if (!sid || !password) {
+  if (!cleanSid || !cleanPassword) {
     res.status(400).json({ ok: false, error: 'Both SEGA ID and password are required.' });
     return;
   }
@@ -435,8 +528,8 @@ app.post('/api/auth/login', async (req, res) => {
   try {
     const result = await loginWithSegaId(
       session,
-      safeString(sid, '', 256),
-      safeString(password, '', 256),
+      cleanSid,
+      cleanPassword,
       Boolean(retention)
     );
     if (!result.ok) {
@@ -463,18 +556,21 @@ app.post('/api/auth/login', async (req, res) => {
       aimeCards: result.aimeCards,
     });
   } catch (err) {
-    res.status(502).json({
+    const code = err instanceof Error ? err.message : '';
+    const status = code === 'QUEUE_OVERFLOW' ? 429 : 502;
+    res.status(status).json({
       ok: false,
-      error: `Could not reach the official NET authentication gateway: ${
-        err instanceof Error ? err.message : 'Network error'
-      }`,
+      error:
+        code === 'SESSION_REVOKED'
+          ? 'Session was logged out during sign-in.'
+          : 'Could not reach the official NET authentication gateway.',
     });
   }
 });
 
 // Connect via copied session cookies
-app.post('/api/auth/cookie', async (req, res) => {
-  const session = resolveSession(req, res);
+app.post('/api/auth/cookie', rateLimit('auth', 15, 5 * 60_000), async (req, res) => {
+  const session = resolveSession(req, res, true);
   const { cookieString, serverId, autoSwitch } = req.body || {};
 
   if (!cookieString || typeof cookieString !== 'string') {
@@ -518,20 +614,31 @@ app.post('/api/auth/cookie', async (req, res) => {
       connectedAt: session.connectedAt,
     });
   } catch (err) {
-    res.status(502).json({
+    const code = err instanceof Error ? err.message : '';
+    const status = code === 'QUEUE_OVERFLOW' ? 429 : 502;
+    res.status(status).json({
       ok: false,
-      error: `Failed to verify cookies against the official NET portal: ${
-        err instanceof Error ? err.message : 'Network error'
-      }`,
+      error:
+        code === 'SESSION_REVOKED'
+          ? 'Session was logged out during cookie verification.'
+          : 'Failed to verify cookies against the official NET portal.',
     });
   }
 });
 
-// Logout: destroy server session, abort in-flight tasks, and clear client cookie
+// Logout: destroy server session (without creating a new one), abort in-flight tasks, and clear client cookie
 app.post('/api/auth/logout', (req, res) => {
-  const session = resolveSession(req, res);
-  destroySession(session);
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  const existing = getExistingSession(getCallerSessionId(req));
+  if (existing) {
+    destroySession(existing);
+  }
+  res.removeHeader('X-Maiterial-Session');
+  res.clearCookie(SESSION_COOKIE, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.secure,
+  });
   res.json({ ok: true, mode: 'demo' });
 });
 
@@ -818,12 +925,13 @@ app.get('/api/events', async (req, res) => {
 
 // Event Map / Chiho Area Detail -> /maimai-mobile/map/eventMapDetail/?idx=... or /maimai-mobile/map/mapDetail/?idx=...
 // Enriched with Gamerch Chiho Wiki progression & rewards (https://gamerch.com/maimai/533627)
-app.get('/api/events/map-detail', async (req, res) => {
+app.get('/api/events/map-detail', rateLimit('wiki', 60, 60_000), async (req, res) => {
   const session = resolveSession(req, res);
   const id = safeString(req.query.id, '', 128);
   const idx = safeString(req.query.idx, '', 128);
   const type: 'Event' | 'Chiho' = safeString(req.query.type, 'Event', 16) === 'Chiho' ? 'Chiho' : 'Event';
-  const hintName = typeof req.query.name === 'string' && req.query.name.trim() ? req.query.name.trim() : undefined;
+  const rawName = safeString(req.query.name, '', 160).trim();
+  const hintName = rawName || undefined;
   const hintCurrentKm =
     typeof req.query.currentKm === 'string' && req.query.currentKm !== '' && !Number.isNaN(Number(req.query.currentKm))
       ? Number(req.query.currentKm)
@@ -969,16 +1077,18 @@ app.get('/api/events/map-detail', async (req, res) => {
 });
 
 // Gamerch Chiho Wiki search by release version & chiho/reward query
-app.get('/api/events/chiho-wiki', async (req, res) => {
+app.get('/api/events/chiho-wiki', rateLimit('wiki', 60, 60_000), async (req, res) => {
   resolveSession(req, res);
-  const version = typeof req.query.version === 'string' && req.query.version.trim() ? req.query.version.trim() : undefined;
-  const query = typeof req.query.q === 'string' ? req.query.q.trim() : undefined;
+  const rawVer = safeString(req.query.version, '', 128).trim();
+  const version = rawVer || undefined;
+  const rawQ = safeString(req.query.q, '', 160).trim();
+  const query = rawQ || undefined;
   try {
     const data = await searchGamerchChihosByVersion({ version, query });
     res.json(data);
-  } catch (err) {
+  } catch {
     res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to fetch Gamerch Chiho wiki data.',
+      error: 'Unable to fetch Gamerch Chiho wiki data.',
     });
   }
 });
@@ -1068,6 +1178,7 @@ app.post('/api/shop/exchange', async (req, res) => {
       session,
       `${resolvedAction.pathname}${resolvedAction.search}`,
       safeStringRecord(formFields, 32, 256),
+      '/maimai-mobile/shop/',
       '/maimai-mobile/shop/'
     );
 
@@ -1076,22 +1187,23 @@ app.post('/api/shop/exchange', async (req, res) => {
     const $confirmForm = $confirm('form[action*="exchange"]').first();
     if ($confirmForm.length) {
       const confirmAction = $confirmForm.attr('action');
-      const confirmFields: Record<string, string> = {};
+      const rawConfirmFields: Record<string, string> = Object.create(null);
       $confirmForm.find('input[type="hidden"]').each((_, inp) => {
         const k = $confirm(inp).attr('name');
         const v = $confirm(inp).attr('value') ?? '';
-        if (k) confirmFields[k] = v;
-      });
-      if (confirmAction && Object.keys(confirmFields).length > 0) {
-        const resolvedConfirm = new URL(resolveSameOriginMaimaiUrl(def.origin, confirmAction));
-        if (!resolvedConfirm.pathname.startsWith('/maimai-mobile/shop/')) {
-          throw new Error('Blocked unexpected shop confirmation target.');
+        if (k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+          rawConfirmFields[k] = v;
         }
+      });
+      const confirmFields = safeStringRecord(rawConfirmFields, 32, 256);
+      if (confirmAction && Object.keys(confirmFields).length > 0) {
+        const resolvedConfirm = new URL(resolveSameOriginMaimaiUrl(def.origin, confirmAction, '/maimai-mobile/shop/'));
         await postMaimaiForm(
           session,
           `${resolvedConfirm.pathname}${resolvedConfirm.search}`,
           confirmFields,
-          firstRes.finalUrl
+          firstRes.finalUrl,
+          '/maimai-mobile/shop/'
         );
       }
     }
@@ -1288,14 +1400,20 @@ app.post('/api/options/update', async (req, res) => {
       session,
       cleanAction,
       { ...cleanHidden, ...cleanValues },
+      '/maimai-mobile/home/userOption/updateUserOption/',
       '/maimai-mobile/home/userOption/updateUserOption/'
     );
     invalidateSessionCache(session, '/maimai-mobile/home/userOption/');
     res.json({ ok: true, message: 'Cabinet game options synced live!' });
   } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'SESSION_EXPIRED') {
+      res.status(401).json({ ok: false, error: 'SESSION_EXPIRED' });
+      return;
+    }
     res.status(502).json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to save options.',
+      error: msg === 'FORBIDDEN_UPSTREAM_PATH' ? 'Invalid options form target.' : 'Failed to save options.',
     });
   }
 });
@@ -1393,14 +1511,20 @@ app.post('/api/options/favorite/remove', async (req, res) => {
         musicId: cleanMusicId,
         ...(cleanToken ? { token: cleanToken } : {}),
       },
-      '/maimai-mobile/home/userOption/favorite/musicList'
+      '/maimai-mobile/home/userOption/favorite/musicList',
+      '/maimai-mobile/home/userOption/favorite/'
     );
     invalidateSessionCache(session, '/maimai-mobile/home/userOption/favorite/');
     res.json({ ok: true, message: 'Removed song from Favorites!' });
   } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'SESSION_EXPIRED') {
+      res.status(401).json({ ok: false, error: 'SESSION_EXPIRED' });
+      return;
+    }
     res.status(502).json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to remove favorite song.',
+      error: msg === 'FORBIDDEN_UPSTREAM_PATH' ? 'Invalid favorite removal target.' : 'Failed to remove favorite song.',
     });
   }
 });
@@ -1474,24 +1598,23 @@ app.get('/api/collections', async (req, res) => {
   }
 
   try {
-    const iconHtml = await fetchMaimaiPage(session, '/maimai-mobile/collection/', {
-      optional: true,
-    }).catch(() => '');
-    const plateHtml = await fetchMaimaiPage(session, '/maimai-mobile/collection/nameplate/', {
-      optional: true,
-    }).catch(() => '');
-    const frameHtml = await fetchMaimaiPage(session, '/maimai-mobile/collection/frame/', {
-      optional: true,
-    }).catch(() => '');
-    const trophyHtml = await fetchMaimaiPage(session, '/maimai-mobile/collection/trophy/', {
-      optional: true,
-    }).catch(() => '');
-    const partnerHtml = await fetchMaimaiPage(session, '/maimai-mobile/collection/partner/', {
-      optional: true,
-    }).catch(() => '');
-    const charaHtml = await fetchMaimaiPage(session, '/maimai-mobile/collection/character/', {
-      optional: true,
-    }).catch(() => '');
+    const fetchOptionalCollection = async (p: string): Promise<string> => {
+      try {
+        return await fetchMaimaiPage(session, p, { optional: true });
+      } catch (err) {
+        if (err instanceof Error && (err.message === 'SESSION_EXPIRED' || err.message === 'SESSION_REVOKED')) {
+          throw err;
+        }
+        return '';
+      }
+    };
+
+    const iconHtml = await fetchOptionalCollection('/maimai-mobile/collection/');
+    const plateHtml = await fetchOptionalCollection('/maimai-mobile/collection/nameplate/');
+    const frameHtml = await fetchOptionalCollection('/maimai-mobile/collection/frame/');
+    const trophyHtml = await fetchOptionalCollection('/maimai-mobile/collection/trophy/');
+    const partnerHtml = await fetchOptionalCollection('/maimai-mobile/collection/partner/');
+    const charaHtml = await fetchOptionalCollection('/maimai-mobile/collection/character/');
 
     // Ensure ALL obtained Titles are fetched even when SEGA filters /collection/trophy/ by category/rarity
     const titleItemsMap = new Map<string, ReturnType<typeof parseCollections>[number]>();
@@ -1501,25 +1624,20 @@ app.get('/api/collections', async (req, res) => {
     if (trophyHtml) {
       const $t = cheerio.load(trophyHtml);
       const genreOpts = $t('select[name="genre"] option')
-        .map((_, o) => $t(o).attr('value') || '')
+        .map((_, o) => ($t(o).attr('value') || '').trim())
         .get()
-        .filter((v) => v && v !== '0');
+        .filter((v) => /^\d{1,4}$/.test(v) && v !== '0');
       const targetGenres = genreOpts.includes('99')
         ? ['99']
         : Array.from(new Set(genreOpts)).slice(0, 8);
       for (const g of targetGenres) {
-        try {
-          const gHtml = await fetchMaimaiPage(
-            session,
-            `/maimai-mobile/collection/trophy/?genre=${encodeURIComponent(g)}`,
-            { optional: true }
-          );
-          for (const t of parseCollections(gHtml, 'Title')) {
-            const key = t.idx || t.name;
-            if (!titleItemsMap.has(key)) titleItemsMap.set(key, t);
-          }
-        } catch {
-          // Non-fatal
+        const gHtml = await fetchOptionalCollection(
+          `/maimai-mobile/collection/trophy/?genre=${encodeURIComponent(g)}`
+        );
+        if (!gHtml) continue;
+        for (const t of parseCollections(gHtml, 'Title')) {
+          const key = t.idx || t.name;
+          if (!titleItemsMap.has(key)) titleItemsMap.set(key, t);
         }
       }
     }
@@ -1535,14 +1653,18 @@ app.get('/api/collections', async (req, res) => {
       ...parsedTour.obtained,
     ];
     res.json({ source: 'live', collections, tourMembers: parsedTour.formation });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+      res.status(401).json({ error: 'SESSION_EXPIRED' });
+      return;
+    }
     res.json({ source: 'live', collections: [] });
   }
 });
 
-// Equip collection item (forwards hidden `token` + `idx`, strictly validated)
+// Equip collection item (forwards hidden `token` + `idx`, strictly validated under /maimai-mobile/collection/)
 app.post('/api/collections/equip', async (req, res) => {
-  const session = resolveSession(req, res);
+  const session = resolveSession(req, res, true);
   const cleanId = safeString(req.body?.id, '', 128);
   const cleanCategory = safeString(req.body?.category, '', 32);
   const cleanIdx = safeString(req.body?.idx, '', 128);
@@ -1572,14 +1694,20 @@ app.post('/api/collections/equip', async (req, res) => {
       session,
       cleanAction,
       { idx: cleanIdx, ...(cleanToken ? { token: cleanToken } : {}) },
+      '/maimai-mobile/collection/',
       '/maimai-mobile/collection/'
     );
     invalidateSessionCache(session, '/maimai-mobile/collection/');
     res.json({ ok: true, message: 'Equipped live!' });
   } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'SESSION_EXPIRED') {
+      res.status(401).json({ ok: false, error: 'SESSION_EXPIRED' });
+      return;
+    }
     res.status(502).json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Failed to equip collection item.',
+      error: msg === 'FORBIDDEN_UPSTREAM_PATH' ? 'Invalid collection equip target.' : 'Failed to equip collection item.',
     });
   }
 });
@@ -1612,9 +1740,15 @@ app.get('/api/album', async (req, res) => {
   }
 });
 
-// Live Route Inspector Proxy (normalizes dot-segments via URL parsing before checking /maimai-mobile/)
-app.get('/api/proxy/page', async (req, res) => {
+// Live Route Inspector Proxy (blocks cross-site GET CSRF & state-changing upstream paths)
+const FORBIDDEN_PROXY_PATH_RE = /\/(submit|logout|update|drop|exchange|delete|remove|set)\b/i;
+
+app.get('/api/proxy/page', rateLimit('proxy', 60, 60_000), async (req, res) => {
   const session = resolveSession(req, res);
+  if (session.authenticated && req.headers['sec-fetch-site'] === 'cross-site') {
+    res.status(403).json({ error: 'Cross-site proxy inspection blocked.' });
+    return;
+  }
   const rawPath = safeString(req.query.path, '/maimai-mobile/home/', 512);
   const def = getActiveServerDef(session);
   const baseOrigin = def.id === 'demo' ? 'https://maimaidx-eng.com' : def.origin;
@@ -1622,6 +1756,10 @@ app.get('/api/proxy/page', async (req, res) => {
   let normalizedPath = '';
   try {
     const resolved = new URL(resolveSameOriginMaimaiUrl(baseOrigin, rawPath));
+    if (FORBIDDEN_PROXY_PATH_RE.test(resolved.pathname)) {
+      res.status(400).json({ error: 'State-changing paths cannot be inspected via GET proxy.' });
+      return;
+    }
     normalizedPath = `${resolved.pathname}${resolved.search}`;
   } catch {
     res.status(400).json({ error: 'Path must resolve strictly within /maimai-mobile/' });
@@ -1648,7 +1786,7 @@ app.get('/api/proxy/page', async (req, res) => {
   try {
     const html = await fetchMaimaiPage(session, normalizedPath, { optional: true });
     res.json(parseGenericMaimaiPage(html, normalizedPath));
-  } catch (err) {
+  } catch {
     res.json({
       path: normalizedPath,
       upstreamUrl: `${baseOrigin}${normalizedPath}`,
@@ -1656,16 +1794,20 @@ app.get('/api/proxy/page', async (req, res) => {
       headings: ['Page unavailable or not active on current server'],
       links: [],
       textBlocks: [
-        `Upstream returned: ${err instanceof Error ? err.message : 'PAGE_UNAVAILABLE'}. Your live session remains active.`,
+        'This upstream page is currently unavailable on the selected server. Your live session remains active.',
       ],
       source: 'live',
     });
   }
 });
 
-// Strict allowlisted raster image asset proxy (HTTPS, manual redirect re-check, raster MIME allowlist, CSP sandbox)
-app.get('/api/asset', async (req, res) => {
+// Strict allowlisted raster image asset proxy (HTTPS, media path prefix, magic-byte check, CSP sandbox, CORP)
+app.get('/api/asset', rateLimit('asset', 180, 60_000), async (req, res) => {
   const session = resolveSession(req, res);
+  if (session.authenticated && req.headers['sec-fetch-site'] === 'cross-site') {
+    res.status(403).send('Cross-site asset fetch blocked');
+    return;
+  }
   const rawUrl = safeString(req.query.url, '', 2048);
   if (!rawUrl) {
     res.status(400).send('Missing url');
@@ -1676,6 +1818,7 @@ app.get('/api/asset', async (req, res) => {
     const { buffer, contentType, usedCookies } = await fetchAllowedAsset(session, rawUrl);
     res.setHeader('Content-Type', contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', usedCookies ? 'private, no-store' : 'public, max-age=86400');
     res.send(buffer);

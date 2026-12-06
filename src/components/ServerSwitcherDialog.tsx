@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
@@ -27,6 +28,7 @@ import PhoneAndroidRoundedIcon from '@mui/icons-material/PhoneAndroidRounded';
 import type { ServerHealthStatus, ServerId, ServerState } from '../types/maimai';
 import {
   getBackendBaseUrl,
+  isCleartextLanBackend,
   isNativeApp,
   isUsingOnDeviceBackend,
   setBackendBaseUrl,
@@ -76,7 +78,10 @@ export function ServerSwitcherDialog({
     severity: 'success' | 'error' | 'info';
     message: string;
   } | null>(null);
+  const [confirmLanHttp, setConfirmLanHttp] = useState(false);
   const [busy, setBusy] = useState<'probe' | 'auto' | 'select' | 'backend' | null>(null);
+
+  const inputIsCleartextLan = isCleartextLanBackend(backendUrlInput);
 
   useEffect(() => {
     if (serverState?.customOrigin !== undefined) {
@@ -86,7 +91,9 @@ export function ServerSwitcherDialog({
 
   useEffect(() => {
     if (open) {
-      setBackendUrlInput(getBackendBaseUrl());
+      const saved = getBackendBaseUrl();
+      setBackendUrlInput(saved);
+      setConfirmLanHttp(isCleartextLanBackend(saved));
       setBackendStatus(null);
     }
   }, [open]);
@@ -95,6 +102,7 @@ export function ServerSwitcherDialog({
     const trimmed = backendUrlInput.trim();
     if (!trimmed) {
       setBackendBaseUrl('');
+      setConfirmLanHttp(false);
       setBackendStatus({
         severity: 'info',
         message: nativeAndroid
@@ -102,6 +110,13 @@ export function ServerSwitcherDialog({
           : 'Cleared remote backend URL (using same-origin).',
       });
       await onBackendUrlChanged?.();
+      return;
+    }
+    if (isCleartextLanBackend(trimmed) && !confirmLanHttp) {
+      setBackendStatus({
+        severity: 'error',
+        message: 'Confirm the private LAN HTTP warning below before connecting over unencrypted http://.',
+      });
       return;
     }
     setBusy('backend');
@@ -151,9 +166,19 @@ export function ServerSwitcherDialog({
 
   const handleManualPick = async (id: ServerId) => {
     if (!serverState) return;
+    if (id === 'custom') {
+      const trimmedCustom = customUrl.trim();
+      if (!/^https:\/\/[^/\s]+/i.test(trimmedCustom)) {
+        setBackendStatus({
+          severity: 'error',
+          message: 'Custom mirror URLs must use https:// (port 443).',
+        });
+        return;
+      }
+    }
     setBusy('select');
     try {
-      await onSelectServer(id, id === 'custom' ? customUrl : undefined, serverState.autoSwitch);
+      await onSelectServer(id, id === 'custom' ? customUrl.trim() : undefined, serverState.autoSwitch);
     } finally {
       setBusy(null);
     }
@@ -253,14 +278,17 @@ export function ServerSwitcherDialog({
                 size="small"
                 fullWidth
                 label={nativeAndroid ? 'Optional Remote Backend URL' : 'Backend Server URL'}
-                placeholder="http://192.168.1.50:3001 or https://maiterial.example.com"
+                placeholder="https://maiterial.example.com or http://192.168.1.50:3001"
                 value={backendUrlInput}
-                onChange={(e) => setBackendUrlInput(e.target.value)}
+                onChange={(e) => {
+                  setBackendUrlInput(e.target.value);
+                  setConfirmLanHttp(false);
+                }}
               />
               <Button
                 size="small"
                 variant="contained"
-                disabled={busy !== null}
+                disabled={busy !== null || (inputIsCleartextLan && !confirmLanHttp)}
                 onClick={handleSaveBackendUrl}
                 sx={{ flexShrink: 0 }}
               >
@@ -278,6 +306,28 @@ export function ServerSwitcherDialog({
                 </Button>
               )}
             </Stack>
+            {inputIsCleartextLan && (
+              <Alert severity="warning" sx={{ mt: 1.2, borderRadius: 3 }}>
+                <Typography variant="caption" display="block" sx={{ mb: 0.5 }}>
+                  <strong>Unencrypted LAN HTTP detected:</strong> Traffic (including SEGA login credentials) is not encrypted in transit. Only connect to a PC on your own trusted private Wi-Fi network.
+                </Typography>
+                <FormControlLabel
+                  sx={{ m: 0 }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={confirmLanHttp}
+                      onChange={(e) => setConfirmLanHttp(e.target.checked)}
+                    />
+                  }
+                  label={
+                    <Typography variant="caption" fontWeight={700}>
+                      I trust this private LAN network and understand credentials are sent over HTTP
+                    </Typography>
+                  }
+                />
+              </Alert>
+            )}
             {backendStatus && (
               <Alert severity={backendStatus.severity} sx={{ mt: 1.2, borderRadius: 3 }}>
                 {backendStatus.message}

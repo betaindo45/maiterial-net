@@ -50,12 +50,43 @@ const DIFF_MAP: Record<DifficultyIndex, Difficulty> = {
   4: 'Re:MASTER',
 };
 
+const ALLOWED_PARSER_IMAGE_HOSTS = new Set([
+  'maimaidx-eng.com',
+  'maimaidx.jp',
+  'dp4p6x0xfi5o9.cloudfront.net',
+]);
+
 function proxyImage(url?: string): string | undefined {
-  if (!url) return undefined;
-  const full = url.startsWith('http')
-    ? url
-    : `https://maimaidx-eng.com${url.startsWith('/') ? '' : '/'}${url}`;
-  return `/api/asset?url=${encodeURIComponent(full)}`;
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('javascript:')) return undefined;
+  try {
+    const parsed = new URL(trimmed, 'https://maimaidx-eng.com');
+    if (parsed.protocol !== 'https:') return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    if (parsed.port && parsed.port !== '443') return undefined;
+    if (!ALLOWED_PARSER_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) return undefined;
+    return `/api/asset?url=${encodeURIComponent(parsed.toString())}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeMaimaiFormAction(rawAction: string | undefined, requiredPrefix: string): string | undefined {
+  if (!rawAction || typeof rawAction !== 'string') return undefined;
+  const trimmed = rawAction.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed, 'https://maimaidx-eng.com');
+    if (parsed.protocol !== 'https:') return undefined;
+    if (parsed.hostname.toLowerCase() !== 'maimaidx-eng.com' && parsed.hostname.toLowerCase() !== 'maimaidx.jp') {
+      return undefined;
+    }
+    if (!parsed.pathname.startsWith(requiredPrefix)) return undefined;
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseLevelValue(lvStr: string): number {
@@ -225,11 +256,13 @@ function parseDxScorePair(text: string): { dxScore: number; dxScoreMax: number; 
 }
 
 function extractHiddenFields($: cheerio.CheerioAPI, $form: cheerio.Cheerio<any>): Record<string, string> {
-  const fields: Record<string, string> = {};
+  const fields: Record<string, string> = Object.create(null);
   $form.find('input[type="hidden"]').each((_, inp) => {
     const k = $(inp).attr('name');
     const v = $(inp).attr('value') ?? '';
-    if (k) fields[k] = v;
+    if (k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+      fields[k] = v;
+    }
   });
   return fields;
 }
@@ -953,7 +986,7 @@ export function parseCollections(
         equipped,
         idx: hidden.idx,
         token: hidden.token,
-        formAction: $form.attr('action'),
+        formAction: sanitizeMaimaiFormAction($form.attr('action'), '/maimai-mobile/collection/'),
       });
     });
 
@@ -1040,7 +1073,7 @@ export function parseCollections(
         imageUrl: proxyImage(imgSrc),
         idx: hidden.idx,
         token: hidden.token,
-        formAction: $form.attr('action'),
+        formAction: sanitizeMaimaiFormAction($form.attr('action'), '/maimai-mobile/collection/'),
       });
     }
   );
@@ -1114,7 +1147,7 @@ export function parseTourMembersPage(html: string): {
       imageUrl: proxyImage(imgSrc),
       idx: hidden.idx,
       token: hidden.token,
-      formAction: $form.attr('action'),
+      formAction: sanitizeMaimaiFormAction($form.attr('action'), '/maimai-mobile/collection/'),
     };
   };
 
@@ -1206,7 +1239,7 @@ export function parseTourMembersPage(html: string): {
       members: members.length > 0 ? members : presetNum === 1 ? currentFormation.slice(0, 5) : [],
       idx: hidden.idx || String(presetNum),
       token: hidden.token,
-      formAction: $form.attr('action'),
+      formAction: sanitizeMaimaiFormAction($form.attr('action'), '/maimai-mobile/collection/'),
     });
   });
 
@@ -1501,14 +1534,14 @@ export function parseEventsData(params: {
         '';
       if (!title) return;
 
-      const countMatches = [...htmlChunk.matchAll(/stamp_count_(\d+)/gi)].map((m) =>
+      const countMatches = [...htmlChunk.matchAll(/stamp_count_(\d{1,3})/gi)].map((m) =>
         parseInt(m[1], 10)
       );
       const stampedImgs = $el.find('img[src*="stamp_on"], img[src*="stamp_get"], img[src*="stamped"]').length;
       const ratioMatch = $el.text().match(/(\d{1,2})\s*\/\s*(\d{1,2})/);
       const maxStamps = ratioMatch ? Math.max(1, parseInt(ratioMatch[2], 10)) : 10;
       const rawStamps = countMatches.length
-        ? Math.max(...countMatches)
+        ? countMatches.reduce((mx, v) => (v > mx ? v : mx), 0)
         : ratioMatch
           ? parseInt(ratioMatch[1], 10)
           : stampedImgs;
@@ -1558,6 +1591,7 @@ export function parseEventsData(params: {
       $cont.find('.stampcard_block, .stampcard_comp_block, .see_through_block').each((i, el) => {
         const $el = $(el);
         if ($el.find('.stampcard_block').length > 0) return;
+        if ($el.hasClass('see_through_block') && $el.parents('.see_through_block').length > 0) return;
         parseStampCardEl($el, isPartner, `${ci}-${i}`);
       });
     });
@@ -1904,9 +1938,7 @@ export function parseEventMapDetail(
   });
 
   const sortedMilestones = milestones.sort((a, b) => a.distanceKm - b.distanceKm);
-  const maxMilestoneKm = sortedMilestones.length
-    ? Math.max(...sortedMilestones.map((m) => m.distanceKm))
-    : 0;
+  const maxMilestoneKm = sortedMilestones.reduce((mx, m) => (m.distanceKm > mx ? m.distanceKm : mx), 0);
 
   // Only treat as explicitly completed if SEGA rendered a visible COMPLETE badge (never override locked milestones or 0 km unstarted maps)
   const hasVerifiedCompleteBadge =
@@ -2706,7 +2738,7 @@ export function parseUserOptions(
             orderId: dropHidden.orderId,
             musicId: dropHidden.musicId,
             token: dropHidden.token,
-            removeAction: $dropForm.attr('action'),
+            removeAction: sanitizeMaimaiFormAction($dropForm.attr('action'), '/maimai-mobile/home/userOption/favorite/'),
           });
         });
       });
@@ -2738,12 +2770,25 @@ export function parseGenericMaimaiPage(html: string, pagePath: string): LiveProx
   const seenLinks = new Set<string>();
   const links: Array<{ text: string; path: string }> = [];
   $('a[href*="/maimai-mobile/"]').each((_, a) => {
-    const href = $(a).attr('href') || '';
-    const text = $(a).text().trim() || href.replace(/^https?:\/\/[^/]+/, '');
-    const cleanPath = href.replace(/^https?:\/\/[^/]+/, '');
-    if (cleanPath && !seenLinks.has(cleanPath)) {
-      seenLinks.add(cleanPath);
-      links.push({ text: text.slice(0, 60), path: cleanPath });
+    const href = ($(a).attr('href') || '').trim();
+    if (!href || href.startsWith('javascript:') || href.startsWith('//')) return;
+    try {
+      const parsed = new URL(href, 'https://maimaidx-eng.com');
+      if (
+        parsed.protocol !== 'https:' ||
+        (parsed.hostname.toLowerCase() !== 'maimaidx-eng.com' && parsed.hostname.toLowerCase() !== 'maimaidx.jp') ||
+        !parsed.pathname.startsWith('/maimai-mobile/')
+      ) {
+        return;
+      }
+      const cleanPath = `${parsed.pathname}${parsed.search}`;
+      const text = $(a).text().trim() || cleanPath;
+      if (cleanPath && !seenLinks.has(cleanPath)) {
+        seenLinks.add(cleanPath);
+        links.push({ text: text.slice(0, 60), path: cleanPath });
+      }
+    } catch {
+      // ignore invalid href
     }
   });
 

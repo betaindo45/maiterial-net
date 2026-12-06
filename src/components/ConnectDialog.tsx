@@ -33,7 +33,12 @@ import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import CookieRoundedIcon from '@mui/icons-material/CookieRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
-import { isUsingOnDeviceBackend, maimaiApi } from '../services/api';
+import {
+  getBackendBaseUrl,
+  isCleartextLanBackend,
+  isUsingOnDeviceBackend,
+  maimaiApi,
+} from '../services/api';
 import type { ServerId, ServerState } from '../types/maimai';
 
 interface ConnectDialogProps {
@@ -57,6 +62,8 @@ export function ConnectDialog({
 }: ConnectDialogProps) {
   const theme = useTheme();
   const onDeviceAndroid = isUsingOnDeviceBackend();
+  const activeRemoteBackend = getBackendBaseUrl();
+  const isRemoteCleartextLan = activeRemoteBackend ? isCleartextLanBackend(activeRemoteBackend) : false;
   const [tab, setTab] = useState(0);
   const [sid, setSid] = useState('');
   const [password, setPassword] = useState('');
@@ -188,7 +195,7 @@ export function ConnectDialog({
             sx={{ mt: 0.4, lineHeight: 1.4 }}
           >
             {onDeviceAndroid
-              ? 'With auto-login enabled, your session & credentials are encrypted in Android Keystore so Live Mode stays signed in after restarting.'
+              ? 'With stay-signed-in enabled, only revocable session cookies are encrypted in Android Keystore — your raw password is never saved to disk.'
               : 'Credentials stay in memory only — never written to disk, with automatic clal session renewal.'}
           </Typography>
         </Box>
@@ -272,6 +279,24 @@ export function ConnectDialog({
       </Box>
 
       <DialogContent sx={{ px: { xs: 2, sm: 3 }, pt: 2, pb: 2 }}>
+        {activeRemoteBackend && (
+          <Alert
+            severity={isRemoteCleartextLan ? 'warning' : 'info'}
+            sx={{ mb: 2, borderRadius: 3 }}
+          >
+            {isRemoteCleartextLan ? (
+              <>
+                <strong>Unencrypted LAN Backend:</strong> Credentials will be sent over cleartext HTTP to{' '}
+                <code>{activeRemoteBackend}</code>. Use only on a trusted private home Wi-Fi network.
+              </>
+            ) : (
+              <>
+                <strong>Remote Backend:</strong> Signing in via <code>{activeRemoteBackend}</code>.
+              </>
+            )}
+          </Alert>
+        )}
+
         {sessionExpiredNotice && !isLive && (
           <Alert severity="warning" sx={{ mb: 2, borderRadius: 3 }}>
             {sessionExpiredNotice}

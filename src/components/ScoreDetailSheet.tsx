@@ -40,6 +40,7 @@ import {
   getRankFromAchievement,
 } from '../utils/rating';
 import { maimaiApi } from '../services/api';
+import { toSafeExternalHttpUrl } from '../utils/safeUrl';
 
 export type InspectableItem =
   | { kind: 'song'; data: SongScore }
@@ -238,18 +239,21 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
               <Typography variant="subtitle2" fontWeight={800}>
                 Song & Chart Details
               </Typography>
-              {data.zetarakuUrl && (
-                <Button
-                  size="small"
-                  href={data.zetarakuUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '14px !important' }} />}
-                  sx={{ py: 0.25, px: 1.2, fontSize: '0.72rem' }}
-                >
-                  arcade-songs
-                </Button>
-              )}
+              {(() => {
+                const safeZetarakuUrl = toSafeExternalHttpUrl(data.zetarakuUrl, ['arcade-songs.zetaraku.dev']);
+                return safeZetarakuUrl ? (
+                  <Button
+                    size="small"
+                    href={safeZetarakuUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                    sx={{ py: 0.25, px: 1.2, fontSize: '0.72rem' }}
+                  >
+                    arcade-songs
+                  </Button>
+                ) : null;
+              })()}
             </Stack>
 
             <Grid container spacing={1.2}>
