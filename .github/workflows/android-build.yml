@@ -250,9 +250,18 @@ jobs:
           cat "$NOTES_FILE"
 
       - name: Attach Release APK to GitHub Release
-        uses: softprops/action-gh-release@c062e08bd532815e2082a7e09ce9571a6592a176 # v2.2.1
-        with:
-          tag_name: ${{ needs.build.outputs.tag }}
-          name: Maiterial Net ${{ needs.build.outputs.tag }}
-          body_path: release-assets/release-notes.md
-          files: release-assets/*.apk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "Maiterial Net ${TAG}" \
+              --notes-file release-assets/release-notes.md
+            gh release upload "$TAG" release-assets/*.apk --clobber
+          else
+            gh release create "$TAG" release-assets/*.apk \
+              --title "Maiterial Net ${TAG}" \
+              --notes-file release-assets/release-notes.md
+          fi
