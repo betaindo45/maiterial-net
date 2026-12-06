@@ -125,27 +125,75 @@ function detectDiffFromClass(classAttr = ''): DifficultyIndex {
   return 0;
 }
 
+function normalizeImgPath(src: string): string {
+  return src.split('?')[0].split('#')[0].toLowerCase();
+}
+
 function detectFcFromImgs(srcs: string[]): FcStatus {
-  const joined = srcs.join(' ').toLowerCase();
-  if (joined.includes('app.png') || joined.includes('applus')) return 'AP+';
-  if (joined.includes('_ap.png') || joined.includes('music_icon_ap')) return 'AP';
-  if (joined.includes('fcp.png') || joined.includes('fcplus')) return 'FC+';
-  if (joined.includes('_fc.png') || joined.includes('music_icon_fc')) return 'FC';
+  const paths = srcs
+    .map(normalizeImgPath)
+    .filter((p) => Boolean(p) && !p.includes('dummy') && !p.includes('_back'));
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?(?:app|applus)\.png$/.test(p)) return 'AP+';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?ap\.png$/.test(p)) return 'AP';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?(?:fcp|fcplus)\.png$/.test(p)) return 'FC+';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?fc\.png$/.test(p)) return 'FC';
+  }
   return '';
 }
 
 function detectFsFromImgs(srcs: string[]): FsStatus {
-  const joined = srcs.join(' ').toLowerCase();
-  if (joined.includes('fsdp.png') || joined.includes('fdxp')) return 'FDX+';
-  if (joined.includes('fsd.png') || joined.includes('fdx')) return 'FDX';
-  if (joined.includes('fsp.png')) return 'FS+';
-  if (joined.includes('_fs.png') || joined.includes('music_icon_fs')) return 'FS';
+  const paths = srcs
+    .map(normalizeImgPath)
+    .filter((p) => Boolean(p) && !p.includes('dummy') && !p.includes('_back'));
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?(?:fsdp|fsdplus|fdxp|fdxplus)\.png$/.test(p)) return 'FDX+';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?(?:fsd|fdx)\.png$/.test(p)) return 'FDX';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?(?:fsp|fsplus)\.png$/.test(p)) return 'FS+';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?fs\.png$/.test(p)) return 'FS';
+  }
+  for (const p of paths) {
+    if (/(?:^|[/_-])(?:music_icon_)?sync\.png$/.test(p)) return 'SYNC';
+  }
   return '';
 }
 
+function detectDxStarsFromImgs(srcs: string[]): number {
+  let maxStars = 0;
+  for (const raw of srcs) {
+    const p = normalizeImgPath(raw);
+    const m = p.match(/dx_?star_?(\d)/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n >= 1 && n <= 5 && n > maxStars) maxStars = n;
+    }
+  }
+  return maxStars;
+}
+
 function parseDxScorePair(text: string): { dxScore: number; dxScoreMax: number; dxStars: number } {
-  const match = text.replace(/,/g, '').match(/(\d+)\s*\/\s*(\d+)/);
-  if (!match) return { dxScore: 0, dxScoreMax: 0, dxStars: 0 };
+  const cleaned = text.replace(/,/g, '');
+  const match = cleaned.match(/(\d+)\s*\/\s*(\d+)/);
+  if (!match) {
+    const single = cleaned.match(/\b(\d{2,5})\b/);
+    return {
+      dxScore: single ? parseInt(single[1], 10) || 0 : 0,
+      dxScoreMax: 0,
+      dxStars: 0,
+    };
+  }
   const dxScore = parseInt(match[1], 10) || 0;
   const dxScoreMax = parseInt(match[2], 10) || 0;
   const pct = dxScoreMax > 0 ? (dxScore / dxScoreMax) * 100 : 0;
@@ -477,7 +525,7 @@ export function parseRatingTargetMusic(html: string): RatingBreakdown {
         fs: detectFsFromImgs(imgs),
         dxScore: dxPair.dxScore,
         dxScoreMax: dxPair.dxScoreMax,
-        dxStars: dxPair.dxStars,
+        dxStars: dxPair.dxStars || detectDxStarsFromImgs(imgs),
         rating: calcRating(levelValue, achievement),
         isNew: isNewBucket,
         isCandidate,
@@ -558,13 +606,56 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongSc
         fs: detectFsFromImgs(imgs),
         dxScore: dxPair.dxScore,
         dxScoreMax: dxPair.dxScoreMax,
-        dxStars: dxPair.dxStars,
+        dxStars: dxPair.dxStars || detectDxStarsFromImgs(imgs),
         rating: calcRating(levelValue, achievement),
         idx,
       });
     });
 
   return songs;
+}
+
+/**
+ * Enrich B50 / candidate charts (whose upstream `/home/ratingTargetMusic/` HTML omits
+ * FC/AP/Sync/DX-Star icons) by merging those badges from the player's Music Library scores.
+ */
+export function mergeScoreBadgesFromLibrary(
+  targetSongs: SongScore[],
+  librarySongs: SongScore[]
+): SongScore[] {
+  if (!librarySongs.length || !targetSongs.length) return targetSongs;
+
+  const exactMap = new Map<string, SongScore>();
+  const looseMap = new Map<string, SongScore>();
+  const norm = (s: string) => s.normalize('NFKC').trim().toLowerCase();
+
+  for (const lib of librarySongs) {
+    const exactKey = `${norm(lib.title)}::${lib.diffIndex}::${lib.chartType}`;
+    const looseKey = `${norm(lib.title)}::${lib.diffIndex}`;
+    const prevExact = exactMap.get(exactKey);
+    if (!prevExact || lib.achievement >= prevExact.achievement) {
+      exactMap.set(exactKey, lib);
+    }
+    const prevLoose = looseMap.get(looseKey);
+    if (!prevLoose || lib.achievement >= prevLoose.achievement) {
+      looseMap.set(looseKey, lib);
+    }
+  }
+
+  return targetSongs.map((song) => {
+    const match =
+      exactMap.get(`${norm(song.title)}::${song.diffIndex}::${song.chartType}`) ||
+      looseMap.get(`${norm(song.title)}::${song.diffIndex}`);
+    if (!match) return song;
+    return {
+      ...song,
+      fc: song.fc || match.fc,
+      fs: song.fs || match.fs,
+      dxScore: song.dxScore > 0 ? song.dxScore : match.dxScore,
+      dxScoreMax: song.dxScoreMax > 0 ? song.dxScoreMax : match.dxScoreMax,
+      dxStars: Math.max(song.dxStars || 0, match.dxStars || 0),
+    };
+  });
 }
 
 export function parseRecentRecords(html: string): PlayRecord[] {
@@ -613,11 +704,12 @@ export function parseRecentRecords(html: string): PlayRecord[] {
     const idx = $el.find('input[name="idx"]').attr('value');
 
     const imgs = $el
-      .find('.playlog_result_innerblock img')
+      .find('img')
       .map((_, img) => $(img).attr('src') || '')
       .get();
 
     const parsedLvVal = embeddedLevel ? parseLevelValue(embeddedLevel) : 0;
+    const dxStars = dxPair.dxStars || detectDxStarsFromImgs(imgs);
 
     records.push({
       id: `rec-${i}-${idx || title}`,
@@ -637,7 +729,7 @@ export function parseRecentRecords(html: string): PlayRecord[] {
       fs: detectFsFromImgs(imgs),
       dxScore: dxPair.dxScore,
       dxScoreMax: dxPair.dxScoreMax,
-      dxStars: dxPair.dxStars,
+      dxStars,
       rating: calcRating(parsedLvVal || 13.0, achievement),
       jacketUrl: proxyImage(jacketSrc),
     });
@@ -2449,6 +2541,56 @@ export function parsePhotoAlbum(html: string, upstreamRoute = '/maimai-mobile/pl
     if (kindImg.includes('music_dx')) chartType = 'DX';
     else if (kindImg.includes('music_standard')) chartType = 'STD';
 
+    // Extract arcade / store location shown on /maimai-mobile/playerData/photo/
+    let location: string | undefined;
+    const isMetaNoise = (txt: string): boolean => {
+      if (!txt || txt.length < 2 || txt.length > 90) return true;
+      if (txt === title || txt === playedAt || txt === blockInfoText) return true;
+      if (/^TRACK\s*\d+$/i.test(txt)) return true;
+      if (/^\d{4}[\/-]\d{1,2}[\/-]\d{1,2}/.test(txt)) return true;
+      if (/^(?:download|save|delete|photo|album|utag?e|basic|advanced|expert|master|re:?master)$/i.test(txt)) {
+        return true;
+      }
+      return false;
+    };
+
+    const locationSelectors = [
+      '.photo_place',
+      '.p_l_10.f_12',
+      '.m_t_5.f_12',
+      '.p_5.f_12',
+      '.f_12.t_l',
+      '.f_12.t_r',
+      '.f_12.break',
+      '.f_11',
+      '.f_12',
+      '.f_13',
+    ];
+    for (const sel of locationSelectors) {
+      if (location) break;
+      $row.find(sel).each((_, locEl) => {
+        if (location) return;
+        const $loc = $(locEl);
+        if ($loc.closest('.black_block, .block_info').length > 0) return;
+        const txt = $loc.text().replace(/\s+/g, ' ').trim();
+        if (!isMetaNoise(txt)) {
+          location = txt;
+        }
+      });
+    }
+
+    // Fallback: check if .block_info contains extra location text after date & track
+    if (!location && blockInfoText) {
+      const stripped = blockInfoText
+        .replace(/\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}/g, '')
+        .replace(/TRACK\s*\d+/gi, '')
+        .replace(/^[•·|/\-\s]+|[•·|/\-\s]+$/g, '')
+        .trim();
+      if (!isMetaNoise(stripped)) {
+        location = stripped;
+      }
+    }
+
     photos.push({
       id: `photo-${idx}-${playedAt.replace(/[^0-9]/g, '') || idx}`,
       title,
@@ -2456,6 +2598,7 @@ export function parsePhotoAlbum(html: string, upstreamRoute = '/maimai-mobile/pl
       chartType,
       playedAt,
       trackLabel,
+      location,
       imageUrl,
       filename: buildPhotoFilename(playedAt, title, difficulty),
     });

@@ -744,6 +744,14 @@ export const DEMO_OPTIONS: GameOptionsData = {
 
 export function buildDemoAlbum(): AlbumData {
   const sampleRecords = buildDemoRecords().slice(0, 6);
+  const demoLocations = [
+    'ROUND1 Shibuya',
+    'GiGO Akihabara Building 3',
+    'Timezone Mall Taman Anggrek',
+    'Cow Play Cow Moo Suntec City',
+    'ROUND1 Ikebukuro',
+    'Amazone Central Park',
+  ];
   return {
     source: 'demo',
     upstreamRoute: '/maimai-mobile/playerData/photo/',
@@ -766,6 +774,7 @@ export function buildDemoAlbum(): AlbumData {
         chartType: rec.chartType,
         playedAt: dateStr,
         trackLabel: `TRACK 0${(idx % 4) + 1}`,
+        location: demoLocations[idx % demoLocations.length],
         imageUrl,
         filename: `${datePart} ${safeTitle} ${diffLabel}.jpg`,
       };

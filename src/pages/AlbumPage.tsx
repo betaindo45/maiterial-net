@@ -35,6 +35,7 @@ import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CheckBoxOutlinedIcon from '@mui/icons-material/CheckBoxOutlined';
 import SelectAllRoundedIcon from '@mui/icons-material/SelectAllRounded';
 import ZoomInRoundedIcon from '@mui/icons-material/ZoomInRounded';
+import LocationOnRoundedIcon from '@mui/icons-material/LocationOnRounded';
 import type { AlbumData, AlbumPhotoItem, Difficulty } from '../types/maimai';
 import {
   fetchOnDeviceDataUrl,
@@ -142,7 +143,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
     return album.photos.filter((p) => {
       if (diffFilter !== 'All' && p.difficulty !== diffFilter) return false;
       if (q) {
-        const hay = `${p.title} ${p.playedAt} ${p.difficulty} ${p.trackLabel || ''}`.toLowerCase();
+        const hay = `${p.title} ${p.playedAt} ${p.difficulty} ${p.trackLabel || ''} ${p.location || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -410,7 +411,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                   size="small"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter photos by song title or date…"
+                  placeholder="Filter photos by song, date, or location…"
                   sx={{
                     flex: 1,
                     maxWidth: { sm: 380 },
@@ -653,6 +654,22 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                       </Typography>
                     </Stack>
 
+                    {photo.location && (
+                      <Stack
+                        direction="row"
+                        spacing={0.45}
+                        alignItems="center"
+                        sx={{ mb: 1.2, minWidth: 0 }}
+                      >
+                        <LocationOnRoundedIcon
+                          sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }}
+                        />
+                        <Typography variant="caption" color="text.secondary" fontWeight={600} noWrap>
+                          {photo.location}
+                        </Typography>
+                      </Stack>
+                    )}
+
                     <Stack
                       direction="row"
                       justifyContent="space-between"
@@ -737,6 +754,14 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                     {activeLightboxPhoto.trackLabel ? ` • ${activeLightboxPhoto.trackLabel}` : ''}
                   </Typography>
                 </Stack>
+                {activeLightboxPhoto.location && (
+                  <Stack direction="row" spacing={0.45} alignItems="center" sx={{ mt: 0.45 }}>
+                    <LocationOnRoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
+                    <Typography variant="caption" color="text.secondary" fontWeight={600} noWrap>
+                      {activeLightboxPhoto.location}
+                    </Typography>
+                  </Stack>
+                )}
               </Box>
               <IconButton onClick={() => setLightboxIdx(null)} aria-label="Close photo viewer">
                 <CloseRoundedIcon />

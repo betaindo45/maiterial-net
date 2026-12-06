@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import {
   enrichEventMapDetailWithGamerch,
+  mergeScoreBadgesFromLibrary,
   parseCircleData,
   parseCollections,
   parseEventMapDetail,
@@ -1334,10 +1335,38 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     try {
       const html = await fetchMaimaiPage('/maimai-mobile/home/ratingTargetMusic/', { optional: true });
       const parsed = parseRatingTargetMusic(html);
-      const newSongs = parsed.newSongs.map(enrichSongScore);
-      const oldSongs = parsed.oldSongs.map(enrichSongScore);
-      const newCandidates = (parsed.newCandidates || []).map(enrichSongScore);
-      const oldCandidates = (parsed.oldCandidates || []).map(enrichSongScore);
+
+      // Fetch ONLY the unique difficulty library pages present in the B50 (cached 5 min) so FC/AP/Sync/DX Stars populate accurately!
+      const allParsed = [
+        ...parsed.newSongs,
+        ...parsed.oldSongs,
+        ...(parsed.newCandidates || []),
+        ...(parsed.oldCandidates || []),
+      ];
+      const neededDiffs = Array.from(new Set(allParsed.map((s) => s.diffIndex)));
+      const libraryScores: ReturnType<typeof parseMusicList> = [];
+      for (const d of neededDiffs) {
+        try {
+          const diffHtml = await fetchMaimaiPage(
+            `/maimai-mobile/record/musicGenre/search/?genre=99&diff=${d}`,
+            { optional: true }
+          );
+          libraryScores.push(...parseMusicList(diffHtml, d));
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      const newSongs = mergeScoreBadgesFromLibrary(parsed.newSongs, libraryScores).map(enrichSongScore);
+      const oldSongs = mergeScoreBadgesFromLibrary(parsed.oldSongs, libraryScores).map(enrichSongScore);
+      const newCandidates = mergeScoreBadgesFromLibrary(
+        parsed.newCandidates || [],
+        libraryScores
+      ).map(enrichSongScore);
+      const oldCandidates = mergeScoreBadgesFromLibrary(
+        parsed.oldCandidates || [],
+        libraryScores
+      ).map(enrichSongScore);
       const newTotal = newSongs.reduce((a, s) => a + s.rating, 0);
       const oldTotal = oldSongs.reduce((a, s) => a + s.rating, 0);
       return unwrapAssetUrlsDeep({

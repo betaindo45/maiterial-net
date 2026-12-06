@@ -54,7 +54,7 @@ export function OverviewPage({
   const titleStyle = getTitleRarityColors(profile.titleRarity);
   const progressStats = progressHistory ? getLatestRatingDelta(progressHistory) : null;
   const topNew = rating.newSongs.slice(0, 3);
-  const recentFive = records.slice(0, 5);
+  const recentPlays = records.slice(0, 8);
 
   const clearMetrics = [
     { label: 'SSS+', value: profile.clearSummary.sssPlus, max: Math.max(profile.clearSummary.s, profile.clearSummary.sssPlus, 1), color: '#ec4899' },
@@ -293,8 +293,8 @@ export function OverviewPage({
       <Grid container spacing={3}>
         {/* Recent Plays */}
         <Grid size={{ xs: 12, lg: 7 }}>
-          <Card sx={{ height: '100%' }}>
-            <CardContent sx={{ p: 2.8 }}>
+          <Card>
+            <CardContent sx={{ p: { xs: 2, sm: 2.8 } }}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
                 <Box>
                   <Typography variant="h6" fontWeight={800}>
@@ -315,7 +315,7 @@ export function OverviewPage({
               </Stack>
 
               <Stack spacing={1.2}>
-                {recentFive.map((rec) => (
+                {recentPlays.map((rec) => (
                   <Box
                     key={rec.id}
                     role="button"
@@ -380,7 +380,12 @@ export function OverviewPage({
                         {rec.achievement.toFixed(4)}%
                       </Typography>
                       <Stack direction="row" justifyContent="flex-end" sx={{ mt: 0.3 }}>
-                        <ScoreBadges rank={rec.rank} fc={rec.fc} fs={rec.fs} />
+                        <ScoreBadges
+                          rank={rec.rank}
+                          fc={rec.fc}
+                          fs={rec.fs}
+                          dxStars={rec.dxStars}
+                        />
                       </Stack>
                     </Box>
                   </Box>

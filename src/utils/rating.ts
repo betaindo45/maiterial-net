@@ -163,6 +163,9 @@ export function getFsStyle(fs: FsStatus): { bg: string; color: string } | null {
   if (fs === 'FDX+' || fs === 'FDX') {
     return { bg: 'linear-gradient(135deg, #f59e0b, #fb923c)', color: '#ffffff' };
   }
+  if (fs === 'SYNC') {
+    return { bg: '#0d9488', color: '#ffffff' };
+  }
   return { bg: '#0284c7', color: '#ffffff' };
 }
 

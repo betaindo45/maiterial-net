@@ -83,41 +83,40 @@ const SongTableRow = memo(function SongTableRow({
       onClick={() => onInspect({ kind: 'song', data: song })}
       sx={{ cursor: 'pointer', contentVisibility: 'auto', containIntrinsicSize: '64px' }}
     >
-      <TableCell sx={{ py: 1.3 }}>
-        <Stack direction="row" spacing={1.4} alignItems="center">
+      <TableCell sx={{ py: 1.2, px: 1.5, overflow: 'hidden' }}>
+        <Stack direction="row" spacing={1.2} alignItems="center" sx={{ minWidth: 0 }}>
           <SongArtThumb
             title={song.title}
             difficulty={song.difficulty}
             jacketUrl={song.jacketUrl}
-            size={40}
+            size={38}
           />
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="subtitle2" fontWeight={700} noWrap sx={{ maxWidth: 260 }}>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Typography variant="subtitle2" fontWeight={700} noWrap>
               {song.title}
             </Typography>
             <Typography variant="caption" color="text.secondary" noWrap display="block">
               {song.artist ? `${song.artist}` : song.genre}
               {song.bpm ? ` • ${song.bpm} BPM` : ''}
-              {song.version ? ` • ${song.version}` : ''}
             </Typography>
           </Box>
         </Stack>
       </TableCell>
-      <TableCell>
-        <Stack direction="row" spacing={0.7} alignItems="center">
+      <TableCell sx={{ px: 1 }}>
+        <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
           <DifficultyPill difficulty={song.difficulty} level={song.level} />
           <ChartTypeBadge chartType={song.chartType} />
         </Stack>
       </TableCell>
-      <TableCell align="right">
+      <TableCell align="right" sx={{ px: 1, whiteSpace: 'nowrap' }}>
         <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
           {song.achievement.toFixed(4)}%
         </Typography>
       </TableCell>
-      <TableCell>
+      <TableCell sx={{ px: 1 }}>
         <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
       </TableCell>
-      <TableCell align="right">
+      <TableCell align="right" sx={{ px: 1, whiteSpace: 'nowrap' }}>
         <Typography variant="caption" className="mono-num" fontWeight={700} display="block">
           {song.dxScore.toLocaleString()}
         </Typography>
@@ -125,7 +124,7 @@ const SongTableRow = memo(function SongTableRow({
           {dxPct}%
         </Typography>
       </TableCell>
-      <TableCell align="right">
+      <TableCell align="right" sx={{ px: 1.5, whiteSpace: 'nowrap' }}>
         <Chip
           size="small"
           label={song.rating}
@@ -786,21 +785,29 @@ export function SongsPage({
           ))}
         </Card>
       ) : viewMode === 'table' ? (
-        <Card>
-          <TableContainer>
-            <Table size="small">
+        <Card sx={{ overflow: 'hidden' }}>
+          <TableContainer sx={{ overflowX: 'hidden' }}>
+            <Table size="small" sx={{ width: '100%', tableLayout: 'fixed' }}>
+              <colgroup>
+                <col style={{ width: '32%' }} />
+                <col style={{ width: '17%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '8%' }} />
+              </colgroup>
               <TableHead>
                 <TableRow sx={{ bgcolor: theme.m3.surfaceContainerHigh }}>
-                  <TableCell sx={{ fontWeight: 800, py: 1.5 }}>Song</TableCell>
-                  <TableCell sx={{ fontWeight: 800 }}>Chart</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                  <TableCell sx={{ fontWeight: 800, py: 1.4, px: 1.5 }}>Song</TableCell>
+                  <TableCell sx={{ fontWeight: 800, px: 1 }}>Chart</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800, px: 1 }}>
                     Achievement
                   </TableCell>
-                  <TableCell sx={{ fontWeight: 800 }}>Medals</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                  <TableCell sx={{ fontWeight: 800, px: 1 }}>Medals</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800, px: 1 }}>
                     DX Score
                   </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                  <TableCell align="right" sx={{ fontWeight: 800, px: 1.5 }}>
                     Rating
                   </TableCell>
                 </TableRow>

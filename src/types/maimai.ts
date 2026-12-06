@@ -23,7 +23,7 @@ export type ClearRank =
 
 export type FcStatus = '' | 'FC' | 'FC+' | 'AP' | 'AP+';
 
-export type FsStatus = '' | 'FS' | 'FS+' | 'FDX' | 'FDX+';
+export type FsStatus = '' | 'SYNC' | 'FS' | 'FS+' | 'FDX' | 'FDX+';
 
 export type TitleRarity = 'Normal' | 'Bronze' | 'Silver' | 'Gold' | 'Rainbow';
 
@@ -276,6 +276,7 @@ export interface AlbumPhotoItem {
   chartType?: ChartType;
   playedAt: string;
   trackLabel?: string;
+  location?: string;
   imageUrl: string;
   filename: string;
 }
