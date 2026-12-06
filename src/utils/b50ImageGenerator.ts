@@ -105,6 +105,67 @@ const PALETTES: Record<B50ThemeId, B50Palette> = {
 const FONT_SANS = '"Inter", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif';
 const FONT_MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
 
+const VERSION_TIMELINE: readonly string[] = [
+  'maimai',
+  'maimai PLUS',
+  'GReeeeN',
+  'GReeeeN PLUS',
+  'ORANGE',
+  'ORANGE PLUS',
+  'PiNK',
+  'PiNK PLUS',
+  'MURASAKi',
+  'MURASAKi PLUS',
+  'MiLK',
+  'MiLK PLUS',
+  'FiNALE',
+  'でらっくす',
+  'でらっくす PLUS',
+  'Splash',
+  'Splash PLUS',
+  'UNiVERSE',
+  'UNiVERSE PLUS',
+  'FESTiVAL',
+  'FESTiVAL PLUS',
+  'BUDDiES',
+  'BUDDiES PLUS',
+  'PRiSM',
+  'PRiSM PLUS',
+  'CiRCLE',
+  'CiRCLE PLUS',
+  'MAGiCAL',
+];
+
+function resolveNewVersionPairLabel(newSongs: SongScore[]): string {
+  const norm = (v: string) => v.replace(/^maimai\s*(?:でらっくす|dx)?\s*/i, '').trim().toLowerCase();
+  const timelineIndex = new Map<string, number>();
+  VERSION_TIMELINE.forEach((v, idx) => timelineIndex.set(norm(v), idx));
+
+  let maxIdx = -1;
+  const distinctRaw: string[] = [];
+  for (const s of newSongs) {
+    if (!s.version) continue;
+    const cleaned = s.version.replace(/^maimai\s*(?:でらっくす|dx)?\s*/i, '').trim();
+    if (cleaned && !distinctRaw.includes(cleaned)) distinctRaw.push(cleaned);
+    const hit = timelineIndex.get(norm(s.version));
+    if (hit !== undefined && hit > maxIdx) maxIdx = hit;
+  }
+
+  if (maxIdx >= 1) {
+    return `${VERSION_TIMELINE[maxIdx - 1]} & ${VERSION_TIMELINE[maxIdx]}`;
+  }
+  if (maxIdx === 0) {
+    return VERSION_TIMELINE[0];
+  }
+  if (distinctRaw.length >= 2) {
+    return `${distinctRaw[0]} & ${distinctRaw[1]}`;
+  }
+  if (distinctRaw.length === 1) {
+    return distinctRaw[0];
+  }
+  return 'CiRCLE & CiRCLE PLUS';
+}
+
 /**
  * Route external jacket/icon URLs through our same-origin `/api/asset` proxy
  * (or on-device native HTTP bridge on Android) so HTML5 Canvas remains completely untainted for PNG export.
@@ -841,13 +902,14 @@ export async function generateB50Image(
   }
 
   // 3. BEST 15 NEW Section
+  const newVersionLabel = resolveNewVersionPairLabel(newSongs);
   drawSectionHeader(
     ctx,
     padX,
     newHeaderY,
     contentW,
     'BEST 15 • NEW',
-    `New Version Charts (${newSongs.length}/15)`,
+    `New Version • ${newVersionLabel} (${newSongs.length}/15)`,
     `Total ${rating.newTotal.toLocaleString()} RT  •  Avg ${rating.newAvg}  •  Floor ${rating.newFloor}`,
     palette.accentNew,
     palette
@@ -868,7 +930,7 @@ export async function generateB50Image(
     oldHeaderY,
     contentW,
     'BEST 35 • OLD',
-    `Standard & Legacy Charts (${oldSongs.length}/35)`,
+    `Old Version`,
     `Total ${rating.oldTotal.toLocaleString()} RT  •  Avg ${rating.oldAvg}  •  Floor ${rating.oldFloor}`,
     palette.accentOld,
     palette

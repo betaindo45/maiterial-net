@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import {
   Avatar,
   Box,
@@ -5,6 +6,7 @@ import {
   Card,
   CardContent,
   Chip,
+  CircularProgress,
   Grid2 as Grid,
   LinearProgress,
   Stack,
@@ -18,7 +20,7 @@ import MilitaryTechRoundedIcon from '@mui/icons-material/MilitaryTechRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
 import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
-import type { PlayerProfile, PlayRecord, RatingBreakdown, SongScore } from '../types/maimai';
+import type { Difficulty, DifficultyIndex, PlayerProfile, PlayRecord, RatingBreakdown, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -28,27 +30,41 @@ import {
 } from '../components/RatingBadge';
 import type { NavSection } from '../components/AppShell';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
-import { getTitleRarityColors } from '../utils/rating';
+import { DIFFICULTY_META, getTitleRarityColors } from '../utils/rating';
 import { getLatestRatingDelta, type PlayerProgressData } from '../utils/progressHistory';
+import { maimaiApi } from '../services/api';
+
+const MILESTONE_DIFFS: Array<{ id: 'All' | Difficulty; label: string; diffIndex?: DifficultyIndex }> = [
+  { id: 'All', label: 'All' },
+  { id: 'Basic', label: 'BAS', diffIndex: 0 },
+  { id: 'Advanced', label: 'ADV', diffIndex: 1 },
+  { id: 'Expert', label: 'EXP', diffIndex: 2 },
+  { id: 'Master', label: 'MAS', diffIndex: 3 },
+  { id: 'Re:MASTER', label: 'Re:M', diffIndex: 4 },
+];
 
 interface OverviewPageProps {
   profile: PlayerProfile;
   rating: RatingBreakdown;
   records: PlayRecord[];
+  allSongs?: SongScore[];
   progressHistory?: PlayerProgressData;
   onNavigate: (section: NavSection) => void;
   onInspect: (item: InspectableItem) => void;
   onOpenConnect: () => void;
+  onSessionExpired?: () => void;
 }
 
 export function OverviewPage({
   profile,
   rating,
   records,
+  allSongs = [],
   progressHistory,
   onNavigate,
   onInspect,
   onOpenConnect,
+  onSessionExpired,
 }: OverviewPageProps) {
   const theme = useTheme();
   const titleStyle = getTitleRarityColors(profile.titleRarity);
@@ -56,13 +72,104 @@ export function OverviewPage({
   const topNew = rating.newSongs.slice(0, 3);
   const recentPlays = records.slice(0, 8);
 
-  const clearMetrics = [
-    { label: 'SSS+', value: profile.clearSummary.sssPlus, max: Math.max(profile.clearSummary.s, profile.clearSummary.sssPlus, 1), color: '#ec4899' },
-    { label: 'SSS', value: profile.clearSummary.sss, max: Math.max(profile.clearSummary.s, profile.clearSummary.sss, 1), color: '#f59e0b' },
-    { label: 'AP / AP+', value: profile.clearSummary.ap + profile.clearSummary.apPlus, max: Math.max(profile.clearSummary.fc + profile.clearSummary.fcPlus, profile.clearSummary.ap + profile.clearSummary.apPlus, 1), color: '#f97316' },
-    { label: 'FC / FC+', value: profile.clearSummary.fc + profile.clearSummary.fcPlus, max: Math.max(profile.clearSummary.s, profile.clearSummary.fc + profile.clearSummary.fcPlus, 1), color: '#16a34a' },
-    { label: 'FDX / FDX+', value: profile.clearSummary.fdx + profile.clearSummary.fdxPlus, max: Math.max(profile.clearSummary.fs + profile.clearSummary.fsPlus, profile.clearSummary.fdx + profile.clearSummary.fdxPlus, 1), color: '#0284c7' },
-  ];
+  const [milestoneDiff, setMilestoneDiff] = useState<'All' | Difficulty>('All');
+  const [diffSongsCache, setDiffSongsCache] = useState<Partial<Record<Difficulty, SongScore[]>>>({});
+  const [loadingDiff, setLoadingDiff] = useState(false);
+
+  useEffect(() => {
+    setDiffSongsCache({});
+  }, [profile.name, profile.source]);
+
+  useEffect(() => {
+    if (milestoneDiff === 'All') return;
+    // Reuse already-loaded songs library if present
+    const fromAll = allSongs.filter((s) => s.difficulty === milestoneDiff);
+    if (fromAll.length > 0 || diffSongsCache[milestoneDiff]) return;
+
+    const meta = MILESTONE_DIFFS.find((d) => d.id === milestoneDiff);
+    if (meta?.diffIndex === undefined) return;
+    let cancelled = false;
+    setLoadingDiff(true);
+    maimaiApi
+      .getSongs(meta.diffIndex)
+      .then((res) => {
+        if (!cancelled) {
+          setDiffSongsCache((prev) => ({ ...prev, [milestoneDiff]: res.songs || [] }));
+        }
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+          onSessionExpired?.();
+          return;
+        }
+        if (!cancelled) {
+          setDiffSongsCache((prev) => ({ ...prev, [milestoneDiff]: [] }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDiff(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [milestoneDiff, allSongs, diffSongsCache, onSessionExpired]);
+
+  const { clearMetrics, milestoneTotal } = useMemo(() => {
+    const totals = profile.clearSummary.chartTotals;
+    if (milestoneDiff === 'All') {
+      const denom = Math.max(
+        profile.clearSummary.totalCharts || 0,
+        totals?.All || 0,
+        profile.clearSummary.s || 0,
+        1
+      );
+      return {
+        milestoneTotal: denom,
+        clearMetrics: [
+          { label: 'SSS+', value: profile.clearSummary.sssPlus, max: denom, color: '#ec4899' },
+          { label: 'SSS', value: profile.clearSummary.sss, max: denom, color: '#f59e0b' },
+          {
+            label: 'AP / AP+',
+            value: profile.clearSummary.ap + profile.clearSummary.apPlus,
+            max: denom,
+            color: '#f97316',
+          },
+          {
+            label: 'FC / FC+',
+            value: profile.clearSummary.fc + profile.clearSummary.fcPlus,
+            max: denom,
+            color: '#16a34a',
+          },
+          {
+            label: 'FDX / FDX+',
+            value: profile.clearSummary.fdx + profile.clearSummary.fdxPlus,
+            max: denom,
+            color: '#0284c7',
+          },
+        ],
+      };
+    }
+
+    const fromAll = allSongs.filter((s) => s.difficulty === milestoneDiff);
+    const list = fromAll.length > 0 ? fromAll : diffSongsCache[milestoneDiff] || [];
+    const sssPlus = list.filter((s) => s.rank === 'SSS+' || s.achievement >= 100.5).length;
+    const sss = list.filter((s) => s.rank === 'SSS+' || s.rank === 'SSS' || s.achievement >= 100.0).length;
+    const apAll = list.filter((s) => s.fc === 'AP' || s.fc === 'AP+').length;
+    const fcAll = list.filter((s) => Boolean(s.fc)).length;
+    const fdxAll = list.filter((s) => s.fs === 'FDX' || s.fs === 'FDX+').length;
+    const denom = Math.max(totals?.[milestoneDiff] || 0, list.length, 1);
+
+    return {
+      milestoneTotal: denom,
+      clearMetrics: [
+        { label: 'SSS+', value: sssPlus, max: denom, color: '#ec4899' },
+        { label: 'SSS+', value: sss, max: denom, color: '#f59e0b' },
+        { label: 'AP / AP+', value: apAll, max: denom, color: '#f97316' },
+        { label: 'FC / FC+', value: fcAll, max: denom, color: '#16a34a' },
+        { label: 'FDX / FDX+', value: fdxAll, max: denom, color: '#0284c7' },
+      ].map((m, idx) => (idx === 1 ? { ...m, label: 'SSS (100%+)' } : m)),
+    };
+  }, [milestoneDiff, profile.clearSummary, allSongs, diffSongsCache]);
 
   return (
     <Stack spacing={3}>
@@ -156,7 +263,11 @@ export function OverviewPage({
                     <Chip
                       size="small"
                       icon={<BoltRoundedIcon fontSize="small" />}
-                      label={`Class ${profile.classRank}`}
+                      label={
+                        profile.classRank === 'LEGEND' || profile.classRank === 'N/A' || /^Class\s/i.test(profile.classRank)
+                          ? profile.classRank
+                          : `Class ${profile.classRank}`
+                      }
                       sx={{ bgcolor: theme.m3.surfaceContainerLowest }}
                     />
                     <Chip
@@ -400,39 +511,78 @@ export function OverviewPage({
           <Stack spacing={3}>
             <Card>
               <CardContent sx={{ p: 2.8 }}>
-                <Typography variant="h6" fontWeight={800} sx={{ mb: 0.4 }}>
-                  Clear & Medal Milestones
-                </Typography>
-                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                  Aggregated across all difficulties on your NET profile
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.4 }}>
+                  <Typography variant="h6" fontWeight={800}>
+                    Clear &amp; Medal Milestones
+                  </Typography>
+                  {loadingDiff && <CircularProgress size={16} />}
+                </Stack>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.4 }}>
+                  {milestoneDiff === 'All'
+                    ? `Across all difficulties & DX/STD charts (${milestoneTotal.toLocaleString()} total charts)`
+                    : `${milestoneDiff} difficulty (${milestoneTotal.toLocaleString()} total charts)`}
                 </Typography>
 
-                <Stack spacing={1.8}>
-                  {clearMetrics.map((m) => (
-                    <Box key={m.label}>
-                      <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                        <Typography variant="body2" fontWeight={700}>
-                          {m.label}
-                        </Typography>
-                        <Typography variant="body2" className="mono-num" fontWeight={700}>
-                          {m.value.toLocaleString()}
-                        </Typography>
-                      </Stack>
-                      <LinearProgress
-                        variant="determinate"
-                        value={Math.min(100, (m.value / m.max) * 100)}
+                {/* Difficulty Filter Chips */}
+                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                  {MILESTONE_DIFFS.map((d) => {
+                    const active = milestoneDiff === d.id;
+                    const diffColor =
+                      d.id === 'All' ? theme.palette.primary.main : DIFFICULTY_META[d.id].color;
+                    return (
+                      <Chip
+                        key={d.id}
+                        size="small"
+                        label={d.label}
+                        onClick={() => setMilestoneDiff(d.id)}
                         sx={{
-                          height: 8,
+                          height: 24,
+                          fontSize: '0.7rem',
                           borderRadius: 999,
-                          bgcolor: theme.m3.surfaceContainerHighest,
-                          '& .MuiLinearProgress-bar': {
-                            bgcolor: m.color,
-                            borderRadius: 999,
+                          fontWeight: 800,
+                          bgcolor: active ? diffColor : theme.m3.surfaceContainerHigh,
+                          color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                          '&:hover': {
+                            bgcolor: active ? diffColor : theme.m3.surfaceContainerHighest,
                           },
                         }}
                       />
-                    </Box>
-                  ))}
+                    );
+                  })}
+                </Stack>
+
+                <Stack spacing={1.8}>
+                  {clearMetrics.map((m) => {
+                    const pct = Math.min(100, (m.value / Math.max(1, m.max)) * 100);
+                    return (
+                      <Box key={m.label}>
+                        <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+                          <Typography variant="body2" fontWeight={700}>
+                            {m.label}
+                          </Typography>
+                          <Typography variant="body2" className="mono-num" fontWeight={700}>
+                            {m.value.toLocaleString()}{' '}
+                            <Typography component="span" variant="caption" color="text.secondary" className="mono-num">
+                              / {m.max.toLocaleString()} ({pct.toFixed(1)}%)
+                            </Typography>
+                          </Typography>
+                        </Stack>
+                        <LinearProgress
+                          variant="determinate"
+                          value={pct}
+                          sx={{
+                            height: 8,
+                            borderRadius: 999,
+                            bgcolor: theme.m3.surfaceContainerHighest,
+                            '& .MuiLinearProgress-bar': {
+                              bgcolor: m.color,
+                              borderRadius: 999,
+                            },
+                          }}
+                        />
+                      </Box>
+                    );
+                  })}
                 </Stack>
               </CardContent>
             </Card>

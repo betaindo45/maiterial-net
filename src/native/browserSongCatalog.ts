@@ -80,6 +80,10 @@ let loadedAt = 0;
 let catalogUpdateTime = '';
 let catalogCount = 0;
 let inflightPromise: Promise<void> | null = null;
+let chartTotalsByRegion: Record<'intl' | 'jp', Record<'All' | Difficulty, number>> = {
+  intl: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
+  jp: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
+};
 
 function normalizeTitle(str: string): string {
   return str
@@ -96,6 +100,10 @@ function normalizeTitle(str: string): string {
 function indexSongs(payload: ZetarakuPayload): void {
   const nextExact = new Map<string, ZetarakuSong>();
   const nextNorm = new Map<string, ZetarakuSong>();
+  const totals: Record<'intl' | 'jp', Record<'All' | Difficulty, number>> = {
+    intl: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
+    jp: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
+  };
 
   for (const song of payload.songs || []) {
     if (!song.title) continue;
@@ -109,8 +117,25 @@ function indexSongs(payload: ZetarakuPayload): void {
     if (!nextNorm.has(keyNorm) || !isUtage) {
       nextNorm.set(keyNorm, song);
     }
+
+    if (!isUtage && Array.isArray(song.sheets)) {
+      for (const sh of song.sheets) {
+        if (sh.type !== 'dx' && sh.type !== 'std') continue;
+        const diff = DIFF_FROM_ZETARAKU[sh.difficulty];
+        if (!diff) continue;
+        if (!sh.regions || sh.regions.intl) {
+          totals.intl[diff] += 1;
+          totals.intl.All += 1;
+        }
+        if (!sh.regions || sh.regions.jp) {
+          totals.jp[diff] += 1;
+          totals.jp.All += 1;
+        }
+      }
+    }
   }
 
+  chartTotalsByRegion = totals;
   exactMap = nextExact;
   normalizedMap = nextNorm;
   catalogCount = payload.songs?.length || 0;
@@ -151,6 +176,12 @@ export async function ensureCatalogLoaded(force = false): Promise<void> {
   })();
 
   await inflightPromise;
+}
+
+export function getCatalogChartTotals(
+  region: 'intl' | 'jp' = 'intl'
+): Record<'All' | Difficulty, number> {
+  return { ...chartTotalsByRegion[region] };
 }
 
 export function getCatalogMeta() {

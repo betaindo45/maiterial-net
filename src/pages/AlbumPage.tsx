@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Box,
@@ -14,10 +14,8 @@ import {
   DialogTitle,
   Grid2 as Grid,
   IconButton,
-  InputAdornment,
   LinearProgress,
   Stack,
-  TextField,
   Tooltip,
   Typography,
   useTheme,
@@ -26,7 +24,6 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import FolderZipRoundedIcon from '@mui/icons-material/FolderZipRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
-import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
@@ -36,7 +33,7 @@ import CheckBoxOutlinedIcon from '@mui/icons-material/CheckBoxOutlined';
 import SelectAllRoundedIcon from '@mui/icons-material/SelectAllRounded';
 import ZoomInRoundedIcon from '@mui/icons-material/ZoomInRounded';
 import LocationOnRoundedIcon from '@mui/icons-material/LocationOnRounded';
-import type { AlbumData, AlbumPhotoItem, Difficulty } from '../types/maimai';
+import type { AlbumData, AlbumPhotoItem } from '../types/maimai';
 import {
   fetchOnDeviceDataUrl,
   getBackendBaseUrl,
@@ -53,16 +50,6 @@ interface AlbumPageProps {
   album: AlbumData;
   onNotify?: (message: string, severity?: 'success' | 'info' | 'warning') => void;
 }
-
-const DIFF_FILTERS: Array<'All' | Difficulty | 'Utage'> = [
-  'All',
-  'Re:MASTER',
-  'Master',
-  'Expert',
-  'Advanced',
-  'Basic',
-  'Utage',
-];
 
 function inferExtFromMime(mime: string, fallbackFilename: string): string {
   const lower = mime.toLowerCase();
@@ -123,8 +110,6 @@ async function fetchPhotoBlob(photo: AlbumPhotoItem): Promise<{ blob: Blob; file
 
 export function AlbumPage({ album, onNotify }: AlbumPageProps) {
   const theme = useTheme();
-  const [query, setQuery] = useState('');
-  const [diffFilter, setDiffFilter] = useState<'All' | Difficulty | 'Utage'>('All');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -138,17 +123,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
     setSelectedIds(new Set());
   });
 
-  const visiblePhotos = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return album.photos.filter((p) => {
-      if (diffFilter !== 'All' && p.difficulty !== diffFilter) return false;
-      if (q) {
-        const hay = `${p.title} ${p.playedAt} ${p.difficulty} ${p.trackLabel || ''} ${p.location || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [album.photos, query, diffFilter]);
+  const visiblePhotos = album.photos;
 
   // Keep lightbox index within bounds when filters change
   useEffect(() => {
@@ -338,6 +313,17 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                     {selectMode ? `Selecting (${selectedIds.size})` : 'Select'}
                   </Button>
 
+                  {selectMode && (
+                    <Button
+                      size="small"
+                      variant="text"
+                      startIcon={<SelectAllRoundedIcon fontSize="small" />}
+                      onClick={handleSelectAllVisible}
+                    >
+                      {selectedIds.size === visiblePhotos.length ? 'Clear' : 'Select All'}
+                    </Button>
+                  )}
+
                   <Button
                     size="small"
                     variant="contained"
@@ -398,82 +384,6 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
               />
             </Box>
           )}
-
-          {/* Filter Row */}
-          {album.photos.length > 0 && (
-            <Stack spacing={1.5} sx={{ mt: 2.2 }}>
-              <Stack
-                direction={{ xs: 'column', sm: 'row' }}
-                spacing={1.2}
-                alignItems={{ xs: 'stretch', sm: 'center' }}
-              >
-                <TextField
-                  size="small"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter photos by song, date, or location…"
-                  sx={{
-                    flex: 1,
-                    maxWidth: { sm: 380 },
-                    '& .MuiOutlinedInput-root': {
-                      borderRadius: 999,
-                      bgcolor: theme.m3.surfaceContainerLowest,
-                    },
-                  }}
-                  slotProps={{
-                    input: {
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <SearchRoundedIcon fontSize="small" color="action" />
-                        </InputAdornment>
-                      ),
-                      endAdornment: query ? (
-                        <InputAdornment position="end">
-                          <IconButton size="small" onClick={() => setQuery('')} aria-label="Clear filter">
-                            <CloseRoundedIcon fontSize="small" />
-                          </IconButton>
-                        </InputAdornment>
-                      ) : undefined,
-                    },
-                  }}
-                />
-
-                {selectMode && (
-                  <Button
-                    size="small"
-                    variant="text"
-                    startIcon={<SelectAllRoundedIcon fontSize="small" />}
-                    onClick={handleSelectAllVisible}
-                  >
-                    {selectedIds.size === visiblePhotos.length ? 'Clear Selection' : 'Select All Visible'}
-                  </Button>
-                )}
-              </Stack>
-
-              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                {DIFF_FILTERS.map((d) => (
-                  <Chip
-                    key={d}
-                    size="small"
-                    label={d}
-                    onClick={() => setDiffFilter(d)}
-                    sx={{
-                      borderRadius: 999,
-                      fontWeight: 700,
-                      bgcolor:
-                        diffFilter === d
-                          ? theme.m3.secondaryContainer
-                          : theme.m3.surfaceContainerLow,
-                      color:
-                        diffFilter === d
-                          ? theme.m3.onSecondaryContainer
-                          : theme.m3.onSurfaceVariant,
-                    }}
-                  />
-                ))}
-              </Stack>
-            </Stack>
-          )}
         </CardContent>
       </Card>
 
@@ -487,7 +397,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 480, mx: 'auto', mb: 2 }}>
               After playing a track at an arcade cabinet, choose to upload your Memorial Photo on the result screen. Uploaded photos appear on{' '}
-              <code>/maimai-mobile/playerData/photo/</code> and can be saved here individually or as a ZIP archive.
+              <code>/maimai-mobile/playerData/photo/</code> (up to 10 recent photos) and can be saved here individually or as a ZIP archive.
             </Typography>
             <Button
               variant="outlined"
@@ -500,10 +410,6 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
             </Button>
           </CardContent>
         </Card>
-      ) : visiblePhotos.length === 0 ? (
-        <Alert severity="info" sx={{ borderRadius: 4 }}>
-          No photos match your current filter. Try clearing the search box or switching difficulty back to All.
-        </Alert>
       ) : (
         <Grid container spacing={2}>
           {visiblePhotos.map((photo, idx) => {

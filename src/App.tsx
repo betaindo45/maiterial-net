@@ -83,6 +83,8 @@ import type {
   ShopData,
   ShopItem,
   SongScore,
+  TourMemberFormationData,
+  TourMemberPreset,
 } from './types/maimai';
 
 export function App() {
@@ -201,6 +203,8 @@ export function App() {
 
   const [globalSearch, setGlobalSearch] = useState('');
   const [connectOpen, setConnectOpen] = useState(false);
+  const [sessionExpiredPrompt, setSessionExpiredPrompt] = useState(false);
+  const sessionExpiredPromptRef = useRef(false);
   const [serverDialogOpen, setServerDialogOpen] = useState(false);
   const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
   const [inspectItem, setInspectItem] = useState<InspectableItem | null>(null);
@@ -273,7 +277,6 @@ export function App() {
 
   // Android hardware / gesture back button support for dialogs, drawers, and route history
   useBackHandler(cautionOpen, () => setCautionOpen(false));
-  useBackHandler(connectOpen, () => setConnectOpen(false));
   useBackHandler(serverDialogOpen, () => setServerDialogOpen(false));
   useBackHandler(themeDrawerOpen, () => setThemeDrawerOpen(false));
   useBackHandler(Boolean(inspectItem), () => setInspectItem(null));
@@ -326,10 +329,18 @@ export function App() {
   const [circle, setCircle] = useState<CircleData | null>(null);
   const [friends, setFriends] = useState<FriendItem[]>([]);
   const [collections, setCollections] = useState<CollectionItem[]>([]);
+  const [tourMembers, setTourMembers] = useState<TourMemberFormationData | undefined>(undefined);
   const [optionsData, setOptionsData] = useState<GameOptionsData | null>(null);
   const [routes, setRoutes] = useState<MaimaiRouteInfo[]>([]);
 
   const loadedSectionsRef = useRef<Set<NavSection>>(new Set());
+
+  const triggerSessionExpiredPrompt = useCallback(() => {
+    setIsLive(false);
+    sessionExpiredPromptRef.current = true;
+    setSessionExpiredPrompt(true);
+    setConnectOpen(true);
+  }, []);
 
   const resetPrivateState = useCallback(() => {
     loadedSectionsRef.current.clear();
@@ -341,6 +352,7 @@ export function App() {
     setCircle(null);
     setFriends([]);
     setCollections([]);
+    setTourMembers(undefined);
     setOptionsData(null);
     setInspectItem(null);
   }, []);
@@ -401,6 +413,7 @@ export function App() {
       } else if (targetSection === 'collections') {
         const res = await maimaiApi.getCollections();
         setCollections(res.collections);
+        setTourMembers(res.tourMembers);
         loadedSectionsRef.current.add('collections');
       } else if (targetSection === 'options') {
         const [optsRes, routesRes] = await Promise.all([
@@ -413,15 +426,10 @@ export function App() {
       }
       } catch (err) {
       if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
-        setIsLive(false);
-        resetPrivateState();
-        setToast({
-          message: 'Your live NET session expired. Click Demo Mode / Connect to sign in again.',
-          severity: 'warning',
-        });
+        triggerSessionExpiredPrompt();
       }
     }
-  }, [resetPrivateState, profile]);
+  }, [triggerSessionExpiredPrompt, profile]);
 
   // Load ONLY the core profile + active tab on startup/refresh (never blasts SEGA with 10+ simultaneous tabs)
   const loadCoreData = useCallback(
@@ -441,22 +449,24 @@ export function App() {
           maimaiApi.getServers(),
         ]);
         const liveNow = auth.authenticated && auth.mode === 'live';
-        setIsLive(liveNow);
+        const wasLive = isLive || profile?.source === 'live';
         setServerState(srvState);
+
+        // If the user was live and refreshed after getting kicked out (session already cleared server-side),
+        // show the login dialog instead of silently switching into Demo Mode.
+        if (isManualRefresh && wasLive && !liveNow) {
+          triggerSessionExpiredPrompt();
+          return;
+        }
+        setIsLive(liveNow);
 
         let profileRes: PlayerProfile;
         try {
           profileRes = await maimaiApi.getProfile();
         } catch (err) {
           if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
-            setIsLive(false);
-            resetPrivateState();
-            setToast({
-              message:
-                'Your live NET session expired. Showing Demo Sandbox until you reconnect.',
-              severity: 'warning',
-            });
-            profileRes = await maimaiApi.getProfile();
+            triggerSessionExpiredPrompt();
+            return;
           } else {
             throw err;
           }
@@ -473,6 +483,18 @@ export function App() {
           maimaiApi.getRecords(),
           maimaiApi.getRoutes(),
         ]);
+
+        const subExpired =
+          (ratingSettled.status === 'rejected' &&
+            ratingSettled.reason instanceof Error &&
+            ratingSettled.reason.message === 'SESSION_EXPIRED') ||
+          (recordsSettled.status === 'rejected' &&
+            recordsSettled.reason instanceof Error &&
+            recordsSettled.reason.message === 'SESSION_EXPIRED');
+        if (subExpired) {
+          triggerSessionExpiredPrompt();
+          return;
+        }
 
         const nextRating =
           ratingSettled.status === 'fulfilled' && Array.isArray(ratingSettled.value?.newSongs)
@@ -575,7 +597,7 @@ export function App() {
         setRefreshing(false);
       }
     },
-    [section, loadSectionData, resetPrivateState]
+    [section, loadSectionData, isLive, profile?.source, triggerSessionExpiredPrompt]
   );
 
   useEffect(() => {
@@ -740,14 +762,56 @@ export function App() {
       });
       const nextCols = await maimaiApi.getCollections();
       setCollections(nextCols.collections);
+      setTourMembers(nextCols.tourMembers);
       setToast({ message: res.message, severity: 'success' });
     } catch (err) {
+      if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+        triggerSessionExpiredPrompt();
+        return;
+      }
       setToast({
         message: err instanceof Error ? err.message : 'Failed to equip item.',
         severity: 'warning',
       });
     }
   };
+
+  const handleActivateTourPreset = async (preset: TourMemberPreset) => {
+    try {
+      const res = await maimaiApi.equipCollection({
+        id: preset.id,
+        category: 'Tour Preset',
+        idx: preset.idx,
+        token: preset.token,
+        formAction: preset.formAction,
+      });
+      const nextCols = await maimaiApi.getCollections();
+      setCollections(nextCols.collections);
+      setTourMembers(nextCols.tourMembers);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+        triggerSessionExpiredPrompt();
+        return;
+      }
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to switch tour member preset.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleCloseConnectDialog = useCallback(() => {
+    setConnectOpen(false);
+    if (sessionExpiredPromptRef.current) {
+      sessionExpiredPromptRef.current = false;
+      setSessionExpiredPrompt(false);
+      resetPrivateState();
+      void loadCoreData(false, 'Switched to Demo Sandbox mode.');
+    }
+  }, [resetPrivateState, loadCoreData]);
+
+  useBackHandler(connectOpen, handleCloseConnectDialog);
 
   const b50Floor = rating ? Math.min(rating.newFloor || 300, rating.oldFloor || 300) : 300;
 
@@ -940,10 +1004,12 @@ export function App() {
                 profile={profile}
                 rating={rating}
                 records={records}
+                allSongs={songs}
                 progressHistory={progressHistory}
                 onNavigate={handleChangeSection}
                 onInspect={setInspectItem}
                 onOpenConnect={() => setConnectOpen(true)}
+                onSessionExpired={triggerSessionExpiredPrompt}
               />
             )}
             {section === 'rating' && (
@@ -1009,7 +1075,12 @@ export function App() {
               ))}
             {section === 'friends' && <FriendsPage profile={profile} friends={friends} />}
             {section === 'collections' && (
-              <CollectionsPage collections={collections} onEquip={handleEquipCollection} />
+              <CollectionsPage
+                collections={collections}
+                tourMembers={tourMembers}
+                onEquip={handleEquipCollection}
+                onActivateTourPreset={handleActivateTourPreset}
+              />
             )}
             {section === 'options' &&
               (optionsData ? (
@@ -1051,13 +1122,22 @@ export function App() {
 
       <ConnectDialog
         open={connectOpen}
-        onClose={() => setConnectOpen(false)}
+        onClose={handleCloseConnectDialog}
         isLive={isLive}
         serverState={serverState}
+        sessionExpiredNotice={
+          sessionExpiredPrompt
+            ? 'Your live NET session expired (signed in on another device or timed out). Sign in again to resume Live Mode, or close this dialog to switch to Demo Sandbox.'
+            : null
+        }
         onConnected={async (msg) => {
+          sessionExpiredPromptRef.current = false;
+          setSessionExpiredPrompt(false);
           await loadCoreData(true, msg);
         }}
         onDisconnected={async () => {
+          sessionExpiredPromptRef.current = false;
+          setSessionExpiredPrompt(false);
           setIsLive(false);
           setOfflineBanner(null);
           await clearLiveSnapshot();

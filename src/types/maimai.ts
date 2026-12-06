@@ -102,6 +102,8 @@ export interface PlayerProfile {
     fdx: number;
     fsPlus: number;
     fs: number;
+    totalCharts?: number;
+    chartTotals?: Record<'All' | Difficulty, number>;
   };
 }
 
@@ -207,9 +209,33 @@ export interface CollectionItem {
   equipped?: boolean;
   unlocked: boolean;
   imageUrl?: string;
+  level?: number;
+  awakening?: number;
   idx?: string;
   token?: string;
   formAction?: string;
+}
+
+export interface TourMemberPreset {
+  id: string;
+  presetNumber: number;
+  label: string;
+  active: boolean;
+  members: CollectionItem[];
+  idx?: string;
+  token?: string;
+  formAction?: string;
+}
+
+export interface TourMemberFormationData {
+  currentFormation: CollectionItem[];
+  presets: TourMemberPreset[];
+}
+
+export interface CollectionsResponse {
+  source: 'live' | 'demo';
+  collections: CollectionItem[];
+  tourMembers?: TourMemberFormationData;
 }
 
 // --- Events, Maps, Weekly Missions, Stamp Cards & Rankings ---

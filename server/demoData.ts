@@ -16,8 +16,9 @@ import type {
   RatingBreakdown,
   ShopData,
   SongScore,
+  TourMemberFormationData,
 } from '../src/types/maimai.js';
-import { enrichPlayRecord, enrichSongScore } from './songCatalog.js';
+import { enrichPlayRecord, enrichSongScore, getCatalogChartTotals } from './songCatalog.js';
 
 function rankFrom(ach: number): ClearRank {
   if (ach >= 100.5) return 'SSS+';
@@ -237,6 +238,8 @@ export function buildDemoProfile(): PlayerProfile {
       fdx: 118,
       fsPlus: 264,
       fs: 430,
+      totalCharts: getCatalogChartTotals('intl').All || 6840,
+      chartTotals: getCatalogChartTotals('intl'),
     },
   };
 }
@@ -408,6 +411,8 @@ export const DEMO_COLLECTIONS: CollectionItem[] = [
   { id: 'c-2', category: 'Title', name: 'PANDORA PARADOXXX Conqueror', description: 'Clear PANDORA PARADOXXX on MASTER difficulty with S rank or above.', rarity: 'Gold', unlocked: true },
   { id: 'c-3', category: 'Title', name: 'Slide Architect', description: 'Earn Full Combo+ on 250 MASTER charts.', rarity: 'Silver', unlocked: true },
   { id: 'c-4', category: 'Title', name: 'ALL PERFECT Perfectionist', description: 'Reach 100 ALL PERFECT clears across Expert/Master.', rarity: 'Rainbow', unlocked: true },
+  { id: 'c-14', category: 'Title', name: 'First Steps on the Circle', description: 'Complete your first 10 credits on arcade cabinets.', rarity: 'Bronze', unlocked: true },
+  { id: 'c-15', category: 'Title', name: 'Rhythm Traveler', description: 'Travel 100 km in any Chiho area.', rarity: 'Normal', unlocked: true },
   { id: 'c-5', category: 'Icon', name: 'Salt (MAGiCAL Sky ver.)', description: 'Partner collection icon from the Sky Prism Chihou.', rarity: 'Gold', equipped: true, unlocked: true },
   { id: 'c-6', category: 'Icon', name: 'Ras (Starlight ver.)', description: 'Unlocked at 1,000 total play count milestone.', rarity: 'Rainbow', unlocked: true },
   { id: 'c-7', category: 'Icon', name: 'Shama (Arcade Jacket)', description: 'Stamp card bonus icon.', rarity: 'Silver', unlocked: true },
@@ -417,7 +422,54 @@ export const DEMO_COLLECTIONS: CollectionItem[] = [
   { id: 'c-11', category: 'Frame', name: 'Prism Aurora Horizon', description: 'Dynamic pastel rainbow sky frame.', rarity: 'Rainbow', equipped: true, unlocked: true },
   { id: 'c-12', category: 'Frame', name: 'Neon Arcade Midnight', description: 'Deep indigo frame inspired by night arcade sessions.', rarity: 'Gold', unlocked: true },
   { id: 'c-13', category: 'Partner', name: 'Salt (MAGiCAL)', description: 'Partner character with MAGiCAL voice lines & area bonus.', rarity: 'Rainbow', equipped: true, unlocked: true },
+  { id: 'tm-1', category: 'Tour Member', name: 'Salt (MAGiCAL)', description: 'Lv.120 • ★5', rarity: 'Rainbow', level: 120, awakening: 5, equipped: true, unlocked: true },
+  { id: 'tm-2', category: 'Tour Member', name: 'Ras (Starlight)', description: 'Lv.105 • ★4', rarity: 'Gold', level: 105, awakening: 4, equipped: true, unlocked: true },
+  { id: 'tm-3', category: 'Tour Member', name: 'Shama (CiRCLE)', description: 'Lv.99 • ★4', rarity: 'Gold', level: 99, awakening: 4, equipped: true, unlocked: true },
+  { id: 'tm-4', category: 'Tour Member', name: 'Milk (PRiSM)', description: 'Lv.85 • ★3', rarity: 'Silver', level: 85, awakening: 3, equipped: true, unlocked: true },
+  { id: 'tm-5', category: 'Tour Member', name: 'Otohime (Sky)', description: 'Lv.80 • ★3', rarity: 'Silver', level: 80, awakening: 3, equipped: true, unlocked: true },
+  { id: 'tm-6', category: 'Tour Member', name: 'Chiffon (BUDDiES)', description: 'Lv.64 • ★2', rarity: 'Bronze', level: 64, awakening: 2, equipped: false, unlocked: true },
+  { id: 'tm-7', category: 'Tour Member', name: 'Acid (FESTiVAL)', description: 'Lv.52 • ★2', rarity: 'Bronze', level: 52, awakening: 2, equipped: false, unlocked: true },
+  { id: 'tm-8', category: 'Tour Member', name: 'Derakkuma (Classic)', description: 'Lv.45 • ★1', rarity: 'Normal', level: 45, awakening: 1, equipped: false, unlocked: true },
 ];
+
+export const DEMO_TOUR_MEMBERS: TourMemberFormationData = {
+  currentFormation: DEMO_COLLECTIONS.filter((c) => c.category === 'Tour Member').slice(0, 5),
+  presets: [
+    {
+      id: 'preset-1',
+      presetNumber: 1,
+      label: 'Formation 1',
+      active: true,
+      members: DEMO_COLLECTIONS.filter((c) => c.category === 'Tour Member').slice(0, 5),
+    },
+    {
+      id: 'preset-2',
+      presetNumber: 2,
+      label: 'Formation 2',
+      active: false,
+      members: [
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-1')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-6')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-7')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-8')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-3')!,
+      ],
+    },
+    {
+      id: 'preset-3',
+      presetNumber: 3,
+      label: 'Formation 3',
+      active: false,
+      members: [
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-2')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-4')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-5')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-6')!,
+        DEMO_COLLECTIONS.find((c) => c.id === 'tm-8')!,
+      ],
+    },
+  ],
+};
 
 export const DEMO_EVENTS: EventsData = {
   source: 'demo',

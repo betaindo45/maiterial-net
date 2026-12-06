@@ -807,10 +807,9 @@ export function CirclePage({
               <Table size="small">
                 <TableHead>
                   <TableRow sx={{ bgcolor: theme.m3.surfaceContainerHigh }}>
-                    <TableCell sx={{ fontWeight: 800 }}>Rank</TableCell>
-                    <TableCell sx={{ fontWeight: 800 }}>Circle</TableCell>
-                    <TableCell sx={{ fontWeight: 800 }}>Class</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 800 }}>
+                    <TableCell sx={{ fontWeight: 800, width: 76 }}>Rank</TableCell>
+                    <TableCell sx={{ fontWeight: 800 }}>Circle Name</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}>
                       Total Points
                     </TableCell>
                   </TableRow>
@@ -827,7 +826,7 @@ export function CirclePage({
                         #{row.rank}
                       </TableCell>
                       <TableCell>
-                        <Stack direction="row" spacing={1} alignItems="center">
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                           <Typography variant="subtitle2" fontWeight={800}>
                             {row.circleName}
                           </Typography>
@@ -836,10 +835,7 @@ export function CirclePage({
                           )}
                         </Stack>
                       </TableCell>
-                      <TableCell>
-                        <Chip size="small" label={row.circleClass} sx={{ height: 20, fontWeight: 700 }} />
-                      </TableCell>
-                      <TableCell align="right" className="mono-num" sx={{ fontWeight: 800 }}>
+                      <TableCell align="right" className="mono-num" sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}>
                         {row.totalPoints.toLocaleString()} PT
                       </TableCell>
                     </TableRow>

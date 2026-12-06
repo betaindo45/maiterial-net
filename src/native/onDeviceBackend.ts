@@ -15,6 +15,7 @@ import {
   parseRatingTargetMusic,
   parseRecentRecords,
   parseShopData,
+  parseTourMembersPage,
   parseUserOptions,
 } from '../../server/parser';
 import {
@@ -29,6 +30,7 @@ import {
   DEMO_EVENTS,
   DEMO_OPTIONS,
   DEMO_SHOP,
+  DEMO_TOUR_MEMBERS,
 } from '../../server/demoData';
 import { MAIMAI_ROUTES } from '../../server/routesMap';
 import {
@@ -36,6 +38,7 @@ import {
   enrichPlayRecord,
   enrichSongScore,
   ensureCatalogLoaded,
+  getCatalogChartTotals,
   getCatalogMeta,
 } from './browserSongCatalog';
 import {
@@ -1318,6 +1321,12 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     const playerHtml = await fetchMaimaiPage('/maimai-mobile/playerData/', { optional: true }).catch(() => undefined);
     const friendCodeHtml = await fetchMaimaiPage('/maimai-mobile/friend/userFriendCode/', { optional: true }).catch(() => undefined);
     const profile = parseHomeAndPlayerData(homeHtml, playerHtml, friendCodeHtml);
+    const regionKey: 'intl' | 'jp' = state.serverId === 'jp' ? 'jp' : 'intl';
+    const chartTotals = getCatalogChartTotals(regionKey);
+    profile.clearSummary.chartTotals = chartTotals;
+    if (!profile.clearSummary.totalCharts || profile.clearSummary.totalCharts <= 0) {
+      profile.clearSummary.totalCharts = chartTotals.All;
+    }
     if (state.authenticated) state.playerName = profile.name;
     if (profile.iconUrl) {
       const dataUrl = await fetchOnDeviceImageAsDataUrl(profile.iconUrl);
@@ -1776,32 +1785,74 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   // Collections
   if (pathname === '/api/collections') {
     if (state.mode !== 'live' || !state.authenticated) {
+      const activePresetId = state.demoEquipped.get('Tour Preset') || 'preset-1';
+      const presets = DEMO_TOUR_MEMBERS.presets.map((p) => ({
+        ...p,
+        active: p.id === activePresetId,
+      }));
+      const activePreset = presets.find((p) => p.active) || presets[0];
       return unwrapAssetUrlsDeep({
         source: 'demo',
         collections: DEMO_COLLECTIONS.map((item) => {
           const eqId = state.demoEquipped.get(item.category);
           return eqId ? { ...item, equipped: item.id === eqId } : item;
         }),
+        tourMembers: {
+          currentFormation: activePreset ? activePreset.members : DEMO_TOUR_MEMBERS.currentFormation,
+          presets,
+        },
       }) as unknown as T;
     }
-    const tabs: Array<{ path: string; category: 'Icon' | 'Nameplate' | 'Frame' | 'Title' | 'Partner' | 'Tour Member' }> = [
-      { path: '/maimai-mobile/collection/', category: 'Icon' },
-      { path: '/maimai-mobile/collection/nameplate/', category: 'Nameplate' },
-      { path: '/maimai-mobile/collection/frame/', category: 'Frame' },
-      { path: '/maimai-mobile/collection/trophy/', category: 'Title' },
-      { path: '/maimai-mobile/collection/partner/', category: 'Partner' },
-      { path: '/maimai-mobile/collection/character/', category: 'Tour Member' },
-    ];
-    const all = [];
-    for (const tab of tabs) {
-      try {
-        const html = await fetchMaimaiPage(tab.path, { optional: true });
-        all.push(...parseCollections(html, tab.category));
-      } catch (e) {
-        if (e instanceof Error && e.message === 'SESSION_EXPIRED') throw e;
+    const iconHtml = await fetchMaimaiPage('/maimai-mobile/collection/', { optional: true }).catch(() => '');
+    const plateHtml = await fetchMaimaiPage('/maimai-mobile/collection/nameplate/', { optional: true }).catch(() => '');
+    const frameHtml = await fetchMaimaiPage('/maimai-mobile/collection/frame/', { optional: true }).catch(() => '');
+    const trophyHtml = await fetchMaimaiPage('/maimai-mobile/collection/trophy/', { optional: true }).catch(() => '');
+    const partnerHtml = await fetchMaimaiPage('/maimai-mobile/collection/partner/', { optional: true }).catch(() => '');
+    const charaHtml = await fetchMaimaiPage('/maimai-mobile/collection/character/', { optional: true }).catch(() => '');
+
+    const titleItemsMap = new Map<string, ReturnType<typeof parseCollections>[number]>();
+    for (const t of parseCollections(trophyHtml, 'Title')) {
+      titleItemsMap.set(t.idx || t.name, t);
+    }
+    if (trophyHtml) {
+      const $t = cheerio.load(trophyHtml);
+      const genreOpts = $t('select[name="genre"] option')
+        .map((_, o) => $t(o).attr('value') || '')
+        .get()
+        .filter((v) => v && v !== '0');
+      const targetGenres = genreOpts.includes('99')
+        ? ['99']
+        : Array.from(new Set(genreOpts)).slice(0, 8);
+      for (const g of targetGenres) {
+        try {
+          const gHtml = await fetchMaimaiPage(
+            `/maimai-mobile/collection/trophy/?genre=${encodeURIComponent(g)}`,
+            { optional: true }
+          );
+          for (const t of parseCollections(gHtml, 'Title')) {
+            const key = t.idx || t.name;
+            if (!titleItemsMap.has(key)) titleItemsMap.set(key, t);
+          }
+        } catch {
+          // Non-fatal
+        }
       }
     }
-    return unwrapAssetUrlsDeep({ source: 'live', collections: all }) as unknown as T;
+
+    const parsedTour = parseTourMembersPage(charaHtml);
+
+    return unwrapAssetUrlsDeep({
+      source: 'live',
+      collections: [
+        ...parseCollections(iconHtml, 'Icon'),
+        ...parseCollections(plateHtml, 'Nameplate'),
+        ...parseCollections(frameHtml, 'Frame'),
+        ...Array.from(titleItemsMap.values()),
+        ...parseCollections(partnerHtml, 'Partner'),
+        ...parsedTour.obtained,
+      ],
+      tourMembers: parsedTour.formation,
+    }) as unknown as T;
   }
 
   if (pathname === '/api/collections/equip' && method === 'POST') {

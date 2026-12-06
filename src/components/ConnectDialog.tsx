@@ -41,6 +41,7 @@ interface ConnectDialogProps {
   onClose: () => void;
   isLive: boolean;
   serverState: ServerState | null;
+  sessionExpiredNotice?: string | null;
   onConnected: (message?: string) => Promise<void>;
   onDisconnected: () => Promise<void>;
 }
@@ -50,6 +51,7 @@ export function ConnectDialog({
   onClose,
   isLive,
   serverState,
+  sessionExpiredNotice,
   onConnected,
   onDisconnected,
 }: ConnectDialogProps) {
@@ -270,6 +272,12 @@ export function ConnectDialog({
       </Box>
 
       <DialogContent sx={{ px: { xs: 2, sm: 3 }, pt: 2, pb: 2 }}>
+        {sessionExpiredNotice && !isLive && (
+          <Alert severity="warning" sx={{ mb: 2, borderRadius: 3 }}>
+            {sessionExpiredNotice}
+          </Alert>
+        )}
+
         {error && (
           <Alert severity="error" sx={{ mb: 2, borderRadius: 3 }}>
             {error}

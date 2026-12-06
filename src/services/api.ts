@@ -4,6 +4,7 @@ import type {
   ChihoWikiSearchResponse,
   CircleData,
   CollectionItem,
+  CollectionsResponse,
   EventMapDetail,
   EventsData,
   FriendItem,
@@ -265,8 +266,7 @@ export const maimaiApi = {
 
   getFriends: () => fetchJson<{ source: 'live' | 'demo'; friends: FriendItem[] }>('/api/friends'),
 
-  getCollections: () =>
-    fetchJson<{ source: 'live' | 'demo'; collections: CollectionItem[] }>('/api/collections'),
+  getCollections: () => fetchJson<CollectionsResponse>('/api/collections'),
 
   equipCollection: (payload: {
     id: string;

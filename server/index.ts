@@ -43,6 +43,7 @@ import {
   parseRatingTargetMusic,
   parseRecentRecords,
   parseShopData,
+  parseTourMembersPage,
   parseUserOptions,
 } from './parser.js';
 import {
@@ -57,12 +58,14 @@ import {
   DEMO_EVENTS,
   DEMO_OPTIONS,
   DEMO_SHOP,
+  DEMO_TOUR_MEMBERS,
 } from './demoData.js';
 import {
   enrichFavoriteSong,
   enrichPlayRecord,
   enrichSongScore,
   ensureCatalogLoaded,
+  getCatalogChartTotals,
   getCatalogMeta,
 } from './songCatalog.js';
 import {
@@ -554,6 +557,12 @@ app.get('/api/profile', async (req, res) => {
     }).catch(() => undefined);
 
     const profile = parseHomeAndPlayerData(homeHtml, playerHtml, friendCodeHtml);
+    const regionKey: 'intl' | 'jp' = session.serverId === 'jp' ? 'jp' : 'intl';
+    const chartTotals = getCatalogChartTotals(regionKey);
+    profile.clearSummary.chartTotals = chartTotals;
+    if (!profile.clearSummary.totalCharts || profile.clearSummary.totalCharts <= 0) {
+      profile.clearSummary.totalCharts = chartTotals.All;
+    }
     if (session.authenticated) {
       session.playerName = profile.name;
     }
@@ -1444,12 +1453,22 @@ app.get('/api/collections', async (req, res) => {
   const session = resolveSession(req, res);
   if (session.mode !== 'live' || !session.authenticated) {
     const eqMap = demoEquipped.get(session.id) || {};
+    const activePresetId = eqMap['Tour Preset'] || 'preset-1';
+    const presets = DEMO_TOUR_MEMBERS.presets.map((p) => ({
+      ...p,
+      active: p.id === activePresetId,
+    }));
+    const activePreset = presets.find((p) => p.active) || presets[0];
     res.json({
       source: 'demo',
       collections: DEMO_COLLECTIONS.map((item) => ({
         ...item,
         equipped: eqMap[item.category] ? eqMap[item.category] === item.id : item.equipped,
       })),
+      tourMembers: {
+        currentFormation: activePreset ? activePreset.members : DEMO_TOUR_MEMBERS.currentFormation,
+        presets,
+      },
     });
     return;
   }
@@ -1474,15 +1493,48 @@ app.get('/api/collections', async (req, res) => {
       optional: true,
     }).catch(() => '');
 
+    // Ensure ALL obtained Titles are fetched even when SEGA filters /collection/trophy/ by category/rarity
+    const titleItemsMap = new Map<string, ReturnType<typeof parseCollections>[number]>();
+    for (const t of parseCollections(trophyHtml, 'Title')) {
+      titleItemsMap.set(t.idx || t.name, t);
+    }
+    if (trophyHtml) {
+      const $t = cheerio.load(trophyHtml);
+      const genreOpts = $t('select[name="genre"] option')
+        .map((_, o) => $t(o).attr('value') || '')
+        .get()
+        .filter((v) => v && v !== '0');
+      const targetGenres = genreOpts.includes('99')
+        ? ['99']
+        : Array.from(new Set(genreOpts)).slice(0, 8);
+      for (const g of targetGenres) {
+        try {
+          const gHtml = await fetchMaimaiPage(
+            session,
+            `/maimai-mobile/collection/trophy/?genre=${encodeURIComponent(g)}`,
+            { optional: true }
+          );
+          for (const t of parseCollections(gHtml, 'Title')) {
+            const key = t.idx || t.name;
+            if (!titleItemsMap.has(key)) titleItemsMap.set(key, t);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+
+    const parsedTour = parseTourMembersPage(charaHtml);
+
     const collections = [
       ...parseCollections(iconHtml, 'Icon'),
       ...parseCollections(plateHtml, 'Nameplate'),
       ...parseCollections(frameHtml, 'Frame'),
-      ...parseCollections(trophyHtml, 'Title'),
+      ...Array.from(titleItemsMap.values()),
       ...parseCollections(partnerHtml, 'Partner'),
-      ...parseCollections(charaHtml, 'Tour Member'),
+      ...parsedTour.obtained,
     ];
-    res.json({ source: 'live', collections });
+    res.json({ source: 'live', collections, tourMembers: parsedTour.formation });
   } catch {
     res.json({ source: 'live', collections: [] });
   }
@@ -1498,7 +1550,7 @@ app.post('/api/collections/equip', async (req, res) => {
   const cleanAction = safeString(req.body?.formAction, '', 512);
 
   if (session.mode !== 'live' || !session.authenticated) {
-    const allowedDemoCats = new Set(['Title', 'Icon', 'Nameplate', 'Frame', 'Partner', 'Tour Member']);
+    const allowedDemoCats = new Set(['Title', 'Icon', 'Nameplate', 'Frame', 'Partner', 'Tour Member', 'Tour Preset']);
     if (!allowedDemoCats.has(cleanCategory) || !cleanId) {
       res.status(400).json({ ok: false, error: 'Invalid collection category or item id.' });
       return;
