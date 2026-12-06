@@ -107,7 +107,7 @@ export async function nativeHttpText(
     maxChars?: number;
     maxRedirects?: number;
   }
-): Promise<{ ok: boolean; status: number; text: string }> {
+): Promise<{ ok: boolean; status: number; text: string; headers: Record<string, string> }> {
   const maxChars = options?.maxChars ?? MAX_TEXT_CHARS;
   const maxRedirects = options?.maxRedirects ?? 5;
   const checkUrl = options?.isAllowedUrl;
@@ -115,7 +115,7 @@ export async function nativeHttpText(
   let currentUrl = url;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (checkUrl && !checkUrl(currentUrl)) {
-      return { ok: false, status: 0, text: '' };
+      return { ok: false, status: 0, text: '', headers: {} };
     }
     const res = await nativeHttpRequest({
       url: currentUrl,
@@ -130,24 +130,25 @@ export async function nativeHttpText(
     if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
       try {
         const nextUrl = new URL(loc, currentUrl);
-        if (nextUrl.protocol !== 'https:') return { ok: false, status: 0, text: '' };
+        if (nextUrl.protocol !== 'https:') return { ok: false, status: 0, text: '', headers: {} };
         currentUrl = nextUrl.toString();
         continue;
       } catch {
-        return { ok: false, status: 0, text: '' };
+        return { ok: false, status: 0, text: '', headers: {} };
       }
     }
 
     if (res.data.length > maxChars) {
-      return { ok: false, status: 413, text: '' };
+      return { ok: false, status: 413, text: '', headers: res.headers };
     }
     return {
       ok: res.status >= 200 && res.status < 300,
       status: res.status,
       text: res.data,
+      headers: res.headers,
     };
   }
-  return { ok: false, status: 0, text: '' };
+  return { ok: false, status: 0, text: '', headers: {} };
 }
 
 const ALLOWED_IMAGE_MIME = new Set([

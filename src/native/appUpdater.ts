@@ -1,11 +1,14 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { isCapacitorNative, nativeHttpText } from './nativeHttp';
+import { isCapacitorNative, nativeHttpRequest, nativeHttpText } from './nativeHttp';
 
 export const GITHUB_REPO = 'betaindo45/maiterial-net';
 const RELEASES_LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const RELEASES_LIST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`;
+const RELEASES_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
 const LAST_CHECK_STORAGE_KEY = 'mdxm_update_last_check';
 const SKIPPED_VERSION_STORAGE_KEY = 'mdxm_update_skipped_ver';
+const ETAG_STORAGE_KEY = 'mdxm_update_etag_v1';
+const CACHED_RELEASE_STORAGE_KEY = 'mdxm_update_cached_release_v1';
 const AUTO_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 3; // 3 hours
 
 export interface AppVersionInfo {
@@ -145,6 +148,148 @@ function validateReleaseApkUrl(raw?: string): string {
   return '';
 }
 
+type GhRelease = {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  html_url?: string;
+  published_at?: string;
+  prerelease?: boolean;
+  draft?: boolean;
+  assets?: Array<{
+    name?: string;
+    browser_download_url?: string;
+    size?: number;
+  }>;
+};
+
+function isAllowedGithubWebUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (
+      u.protocol === 'https:' &&
+      u.hostname.toLowerCase() === 'github.com' &&
+      !u.username &&
+      !u.password &&
+      (u.port === '' || u.port === '443') &&
+      u.pathname.toLowerCase().startsWith(`/${GITHUB_REPO.toLowerCase()}/releases`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseHumanFileSize(raw: string): number {
+  const m = /(\d+(?:\.\d+)?)\s*(KB|MB|GB|Bytes?)/i.exec(raw);
+  if (!m) return 0;
+  const val = Number.parseFloat(m[1]);
+  if (!Number.isFinite(val)) return 0;
+  const unit = m[2].toUpperCase();
+  if (unit === 'GB') return Math.round(val * 1024 * 1024 * 1024);
+  if (unit === 'MB') return Math.round(val * 1024 * 1024);
+  if (unit === 'KB') return Math.round(val * 1024);
+  return Math.round(val);
+}
+
+/**
+ * Rate-limit-free fallback using github.com web release endpoints when api.github.com
+ * returns HTTP 403/429 (60 unauthenticated requests/hour IP quota on shared networks).
+ */
+async function fetchLatestReleaseFromWeb(): Promise<GhRelease | null> {
+  try {
+    const webHeaders = {
+      Accept: 'text/html,application/xhtml+xml',
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+    };
+
+    // 1. Resolve latest release tag via redirect Location from /releases/latest
+    const latestRes = await nativeHttpRequest({
+      url: RELEASES_WEB_LATEST,
+      method: 'GET',
+      headers: webHeaders,
+      disableRedirects: true,
+      responseType: 'text',
+      timeoutMs: 10000,
+    });
+
+    let tagName = '';
+    const loc = latestRes.headers['location'] || '';
+    const tagFromLoc = /\/releases\/tag\/([^/?#]+)/i.exec(loc);
+    if (tagFromLoc?.[1]) {
+      tagName = decodeURIComponent(tagFromLoc[1]);
+    } else if (latestRes.status >= 200 && latestRes.status < 300 && latestRes.data) {
+      const tagFromHtml = new RegExp(`/${GITHUB_REPO}/releases/tag/([^"'/?#\\s]+)`, 'i').exec(latestRes.data);
+      if (tagFromHtml?.[1]) {
+        tagName = decodeURIComponent(tagFromHtml[1]);
+      }
+    }
+    if (!tagName) return null;
+
+    // 2. Fetch expanded_assets HTML to get the exact APK download URL & size
+    const expandedUrl = `https://github.com/${GITHUB_REPO}/releases/expanded_assets/${encodeURIComponent(tagName)}`;
+    const assetsRes = await nativeHttpText(expandedUrl, webHeaders, 10000, {
+      isAllowedUrl: isAllowedGithubWebUrl,
+      maxChars: 1024 * 1024,
+    });
+    if (!assetsRes.ok || !assetsRes.text) return null;
+
+    const assetsDoc = new DOMParser().parseFromString(assetsRes.text, 'text/html');
+    let apkUrl = '';
+    let apkName = '';
+    let apkSize = 0;
+
+    for (const el of Array.from(assetsDoc.querySelectorAll('a[href*="/releases/download/"]'))) {
+      const href = (el.getAttribute('href') || '').trim();
+      if (!href.toLowerCase().endsWith('.apk')) continue;
+      const resolved = new URL(href, 'https://github.com').toString();
+      const validated = validateReleaseApkUrl(resolved);
+      if (!validated) continue;
+      apkUrl = validated;
+      apkName = decodeURIComponent(validated.split('/').pop() || `Maiterial-Net-${tagName}.apk`);
+      const rowText = el.closest('li')?.textContent || '';
+      apkSize = parseHumanFileSize(rowText);
+      break;
+    }
+
+    if (!apkUrl) return null;
+
+    // 3. Best-effort fetch of release title & changelog notes from /releases/tag/<TAG>
+    const tagPageUrl = `https://github.com/${GITHUB_REPO}/releases/tag/${encodeURIComponent(tagName)}`;
+    let title = `Maiterial Net ${tagName}`;
+    let notes = '';
+    let publishedAt = '';
+    try {
+      const pageRes = await nativeHttpText(tagPageUrl, webHeaders, 10000, {
+        isAllowedUrl: isAllowedGithubWebUrl,
+        maxChars: 2 * 1024 * 1024,
+      });
+      if (pageRes.ok && pageRes.text) {
+        const pageDoc = new DOMParser().parseFromString(pageRes.text, 'text/html');
+        const h1 = (pageDoc.querySelector('h1')?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (h1) title = h1;
+        const bodyText = (pageDoc.querySelector('.markdown-body')?.textContent || '').trim();
+        if (bodyText) notes = bodyText;
+        const dt = pageDoc.querySelector('relative-time')?.getAttribute('datetime') || '';
+        if (dt) publishedAt = dt;
+      }
+    } catch {
+      // Non-fatal: we already have tagName and apkUrl
+    }
+
+    return {
+      tag_name: tagName,
+      name: title,
+      body: notes,
+      html_url: tagPageUrl,
+      published_at: publishedAt,
+      draft: false,
+      assets: [{ name: apkName, browser_download_url: apkUrl, size: apkSize }],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function checkForAppUpdate(options?: {
   manual?: boolean;
 }): Promise<UpdateReleaseInfo | null> {
@@ -160,12 +305,18 @@ export async function checkForAppUpdate(options?: {
 
   const installed = await getInstalledAppVersion();
 
-  const headers = {
+  const cachedEtag =
+    typeof window !== 'undefined' ? localStorage.getItem(ETAG_STORAGE_KEY) || '' : '';
+  const cachedReleaseRaw =
+    typeof window !== 'undefined' ? localStorage.getItem(CACHED_RELEASE_STORAGE_KEY) || '' : '';
+
+  const apiHeaders: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'MaiterialNet-AndroidUpdater',
+    ...(cachedEtag && cachedReleaseRaw ? { 'If-None-Match': cachedEtag } : {}),
   };
 
-  let res = await nativeHttpText(RELEASES_LATEST_API, headers, 10000, {
+  let res = await nativeHttpText(RELEASES_LATEST_API, apiHeaders, 10000, {
     isAllowedUrl: isAllowedGithubApiUrl,
     maxChars: 2 * 1024 * 1024,
   });
@@ -174,62 +325,86 @@ export async function checkForAppUpdate(options?: {
     localStorage.setItem(LAST_CHECK_STORAGE_KEY, String(Date.now()));
   }
 
-  type GhRelease = {
-    tag_name?: string;
-    name?: string;
-    body?: string;
-    html_url?: string;
-    published_at?: string;
-    prerelease?: boolean;
-    draft?: boolean;
-    assets?: Array<{
-      name?: string;
-      browser_download_url?: string;
-      size?: number;
-    }>;
-  };
-
   let data: GhRelease | null = null;
+  const isRateLimited = res.status === 403 || res.status === 429;
 
-  if (res.ok) {
-    const latest = JSON.parse(res.text) as GhRelease;
-    const hasApk = Array.isArray(latest.assets) && latest.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
-    if (!latest.draft && hasApk) {
-      data = latest;
+  if (res.status === 304 && cachedReleaseRaw) {
+    try {
+      const cached = JSON.parse(cachedReleaseRaw) as GhRelease;
+      const hasApk =
+        Array.isArray(cached.assets) &&
+        cached.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+      if (!cached.draft && hasApk) {
+        data = cached;
+      }
+    } catch {
+      // ignore corrupt cache
+    }
+  } else if (res.ok) {
+    try {
+      const latest = JSON.parse(res.text) as GhRelease;
+      const hasApk =
+        Array.isArray(latest.assets) &&
+        latest.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+      if (!latest.draft && hasApk) {
+        data = latest;
+        if (typeof window !== 'undefined') {
+          const nextEtag = res.headers['etag'];
+          if (nextEtag) localStorage.setItem(ETAG_STORAGE_KEY, nextEtag);
+          localStorage.setItem(CACHED_RELEASE_STORAGE_KEY, res.text);
+        }
+      }
+    } catch {
+      // fall through
     }
   }
 
-  // Fallback to recent releases list (handles prereleases or latest release still building its APK)
-  if (!data) {
-    res = await nativeHttpText(RELEASES_LIST_API, headers, 10000, {
-      isAllowedUrl: isAllowedGithubApiUrl,
-      maxChars: 2 * 1024 * 1024,
-    });
-    if (!res.ok) {
-      if (manual) {
-        throw new Error(
-          res.status === 404
-            ? 'No GitHub Releases published yet.'
-            : `Unable to check GitHub Releases (HTTP ${res.status}).`
-        );
+  // Fallback 1: If api.github.com wasn't rate-limited (e.g. latest is prerelease or still building APK), check recent releases list
+  if (!data && !isRateLimited) {
+    res = await nativeHttpText(
+      RELEASES_LIST_API,
+      {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'MaiterialNet-AndroidUpdater',
+      },
+      10000,
+      {
+        isAllowedUrl: isAllowedGithubApiUrl,
+        maxChars: 2 * 1024 * 1024,
       }
-      return null;
+    );
+    if (res.ok) {
+      try {
+        const list = JSON.parse(res.text) as GhRelease[];
+        if (Array.isArray(list)) {
+          data =
+            list.find(
+              (r) =>
+                !r.draft &&
+                Array.isArray(r.assets) &&
+                r.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'))
+            ) || null;
+        }
+      } catch {
+        // fall through
+      }
     }
-    const list = JSON.parse(res.text) as GhRelease[];
-    if (Array.isArray(list)) {
-      data =
-        list.find(
-          (r) =>
-            !r.draft &&
-            Array.isArray(r.assets) &&
-            r.assets.some((a) => String(a.name || '').toLowerCase().endsWith('.apk'))
-        ) || null;
-    }
+  }
+
+  // Fallback 2: Rate-limit-free github.com web releases lookup (bypasses api.github.com 403/429 IP quota)
+  if (!data) {
+    data = await fetchLatestReleaseFromWeb();
   }
 
   if (!data) {
     if (manual) {
-      throw new Error('No APK release found on GitHub yet.');
+      throw new Error(
+        res.status === 404
+          ? 'No GitHub Releases published yet.'
+          : res.status === 403 || res.status === 429
+            ? 'GitHub API rate limit reached and web fallback could not load release info. Please try again in a few minutes.'
+            : `Unable to check GitHub Releases (HTTP ${res.status || 'network'}).`
+      );
     }
     return null;
   }
