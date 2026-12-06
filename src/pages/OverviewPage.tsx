@@ -409,10 +409,7 @@ export function OverviewPage({
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
                 <Box>
                   <Typography variant="h6" fontWeight={800}>
-                    Recent Playlog
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Tap any play for Note Judgements, Fast/Late balance & Rating Simulator
+                    Recent Plays
                   </Typography>
                 </Box>
                 <Button
@@ -519,8 +516,8 @@ export function OverviewPage({
                 </Stack>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.4 }}>
                   {milestoneDiff === 'All'
-                    ? `Across all difficulties & DX/STD charts (${milestoneTotal.toLocaleString()} total charts)`
-                    : `${milestoneDiff} difficulty (${milestoneTotal.toLocaleString()} total charts)`}
+                    ? `${milestoneTotal.toLocaleString()} total charts`
+                    : `${milestoneTotal.toLocaleString()} total charts`}
                 </Typography>
 
                 {/* Difficulty Filter Chips */}

@@ -176,10 +176,6 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
             <Typography variant="h6" fontWeight={800}>
               Best 50 Image Generator
             </Typography>
-            <Typography variant="caption" color="text.secondary">
-              High-resolution shareable PNG card ({rating.newSongs.length} New + {rating.oldSongs.length}{' '}
-              Old • {rating.totalRating.toLocaleString()} RT)
-            </Typography>
           </Box>
         </Stack>
         <IconButton onClick={onClose} aria-label="Close B50 image generator">

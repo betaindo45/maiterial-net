@@ -909,7 +909,7 @@ export async function generateB50Image(
     newHeaderY,
     contentW,
     'BEST 15 • NEW',
-    `New Version • ${newVersionLabel} (${newSongs.length}/15)`,
+    `New Version • ${newVersionLabel}`,
     `Total ${rating.newTotal.toLocaleString()} RT  •  Avg ${rating.newAvg}  •  Floor ${rating.newFloor}`,
     palette.accentNew,
     palette
