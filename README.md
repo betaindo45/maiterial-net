@@ -1,28 +1,36 @@
 # Maiterial Net
 
-A modern, responsive **Material Design 3 (Material You)** web wrapper and analytics dashboard for your arcade rhythm game NET portal — built with React 19, MUI 6, Vite 6, and a hardened local Express + TypeScript BFF proxy.
-
-> **Unofficial Fan Project Notice**  
-> **Maiterial Net** is an independent, unofficial UI wrapper and is **not affiliated with, endorsed by, or associated with SEGA / SEGA FAVE CORPORATION**. Using third-party wrappers in Live Mode may violate upstream Terms of Service and carries a risk of account restriction or suspension. Use Live Mode at your own discretion — or explore every view safely offline in **Demo Sandbox** mode.
+**Heavily Vibecoded Project, There Will Always Be Bugs**  
+**Unofficial Fan Project Notice**  
+**Maiterial Net** is an independent, unofficial UI wrapper and is **not affiliated with, endorsed by, or associated with SEGA / SEGA FAVE CORPORATION**. Using third-party wrappers in Live Mode may violate upstream Terms of Service and carries a risk of account restriction or suspension. Use Live Mode at your own discretion — or explore every view safely offline in **Demo Sandbox** mode.
 
 ---
 
 ## Features
 
-- **Overview Dashboard (`/maimai-mobile/home/`)**: Player profile summary, rating tier plate, peak rating, current-version vs. all-version play counts, clear & medal milestones (SSS+, SSS, AP+, AP, FC+, FC, FDX+, FDX), and recent plays.
-- **Best 50 (B50) Rating Analyzer & PNG Image Generator (`/maimai-mobile/home/ratingTargetMusic/`)**:
-  - Exact **Best 15 New** + **Best 35 Old** breakdown (50 active rating charts) plus smart rating-up target recommendations.
-  - Export B50 as JSON or generate a high-resolution **`1640×1742px` shareable PNG showcase card** with 3 visual styles (*Midnight Prism*, *Sky Daybreak*, *Arcade Neon*), proxied song jackets, **Copy Image**, and **Download PNG**.
-- **Music Library & Scores (`/maimai-mobile/record/musicGenre/`)**: Instant client-side search, difficulty/chart-type/level/genre/medal filtering, compact table and visual card views, and detailed chart inspection sheets.
-- **Recent Playlog (`/maimai-mobile/record/`)**: Last 50 plays with chart levels, achievement %, DX stars, and full judgement/timing breakdowns.
-- **Cabinet Picture Album (`/maimai-mobile/playerData/photo/`)**: View arcade cabinet Memorial Photos in a full-resolution lightbox, download individual photos with clean date/song/difficulty filenames, or multi-select and export as a single UTF-8 **`.zip` archive**.
-- **Events, Chiho Maps, Weekly Missions, Stamp Cards & Rankings (`/maimai-mobile/map/`)**: Live area progress and milestone tracking enriched with release-version lookup and reward details from the Gamerch wiki.
-- **maiMile Shop (`/maimai-mobile/shop/`)**: Browse Tickets, Tour Members, Nameplates, Frames, Presents, and Partners with confirmation dialogs before permanent exchanges.
-- **Circle & CiRCLE FESTA (`/maimai-mobile/circle/`)**: Overview, member roster, point ranking, and live FESTA standings (Top 3 + Around Your Circle divider) & season history.
-- **Friends & Rivals (`/maimai-mobile/friend/`)**: Auto-paginated full friends roster, favorites, rivals, and friend code view.
-- **Collections (`/maimai-mobile/collection/`)**: Icons, Nameplates, Frames, Titles, Tour Members, and Partners with live equip support.
-- **Cabinet Options & Favorite Songs (`/maimai-mobile/home/userOption/`)**: Manage all 39 cabinet game options, Favorite Songs, player name, friend registration skip setting, startup caution toggle, and route proxy inspector.
-- **Mobile-First Material You UI**: Dynamic seed palettes (*Prism Sky*, *Master Violet*, *Coral*, *Emerald*, *Amber*), Dark/Light mode, responsive phone layout (iPhone SE / iPhone 16+), and a top-bar Search popup button on compact screens.
+- **Overview Dashboard**: Player profile summary, rating tier plate, peak rating, current-version vs. all-version play counts, clear & medal milestones (SSS+, SSS, AP+, AP, FC+, FC, FDX+, FDX), and recent plays.
+- **Best 50 (B50) Rating Analyzer & Image Generator**:
+  - Exact **Best 15 New** + **Best 35 Old** breakdown (50 active rating charts) plus rating-up target recommendations.
+  - Export B50 as JSON or generate a high-resolution **shareable PNG showcase card** with 3 visual styles (*Midnight Prism*, *Sky Daybreak*, *Arcade Neon*), proxied song jackets, **Copy Image**, and **Download PNG**.
+- **Music Library & Scores**: Instant client-side search, difficulty/chart-type/level/genre/medal filtering, compact table and visual card views, and detailed chart inspection sheets.
+- **Recent Playlog**: Last 50 plays with chart levels, achievement %, DX stars, and full judgement/timing breakdowns.
+- **Cabinet Picture Album**: View arcade cabinet Memorial Photos in a full-resolution lightbox, download individual photos with clean date/song/difficulty filenames, or multi-select and export as a single UTF-8 **`.zip` archive**.
+- **Events, Chiho Maps, Weekly Missions, Stamp Cards & Rankings**: Live area progress and milestone tracking enriched with release-version lookup and reward details from the Gamerch wiki.
+- **maiMile Shop**: Browse Tickets, Tour Members, Nameplates, Frames, Presents, and Partners with confirmation dialogs before permanent exchanges.
+- **Circle & CiRCLE FESTA**: Overview, member roster, point ranking, and live FESTA standings (Top 3 + Around Your Circle divider) & season history.
+- **Friends & Rivals**: Auto-paginated full friends roster, favorites, rivals, and friend code view.
+- **Collections**: Icons, Nameplates, Frames, Titles, Tour Members, and Partners with live equip support.
+- **Cabinet Options & Favorite Songs**: Manage cabinet game options, Favorite Songs, player name, friend registration skip setting, startup caution toggle, and route proxy inspector.
+- **Mobile-First Material You UI**: Dynamic seed palettes (*Prism Sky*, *Master Violet*, *Coral*, *Emerald*, *Amber*), Dark/Light mode, responsive phone layout, and a top-bar Search popup button on compact screens.
+
+---
+
+## What's Currently Not Working/Incomplete (That I Discovered, There Might Be More Unidentified Bugs)
+
+- **Event and Chiho Area Details**: Currently can't show the progress correctly while on Live Mode.
+- **Friends**: Very limited function wise and still can't show the user friend code correctly (Currently showing as `—`).
+- **Account Management**: Basically anything from friend management (unfriend, rivals, favorite) and circle member is not available right now.
+- **Circle**: Circle challange song is now showing the progress and current song correctly.
 
 ---
 
@@ -30,7 +38,7 @@ A modern, responsive **Material Design 3 (Material You)** web wrapper and analyt
 
 - **Song & Chart Metadata**: Obtained from the [**Zetaraku Arcade Songs Database**](https://arcade-songs.zetaraku.dev/maimai/) (`dp4p6x0xfi5o9.cloudfront.net/maimai/data.json`), providing internal chart constants, artists, BPM, release versions, note counts, note designers, region flags, and cover jackets.
 - **Chiho & Event Milestone Database**: Enriched from the [**Gamerch Wiki**](https://gamerch.com/maimai/533627) (cached locally under `server/.cache/`).
-- **Live Player Data**: Synced on demand exclusively when signed in via your local BFF session to the official International (`maimaidx-eng.com`) or Japan (`maimaidx.jp`) NET mobile portal.
+- **Live Player Data**: Synced on demand exclusively when signed in via your local BFF session to the official International or Japan NET mobile portal.
 
 ---
 

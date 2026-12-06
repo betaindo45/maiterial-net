@@ -49,10 +49,7 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                Friends & Rival Comparison
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Compare DX Rating deltas and head-to-head VS records across your maimai circle
+                Friends & Rival
               </Typography>
             </Box>
 

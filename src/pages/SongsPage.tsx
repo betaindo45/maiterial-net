@@ -132,11 +132,6 @@ export function SongsPage({
               <Typography variant="h5" fontWeight={800}>
                 Music Library & Scores
               </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Instant client-side filtering across{' '}
-                <strong className="mono-num">{filtered.length}</strong> of{' '}
-                <strong className="mono-num">{songs.length}</strong> charts — zero page reloads
-              </Typography>
             </Box>
 
             <Stack direction="row" spacing={1} alignItems="center">

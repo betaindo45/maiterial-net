@@ -188,9 +188,6 @@ export function OptionsPage({
               <Typography variant="h5" fontWeight={800}>
                 Cabinet Options, Favorite Songs & Settings
               </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Manage all <code>/maimai-mobile/home/userOption/</code> settings directly in Material Design 3
-              </Typography>
             </Box>
             <Button
               size="small"

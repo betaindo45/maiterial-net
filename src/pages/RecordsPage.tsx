@@ -48,10 +48,7 @@ export function RecordsPage({ records, onInspect }: RecordsPageProps) {
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                Recent Playlog
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Click any session entry to inspect full Tap/Hold/Slide/Touch/Break note judgements
+                Recent Plays
               </Typography>
             </Box>
             <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>

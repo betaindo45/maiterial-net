@@ -77,24 +77,12 @@ export function CirclePage({
           >
             <Box>
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.6 }}>
-                <Chip
-                  size="small"
-                  label={circle.circleClass}
-                  sx={{
-                    fontWeight: 800,
-                    background: 'linear-gradient(120deg, #0ea5e9, #6366f1, #ec4899)',
-                    color: '#fff',
-                  }}
-                />
                 <Typography variant="caption" className="mono-num" color="text.secondary" fontWeight={700}>
                   {circle.circleId} • {circle.memberCount}/{circle.maxMembers} Members
                 </Typography>
               </Stack>
               <Typography variant="h4" fontWeight={800}>
                 {circle.circleName}
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.4 }}>
-                {circle.greeting}
               </Typography>
               {(circle.tags && circle.tags.length > 0) || circle.resetInfo ? (
                 <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
@@ -106,19 +94,6 @@ export function CirclePage({
                       sx={{ height: 22, fontSize: '0.7rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerLow }}
                     />
                   ))}
-                  {circle.resetInfo && (
-                    <Chip
-                      size="small"
-                      label={circle.resetInfo}
-                      sx={{
-                        height: 22,
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
-                        bgcolor: 'rgba(244, 63, 94, 0.14)',
-                        color: '#f43f5e',
-                      }}
-                    />
-                  )}
                 </Stack>
               ) : null}
             </Box>

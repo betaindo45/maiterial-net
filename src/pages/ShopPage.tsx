@@ -72,10 +72,7 @@ export function ShopPage({ shop, onExchange }: ShopPageProps) {
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                maiMile Shop &amp; Exchange
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Redeem maiMile earned from weekly missions and arcade plays for Boost Tickets, Tour Members, Nameplates, and Frames
+                Shop &amp; Exchange
               </Typography>
             </Box>
 

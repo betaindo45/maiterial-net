@@ -286,21 +286,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                 <Typography variant="h5" fontWeight={800}>
                   Cabinet Picture Album
                 </Typography>
-                <Chip
-                  size="small"
-                  label={`${album.photos.length} ${album.photos.length === 1 ? 'Photo' : 'Photos'}`}
-                  className="mono-num"
-                  sx={{
-                    fontWeight: 800,
-                    bgcolor: theme.m3.primaryContainer,
-                    color: theme.m3.onPrimaryContainer,
-                  }}
-                />
               </Stack>
-              <Typography variant="body2" color="text.secondary">
-                View and download Memorial Photos uploaded from arcade cabinets (
-                <code>/maimai-mobile/playerData/photo/</code>) with automatic date &amp; song filenames
-              </Typography>
             </Box>
 
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

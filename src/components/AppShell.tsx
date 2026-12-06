@@ -225,9 +225,6 @@ export function AppShell({
                 <Typography variant="subtitle1" fontWeight={800} sx={{ lineHeight: 1.1 }}>
                   Maiterial Net
                 </Typography>
-                <Typography variant="caption" color="text.secondary" fontWeight={600}>
-                  Material You UI
-                </Typography>
               </Box>
             )}
           </Stack>
@@ -546,24 +543,6 @@ export function AppShell({
                 }}
               />
             )}
-
-            {/* Current Official maimai-mobile Route Indicator */}
-            <Tooltip title="Mirrors official maimaidx-eng.com route">
-              <Chip
-                size="small"
-                label={currentPath}
-                className="mono-num"
-                onClick={() => onChangeSection('options')}
-                sx={{
-                  display: { xs: 'none', xl: 'inline-flex' },
-                  borderRadius: 999,
-                  bgcolor: theme.m3.surfaceContainerHigh,
-                  color: theme.m3.onSurfaceVariant,
-                  fontSize: '0.72rem',
-                  fontWeight: 600,
-                }}
-              />
-            </Tooltip>
 
             <Box sx={{ flex: 1 }} />
 

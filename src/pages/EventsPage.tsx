@@ -129,9 +129,6 @@ export function EventsPage({ events, activeTab, onChangeTab }: EventsPageProps) 
                   }}
                 />
               </Stack>
-              <Typography variant="body2" color="text.secondary">
-                Mapped directly to the official NET portal’s Chiho maps, weekly maiMile missions, stamp cards, and official rankings
-              </Typography>
             </Box>
 
             <Button

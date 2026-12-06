@@ -109,10 +109,10 @@ export function RatingPage({ profile, rating, allSongs, onInspect }: RatingPageP
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                B50 Rating Analyzer
+                B50 Rating
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Official Best 15 (New Version) + Best 35 (Old Versions) rating breakdown
+                Best 15 (New Version) + Best 35 (Old Versions) rating breakdown
               </Typography>
             </Box>
             <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -177,10 +177,7 @@ export function RatingPage({ profile, rating, allSongs, onInspect }: RatingPageP
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.8 }}>
               <AutoAwesomeRoundedIcon fontSize="small" />
               <Typography variant="subtitle1" fontWeight={800}>
-                Smart Rating-Up Targets
-              </Typography>
-              <Typography variant="caption" sx={{ opacity: 0.85 }}>
-                Closest charts to a rank breakpoint above your B50 floor
+                Rating-Up Recommendations
               </Typography>
             </Stack>
             <Grid container spacing={1.5}>
@@ -263,9 +260,9 @@ export function RatingPage({ profile, rating, allSongs, onInspect }: RatingPageP
             },
           }}
         >
-          <Tab value="new" label={`Best 15 New (${rating.newSongs.length})`} />
-          <Tab value="old" label={`Best 35 Old (${rating.oldSongs.length})`} />
-          <Tab value="all" label={`All 50 (${rating.newSongs.length + rating.oldSongs.length})`} />
+          <Tab value="new" label={`Best 15 New`} />
+          <Tab value="old" label={`Best 35 Old`} />
+          <Tab value="all" label={`All 50`} />
         </Tabs>
       </Box>
 

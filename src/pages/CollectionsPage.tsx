@@ -61,10 +61,7 @@ export function CollectionsPage({ collections, onEquip }: CollectionsPageProps) 
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                Collections & Equip
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Browse and equip unlocked Titles, Icons, Nameplates, Frames, and Partners synced with <code>/maimai-mobile/collection/</code>
+                Collections
               </Typography>
             </Box>
             <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>

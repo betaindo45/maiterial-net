@@ -180,8 +180,7 @@ export function OverviewPage({
               >
                 <RatingPlate rating={profile.rating} size="large" />
                 <Typography variant="body2" color="text.secondary">
-                  Peak Rating:{' '}
-                  <strong className="mono-num">{profile.maxRating.toLocaleString()}</strong> • B15{' '}
+                  B15{' '}
                   <strong className="mono-num">{rating.newTotal.toLocaleString()}</strong> + B35{' '}
                   <strong className="mono-num">{rating.oldTotal.toLocaleString()}</strong>
                 </Typography>
