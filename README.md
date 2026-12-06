@@ -5,8 +5,6 @@
 ## Unofficial Fan Project Notice 
 **Maiterial Net** is an independent, unofficial UI wrapper and is **not affiliated with, endorsed by, or associated with SEGA / SEGA FAVE CORPORATION**. Using third-party wrappers in Live Mode may violate upstream Terms of Service and carries a risk of account restriction or suspension. Use Live Mode at your own discretion — or explore every view safely offline in **Demo Sandbox** mode.
 
----
-
 ## Features
 
 - **Overview Dashboard**: Player profile summary, rating tier plate, peak rating, current-version vs. all-version play counts, clear & medal milestones (SSS+, SSS, AP+, AP, FC+, FC, FDX+, FDX), and recent plays.
@@ -24,8 +22,6 @@
 - **Cabinet Options & Favorite Songs**: Manage cabinet game options, Favorite Songs, player name, friend registration skip setting, startup caution toggle, and route proxy inspector.
 - **Mobile-First Material You UI**: Dynamic seed palettes (*Prism Sky*, *Master Violet*, *Coral*, *Emerald*, *Amber*), Dark/Light mode, responsive phone layout, and a top-bar Search popup button on compact screens.
 
----
-
 ## What's Currently Not Working/Incomplete (That I Discovered, There Might Be More Unidentified Bugs)
 
 - **Event and Chiho Area Details**: Currently can't show the progress correctly while on Live Mode.
@@ -33,15 +29,11 @@
 - **Account Management**: Basically anything from friend management (unfriend, rivals, favorite) and circle member is not available right now.
 - **Circle**: Circle challange song is now showing the progress and current song correctly.
 
----
-
 ## Data Sources & Attribution
 
 - **Song & Chart Metadata**: Obtained from the [**Zetaraku Arcade Songs Database**](https://arcade-songs.zetaraku.dev/maimai/) (`dp4p6x0xfi5o9.cloudfront.net/maimai/data.json`), providing internal chart constants, artists, BPM, release versions, note counts, note designers, region flags, and cover jackets.
 - **Chiho & Event Milestone Database**: Enriched from the [**Gamerch Wiki**](https://gamerch.com/maimai/533627) (cached locally under `server/.cache/`).
 - **Live Player Data**: Synced on demand exclusively when signed in via your local BFF session to the official International or Japan NET mobile portal.
-
----
 
 ## Security & Safe Wrapper Protections
 
@@ -50,8 +42,6 @@
 - **Session & Credential Hygiene**: Server-issued 48-hex `HttpOnly` session IDs, session rotation on login/cookie sync, atomic `authEpoch` + `AbortController` logout fencing, in-memory-only credentials (never written to disk), and SPA state/dialog credential clearing on logout or close.
 - **Hardened Outbound Proxy**: HTTPS-only non-loopback custom origins with DNS private-IP blocking, RFC 6265 cookie jar scoping, manual redirect allowlist validation, raster-image MIME allowlist + `sandbox` CSP on `/api/asset`, timeouts, and response size caps.
 - **Polite Wrapper Behavior**: Serialized per-session request queue with human pacing, on-demand tab loading, and 5-minute local page caching (no background scraping).
-
----
 
 ## Getting Started
 
