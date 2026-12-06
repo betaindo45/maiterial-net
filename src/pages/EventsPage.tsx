@@ -8,6 +8,7 @@ import {
   Chip,
   Grid2 as Grid,
   LinearProgress,
+  Link,
   MenuItem,
   Select,
   Skeleton,
@@ -32,6 +33,7 @@ import EmojiEventsRoundedIcon from '@mui/icons-material/EmojiEventsRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import AutoStoriesRoundedIcon from '@mui/icons-material/AutoStoriesRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import type { ChihoWikiEntry, ChihoWikiVersion, EventMapItem, EventsData } from '../types/maimai';
 import { EVENTS_SUBTAB_PATH, getUpstreamUrl, type EventsSubTab } from '../router/maimaiRoutes';
 import { EventDetailSheet } from '../components/EventDetailSheet';
@@ -118,16 +120,6 @@ export function EventsPage({ events, activeTab, onChangeTab }: EventsPageProps) 
                 <Typography variant="h5" fontWeight={800}>
                   Events, Maps, Missions & Rankings
                 </Typography>
-                <Chip
-                  size="small"
-                  label={`${events.maiMiles.toLocaleString()} maiMile`}
-                  className="mono-num"
-                  sx={{
-                    fontWeight: 800,
-                    bgcolor: theme.m3.primaryContainer,
-                    color: theme.m3.onPrimaryContainer,
-                  }}
-                />
               </Stack>
             </Box>
 
@@ -144,7 +136,44 @@ export function EventsPage({ events, activeTab, onChangeTab }: EventsPageProps) 
             </Button>
           </Stack>
 
-          <Box sx={{ mt: 2.2, maxWidth: '100%' }}>
+          {/* Data Source Attribution */}
+          <Box
+            sx={{
+              mt: 1.8,
+              px: 1.6,
+              py: 1.1,
+              borderRadius: 3,
+              bgcolor: theme.m3.surfaceContainerLow,
+              border: `1px solid ${theme.m3.outlineVariant}55`,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 1,
+            }}
+          >
+            <InfoOutlinedIcon
+              fontSize="small"
+              color="primary"
+              sx={{ mt: 0.15, flexShrink: 0 }}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>
+              <strong>Event &amp; Chiho Data Sources:</strong> Area milestone distances, unlock
+              rewards, release versions, and schedules are enriched from the{' '}
+              <Link
+                href="https://gamerch.com/maimai/533627"
+                target="_blank"
+                rel="noopener noreferrer"
+                underline="hover"
+                sx={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 0.3 }}
+              >
+                Gamerch Wiki
+                <OpenInNewRoundedIcon sx={{ fontSize: 12 }} />
+              </Link>
+              . Live area progress, weekly missions, stamp cards, and rankings are synced from your
+              connected NET session (or local Demo Sandbox).
+            </Typography>
+          </Box>
+
+          <Box sx={{ mt: 2, maxWidth: '100%' }}>
             <Tabs
               value={activeTab}
               onChange={(_, v) => onChangeTab(v as EventsSubTab)}
