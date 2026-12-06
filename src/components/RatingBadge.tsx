@@ -1,0 +1,288 @@
+import { useEffect, useState } from 'react';
+import { Box, Chip, Stack, Typography, useTheme } from '@mui/material';
+import type { ChartType, ClearRank, Difficulty, FcStatus, FsStatus } from '../types/maimai';
+import {
+  DIFFICULTY_META,
+  getFcStyle,
+  getFsStyle,
+  getRankStyle,
+  getRatingTier,
+} from '../utils/rating';
+
+export function RatingPlate({
+  rating,
+  size = 'medium',
+}: {
+  rating: number;
+  size?: 'small' | 'medium' | 'large';
+}) {
+  const tier = getRatingTier(rating);
+  const padding =
+    size === 'large'
+      ? { px: 2.2, py: 0.9 }
+      : size === 'small'
+        ? { px: 1.1, py: 0.25 }
+        : { px: 1.6, py: 0.5 };
+  const fontSize = size === 'large' ? '1.65rem' : size === 'small' ? '0.82rem' : '1.08rem';
+
+  return (
+    <Box
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 1,
+        borderRadius: 999,
+        background: tier.gradient,
+        border: `1.5px solid ${tier.border}`,
+        color: tier.textColor,
+        boxShadow: '0 2px 10px rgba(0,0,0,0.12)',
+        ...padding,
+      }}
+    >
+      <Typography
+        component="span"
+        sx={{
+          fontSize: size === 'large' ? '0.72rem' : '0.62rem',
+          fontWeight: 800,
+          letterSpacing: '0.08em',
+          textTransform: 'uppercase',
+          opacity: 0.85,
+        }}
+      >
+        DX RT
+      </Typography>
+      <Typography
+        component="span"
+        className="mono-num"
+        sx={{
+          fontSize,
+          fontWeight: 800,
+          lineHeight: 1.1,
+        }}
+      >
+        {rating.toLocaleString()}
+      </Typography>
+    </Box>
+  );
+}
+
+export function DifficultyPill({
+  difficulty,
+  level,
+}: {
+  difficulty: Difficulty;
+  level?: string;
+}) {
+  const theme = useTheme();
+  const meta = DIFFICULTY_META[difficulty];
+  return (
+    <Box
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 0.6,
+        px: 1.1,
+        py: 0.3,
+        borderRadius: 999,
+        bgcolor: theme.palette.mode === 'dark' ? meta.darkBg : meta.bg,
+        border: `1px solid ${meta.color}55`,
+        color: meta.color,
+      }}
+    >
+      <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.04em' }}>
+        {meta.short}
+      </Typography>
+      {level && (
+        <Typography className="mono-num" sx={{ fontSize: '0.74rem', fontWeight: 800 }}>
+          {level}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+export function ChartTypeBadge({ chartType }: { chartType: ChartType }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        px: 0.85,
+        py: 0.2,
+        borderRadius: 999,
+        fontSize: '0.65rem',
+        fontWeight: 800,
+        letterSpacing: '0.06em',
+        color: '#fff',
+        background:
+          chartType === 'DX'
+            ? 'linear-gradient(110deg, #f43f5e 0%, #f59e0b 50%, #0ea5e9 100%)'
+            : '#0284c7',
+      }}
+    >
+      {chartType}
+    </Box>
+  );
+}
+
+export function ScoreBadges({
+  rank,
+  fc,
+  fs,
+  dxStars,
+}: {
+  rank: ClearRank;
+  fc?: FcStatus;
+  fs?: FsStatus;
+  dxStars?: number;
+}) {
+  const rankStyle = getRankStyle(rank);
+  const fcStyle = fc ? getFcStyle(fc) : null;
+  const fsStyle = fs ? getFsStyle(fs) : null;
+
+  return (
+    <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap>
+      <Box
+        sx={{
+          px: 0.95,
+          py: 0.22,
+          borderRadius: 999,
+          background: rankStyle.bg,
+          color: rankStyle.color,
+          fontSize: '0.7rem',
+          fontWeight: 800,
+          letterSpacing: '0.02em',
+        }}
+      >
+        {rank}
+      </Box>
+      {fcStyle && fc && (
+        <Box
+          sx={{
+            px: 0.85,
+            py: 0.22,
+            borderRadius: 999,
+            background: fcStyle.bg,
+            color: fcStyle.color,
+            fontSize: '0.68rem',
+            fontWeight: 800,
+          }}
+        >
+          {fc}
+        </Box>
+      )}
+      {fsStyle && fs && (
+        <Box
+          sx={{
+            px: 0.85,
+            py: 0.22,
+            borderRadius: 999,
+            background: fsStyle.bg,
+            color: fsStyle.color,
+            fontSize: '0.68rem',
+            fontWeight: 800,
+          }}
+        >
+          {fs}
+        </Box>
+      )}
+      {typeof dxStars === 'number' && dxStars > 0 && (
+        <Chip
+          size="small"
+          label={`✦${dxStars}`}
+          sx={{
+            height: 20,
+            fontSize: '0.68rem',
+            fontWeight: 700,
+            bgcolor: dxStars >= 5 ? 'rgba(245, 158, 11, 0.2)' : 'rgba(56, 189, 248, 0.16)',
+            color: dxStars >= 5 ? '#f59e0b' : '#0284c7',
+            '& .MuiChip-label': { px: 0.8 },
+          }}
+        />
+      )}
+    </Stack>
+  );
+}
+
+export function SongArtThumb({
+  title,
+  difficulty,
+  jacketUrl,
+  size = 52,
+}: {
+  title: string;
+  difficulty: Difficulty;
+  jacketUrl?: string;
+  size?: number;
+}) {
+  const meta = DIFFICULTY_META[difficulty];
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [jacketUrl]);
+
+  // Deterministic visual hue from song title for graceful fallback if offline/missing
+  let hash = 0;
+  for (let i = 0; i < title.length; i++) {
+    hash = title.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const hueA = Math.abs(hash) % 360;
+  const hueB = (hueA + 48) % 360;
+
+  if (jacketUrl && !imgFailed) {
+    return (
+      <Box
+        component="img"
+        src={jacketUrl}
+        alt={title}
+        loading="lazy"
+        onError={() => setImgFailed(true)}
+        sx={{
+          width: size,
+          height: size,
+          borderRadius: 3,
+          objectFit: 'cover',
+          flexShrink: 0,
+          border: `2px solid ${meta.color}`,
+          bgcolor: 'action.hover',
+          boxShadow: '0 2px 8px rgba(0,0,0,0.18)',
+        }}
+      />
+    );
+  }
+
+  return (
+    <Box
+      sx={{
+        width: size,
+        height: size,
+        borderRadius: 3,
+        flexShrink: 0,
+        background: `linear-gradient(135deg, hsl(${hueA}, 72%, 46%), hsl(${hueB}, 76%, 36%))`,
+        border: `2px solid ${meta.color}`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        color: '#ffffff',
+        fontWeight: 800,
+        fontSize: size * 0.36,
+        letterSpacing: '-0.03em',
+        position: 'relative',
+        overflow: 'hidden',
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28)',
+      }}
+    >
+      <Box
+        sx={{
+          position: 'absolute',
+          inset: 0,
+          background:
+            'radial-gradient(circle at 25% 20%, rgba(255,255,255,0.32), transparent 60%)',
+        }}
+      />
+      <span style={{ position: 'relative' }}>{title.slice(0, 2).toUpperCase()}</span>
+    </Box>
+  );
+}

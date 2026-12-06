@@ -1,0 +1,772 @@
+import { useState, type ReactNode } from 'react';
+import {
+  AppBar,
+  Badge,
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogContent,
+  Divider,
+  Drawer,
+  IconButton,
+  InputAdornment,
+  Paper,
+  Stack,
+  TextField,
+  Toolbar,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import DashboardRoundedIcon from '@mui/icons-material/DashboardRounded';
+import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
+import LibraryMusicRoundedIcon from '@mui/icons-material/LibraryMusicRounded';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
+import ExploreRoundedIcon from '@mui/icons-material/ExploreRounded';
+import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import GroupRoundedIcon from '@mui/icons-material/GroupRounded';
+import WorkspacePremiumRoundedIcon from '@mui/icons-material/WorkspacePremiumRounded';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
+import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
+import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
+import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import CloudDoneRoundedIcon from '@mui/icons-material/CloudDoneRounded';
+import CloudOffRoundedIcon from '@mui/icons-material/CloudOffRounded';
+import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
+import type { NavSection } from '../router/maimaiRoutes';
+import type { ServerId } from '../types/maimai';
+
+export type { NavSection };
+
+const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: ReactNode; mobileQuick?: boolean }> = [
+  { id: 'overview', label: 'Overview', icon: <DashboardRoundedIcon />, mobileQuick: true },
+  { id: 'rating', label: 'B50 Rating', icon: <TrendingUpRoundedIcon />, mobileQuick: true },
+  { id: 'songs', label: 'Songs', icon: <LibraryMusicRoundedIcon />, mobileQuick: true },
+  { id: 'records', label: 'Recent', icon: <HistoryRoundedIcon /> },
+  { id: 'album', label: 'Album', icon: <PhotoLibraryRoundedIcon /> },
+  { id: 'events', label: 'Events', icon: <ExploreRoundedIcon />, mobileQuick: true },
+  { id: 'shop', label: 'Shop', icon: <StorefrontRoundedIcon /> },
+  { id: 'circle', label: 'Circle', icon: <GroupsRoundedIcon />, mobileQuick: true },
+  { id: 'friends', label: 'Friends', icon: <GroupRoundedIcon /> },
+  { id: 'collections', label: 'Collection', icon: <WorkspacePremiumRoundedIcon /> },
+  { id: 'options', label: 'Options', icon: <TuneRoundedIcon /> },
+];
+
+interface AppShellProps {
+  section: NavSection;
+  currentPath: string;
+  onChangeSection: (section: NavSection) => void;
+  globalSearch: string;
+  onGlobalSearchChange: (q: string) => void;
+  isLive: boolean;
+  activeServerId: ServerId;
+  autoSwitch: boolean;
+  playerName: string;
+  mode: 'light' | 'dark';
+  onToggleMode: () => void;
+  onOpenThemeDrawer: () => void;
+  onOpenConnect: () => void;
+  onOpenServerSwitcher: () => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+  children: ReactNode;
+}
+
+export function AppShell({
+  section,
+  currentPath,
+  onChangeSection,
+  globalSearch,
+  onGlobalSearchChange,
+  isLive,
+  activeServerId,
+  autoSwitch,
+  playerName,
+  mode,
+  onToggleMode,
+  onOpenThemeDrawer,
+  onOpenConnect,
+  onOpenServerSwitcher,
+  onRefresh,
+  refreshing,
+  children,
+}: AppShellProps) {
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('lg'));
+  const isTabletUp = useMediaQuery(theme.breakpoints.up('md'));
+  const isSmallPhone = useMediaQuery(theme.breakpoints.down('sm'));
+  const showInlineSearch = isTabletUp;
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchPopupOpen, setSearchPopupOpen] = useState(false);
+
+  const railWidth = isDesktop ? 236 : isTabletUp ? 88 : 0;
+  const QUICK_SEARCH_CHIPS = ['14+', '14', '13+', 'Re:MASTER', 'DX'];
+
+  const handleSearchChange = (value: string) => {
+    onGlobalSearchChange(value);
+    if (value.trim() && section !== 'songs') {
+      onChangeSection('songs');
+    }
+  };
+
+  const renderNavList = (expanded: boolean, onSelect?: () => void) => (
+    <Stack spacing={0.55} sx={{ flex: 1, overflowY: 'auto', pr: 0.3 }}>
+      {NAV_ITEMS.map((item) => {
+        const active = section === item.id;
+        return (
+          <Tooltip key={item.id} title={expanded ? '' : item.label} placement="right">
+            <Box
+              component="button"
+              type="button"
+              onClick={() => {
+                onChangeSection(item.id);
+                onSelect?.();
+              }}
+              sx={{
+                appearance: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                fontFamily: 'inherit',
+                display: 'flex',
+                flexDirection: expanded ? 'row' : 'column',
+                alignItems: 'center',
+                justifyContent: expanded ? 'flex-start' : 'center',
+                gap: expanded ? 1.5 : 0.3,
+                px: expanded ? 2 : 0.5,
+                py: expanded ? 1.05 : 0.7,
+                borderRadius: 999,
+                bgcolor: active ? theme.m3.secondaryContainer : 'transparent',
+                color: active ? theme.m3.onSecondaryContainer : theme.m3.onSurfaceVariant,
+                fontWeight: active ? 700 : 600,
+                transition: 'background-color 150ms ease, color 150ms ease',
+                '&:hover': {
+                  bgcolor: active ? theme.m3.secondaryContainer : `${theme.m3.onSurface}0d`,
+                },
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center' }}>{item.icon}</Box>
+              <Typography
+                sx={{
+                  fontSize: expanded ? '0.86rem' : '0.64rem',
+                  fontWeight: active ? 700 : 600,
+                  lineHeight: 1.1,
+                }}
+              >
+                {item.label}
+              </Typography>
+            </Box>
+          </Tooltip>
+        );
+      })}
+    </Stack>
+  );
+
+  return (
+    <Box
+      sx={{
+        display: 'flex',
+        minHeight: '100vh',
+        bgcolor: theme.m3.surface,
+        color: theme.m3.onSurface,
+      }}
+    >
+      {/* Material 3 Navigation Rail (Tablet) / Navigation Drawer (Desktop) */}
+      {isTabletUp && (
+        <Box
+          component="nav"
+          aria-label="Primary navigation"
+          sx={{
+            width: railWidth,
+            flexShrink: 0,
+            position: 'fixed',
+            top: 0,
+            bottom: 0,
+            left: 0,
+            zIndex: 1200,
+            bgcolor: theme.m3.surfaceContainerLow,
+            borderRight: `1px solid ${theme.m3.outlineVariant}55`,
+            display: 'flex',
+            flexDirection: 'column',
+            px: isDesktop ? 1.5 : 1,
+            py: 2,
+          }}
+        >
+          {/* Brand Logo */}
+          <Stack
+            direction="row"
+            spacing={1.2}
+            alignItems="center"
+            justifyContent={isDesktop ? 'flex-start' : 'center'}
+            sx={{ px: isDesktop ? 1.5 : 0, mb: 2.2 }}
+          >
+            <Box
+              component="img"
+              src="/derakuma.png"
+              alt="Derakkuma Maiterial Net logo"
+              sx={{
+                width: 42,
+                height: 42,
+                borderRadius: '50%',
+                objectFit: 'contain',
+                filter: 'drop-shadow(0 2px 6px rgba(14, 165, 233, 0.28))',
+                flexShrink: 0,
+              }}
+            />
+            {isDesktop && (
+              <Box>
+                <Typography variant="subtitle1" fontWeight={800} sx={{ lineHeight: 1.1 }}>
+                  Maiterial Net
+                </Typography>
+                <Typography variant="caption" color="text.secondary" fontWeight={600}>
+                  Material You UI
+                </Typography>
+              </Box>
+            )}
+          </Stack>
+
+          {renderNavList(isDesktop)}
+
+          {/* Bottom Connect Card */}
+          <Box sx={{ mt: 1.5 }}>
+            {isDesktop ? (
+              <Box
+                sx={{
+                  p: 1.6,
+                  borderRadius: 4,
+                  bgcolor: theme.m3.surfaceContainerHigh,
+                  border: `1px solid ${theme.m3.outlineVariant}55`,
+                }}
+              >
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+                  {isLive ? (
+                    <CloudDoneRoundedIcon fontSize="small" color="success" />
+                  ) : (
+                    <CloudOffRoundedIcon fontSize="small" color="action" />
+                  )}
+                  <Typography variant="caption" fontWeight={700} noWrap>
+                    {isLive ? `Live: ${playerName}` : 'Demo Sandbox'}
+                  </Typography>
+                </Stack>
+                <Button
+                  fullWidth
+                  size="small"
+                  variant={isLive ? 'outlined' : 'contained'}
+                  onClick={onOpenConnect}
+                >
+                  {isLive ? 'Account Settings' : 'Connect SEGA ID'}
+                </Button>
+              </Box>
+            ) : (
+              <Tooltip title={isLive ? 'Connected Live' : 'Connect to maimaidx-eng.com'} placement="right">
+                <IconButton
+                  onClick={onOpenConnect}
+                  sx={{
+                    mx: 'auto',
+                    display: 'flex',
+                    bgcolor: isLive ? 'success.main' : theme.m3.primaryContainer,
+                    color: isLive ? '#fff' : theme.m3.onPrimaryContainer,
+                  }}
+                >
+                  {isLive ? <CloudDoneRoundedIcon /> : <CloudOffRoundedIcon />}
+                </IconButton>
+              </Tooltip>
+            )}
+          </Box>
+        </Box>
+      )}
+
+      {/* Mobile Full Navigation Drawer */}
+      <Drawer
+        anchor="left"
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        PaperProps={{
+          sx: {
+            width: { xs: 'min(290px, 84vw)', sm: 280 },
+            bgcolor: theme.m3.surfaceContainerLow,
+            p: 2,
+            display: 'flex',
+            flexDirection: 'column',
+          },
+        }}
+      >
+        <Stack direction="row" spacing={1.2} alignItems="center" justifyContent="space-between" sx={{ px: 1, mb: 1.5 }}>
+          <Stack direction="row" spacing={1.2} alignItems="center">
+            <Box
+              component="img"
+              src="/derakuma.png"
+              alt="Derakkuma Maiterial Net logo"
+              sx={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'contain' }}
+            />
+            <Box>
+              <Typography variant="subtitle1" fontWeight={800} sx={{ lineHeight: 1.1 }}>
+                Maiterial Net
+              </Typography>
+              <Typography variant="caption" color="text.secondary" fontWeight={600}>
+                Material You UI
+              </Typography>
+            </Box>
+          </Stack>
+          <IconButton size="small" onClick={() => setMobileMenuOpen(false)} aria-label="Close menu">
+            <CloseRoundedIcon fontSize="small" />
+          </IconButton>
+        </Stack>
+
+        {renderNavList(true, () => setMobileMenuOpen(false))}
+
+        <Divider sx={{ my: 1.5 }} />
+        <Stack spacing={1}>
+          <Button
+            fullWidth
+            size="small"
+            variant="outlined"
+            startIcon={<PaletteRoundedIcon fontSize="small" />}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenThemeDrawer();
+            }}
+          >
+            Theme Colors
+          </Button>
+          <Button
+            fullWidth
+            size="small"
+            variant={isLive ? 'outlined' : 'contained'}
+            startIcon={isLive ? <CloudDoneRoundedIcon fontSize="small" /> : <CloudOffRoundedIcon fontSize="small" />}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenConnect();
+            }}
+          >
+            {isLive ? `Account: ${playerName}` : 'Connect SEGA ID'}
+          </Button>
+        </Stack>
+      </Drawer>
+
+      {/* Mobile / Narrow-Screen Search Popup Dialog */}
+      <Dialog
+        open={searchPopupOpen}
+        onClose={() => setSearchPopupOpen(false)}
+        fullWidth
+        maxWidth="sm"
+        sx={{
+          '& .MuiDialog-container': {
+            alignItems: 'flex-start',
+            pt: { xs: 2, sm: 6 },
+          },
+        }}
+        PaperProps={{
+          sx: {
+            m: { xs: 1.5, sm: 3 },
+            width: { xs: 'calc(100% - 24px)', sm: '100%' },
+            borderRadius: 5,
+            bgcolor: theme.m3.surfaceContainerHigh,
+          },
+        }}
+      >
+        <DialogContent sx={{ p: { xs: 1.75, sm: 2.25 } }}>
+          <Stack spacing={1.5}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between">
+              <Typography variant="subtitle2" fontWeight={800}>
+                Search Songs &amp; Charts
+              </Typography>
+              <IconButton
+                size="small"
+                onClick={() => setSearchPopupOpen(false)}
+                aria-label="Close search popup"
+              >
+                <CloseRoundedIcon fontSize="small" />
+              </IconButton>
+            </Stack>
+
+            <Box
+              component="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (globalSearch.trim() && section !== 'songs') {
+                  onChangeSection('songs');
+                }
+                setSearchPopupOpen(false);
+              }}
+            >
+              <TextField
+                autoFocus
+                fullWidth
+                size="small"
+                value={globalSearch}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                placeholder="Search songs, artists, BPM, levels…"
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    borderRadius: 999,
+                    bgcolor: theme.m3.surfaceContainerLowest,
+                  },
+                }}
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchRoundedIcon fontSize="small" color="action" />
+                      </InputAdornment>
+                    ),
+                    endAdornment: globalSearch ? (
+                      <InputAdornment position="end">
+                        <IconButton
+                          size="small"
+                          edge="end"
+                          aria-label="Clear search"
+                          onClick={() => onGlobalSearchChange('')}
+                        >
+                          <CloseRoundedIcon fontSize="small" />
+                        </IconButton>
+                      </InputAdornment>
+                    ) : undefined,
+                  },
+                }}
+              />
+            </Box>
+
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap alignItems="center">
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                Quick:
+              </Typography>
+              {QUICK_SEARCH_CHIPS.map((q) => (
+                <Chip
+                  key={q}
+                  size="small"
+                  label={q}
+                  onClick={() => {
+                    handleSearchChange(q);
+                    setSearchPopupOpen(false);
+                  }}
+                  sx={{
+                    borderRadius: 999,
+                    fontWeight: 700,
+                    bgcolor: theme.m3.secondaryContainer,
+                    color: theme.m3.onSecondaryContainer,
+                  }}
+                />
+              ))}
+            </Stack>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      {/* Main Content Area */}
+      <Box
+        sx={{
+          flex: 1,
+          ml: `${railWidth}px`,
+          minWidth: 0,
+          maxWidth: '100%',
+          overflowX: 'clip',
+          display: 'flex',
+          flexDirection: 'column',
+          pb: { xs: 11, md: 4 },
+        }}
+      >
+        {/* Material 3 Top App Bar */}
+        <AppBar
+          position="sticky"
+          color="transparent"
+          elevation={0}
+          sx={{
+            bgcolor: `${theme.m3.surface}e6`,
+            backdropFilter: 'blur(12px)',
+            borderBottom: `1px solid ${theme.m3.outlineVariant}44`,
+          }}
+        >
+          <Toolbar
+            sx={{
+              gap: { xs: 0.5, sm: 1, md: 1.2 },
+              minHeight: { xs: 56, sm: 64, md: 70 },
+              px: { xs: 1, sm: 2, md: 3 },
+            }}
+          >
+            {!isTabletUp && (
+              <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                <IconButton
+                  size={isSmallPhone ? 'small' : 'medium'}
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label="Open menu"
+                >
+                  <MenuRoundedIcon />
+                </IconButton>
+                <Box
+                  component="img"
+                  src="/derakuma.png"
+                  alt="Maiterial Net"
+                  onClick={() => onChangeSection('overview')}
+                  sx={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: '50%',
+                    objectFit: 'contain',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                />
+              </Stack>
+            )}
+
+            {/* Inline Pill Search Bar on md+ screens; hidden on narrow/phone screens in favor of popup button */}
+            {showInlineSearch && (
+              <TextField
+                size="small"
+                value={globalSearch}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                placeholder="Search songs, artists, BPM, levels…"
+                sx={{
+                  flex: 1,
+                  maxWidth: 440,
+                  '& .MuiOutlinedInput-root': {
+                    borderRadius: 999,
+                    bgcolor: theme.m3.surfaceContainerHigh,
+                    '& fieldset': { borderColor: 'transparent' },
+                    '&:hover fieldset': { borderColor: theme.m3.outlineVariant },
+                    '&.Mui-focused fieldset': { borderColor: theme.palette.primary.main },
+                  },
+                }}
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchRoundedIcon fontSize="small" color="action" />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+              />
+            )}
+
+            {/* Current Official maimai-mobile Route Indicator */}
+            <Tooltip title="Mirrors official maimaidx-eng.com route">
+              <Chip
+                size="small"
+                label={currentPath}
+                className="mono-num"
+                onClick={() => onChangeSection('options')}
+                sx={{
+                  display: { xs: 'none', xl: 'inline-flex' },
+                  borderRadius: 999,
+                  bgcolor: theme.m3.surfaceContainerHigh,
+                  color: theme.m3.onSurfaceVariant,
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
+                }}
+              />
+            </Tooltip>
+
+            <Box sx={{ flex: 1 }} />
+
+            {/* Status & Utility Actions */}
+            <Stack
+              direction="row"
+              spacing={{ xs: 0.4, sm: 0.75 }}
+              alignItems="center"
+              sx={{ flexShrink: 0 }}
+            >
+              {!showInlineSearch && (
+                <Tooltip title="Search songs, artists, BPM, levels">
+                  <IconButton
+                    size={isSmallPhone ? 'small' : 'medium'}
+                    onClick={() => setSearchPopupOpen(true)}
+                    aria-label="Open search"
+                    sx={{
+                      bgcolor: globalSearch.trim()
+                        ? theme.m3.primaryContainer
+                        : theme.m3.surfaceContainerHigh,
+                      color: globalSearch.trim()
+                        ? theme.m3.onPrimaryContainer
+                        : theme.m3.onSurfaceVariant,
+                    }}
+                  >
+                    <Badge color="primary" variant="dot" invisible={!globalSearch.trim()}>
+                      <SearchRoundedIcon fontSize="small" />
+                    </Badge>
+                  </IconButton>
+                </Tooltip>
+              )}
+
+              <Tooltip title={`Switch server (Auto-Switch: ${autoSwitch ? 'ON' : 'OFF'})`}>
+                <Chip
+                  onClick={onOpenServerSwitcher}
+                  icon={<DnsRoundedIcon sx={{ fontSize: 15 }} />}
+                  label={
+                    isSmallPhone
+                      ? activeServerId.toUpperCase()
+                      : `${activeServerId.toUpperCase()}${autoSwitch ? ' • Auto' : ''}`
+                  }
+                  size="small"
+                  sx={{
+                    borderRadius: 999,
+                    fontWeight: 700,
+                    px: { xs: 0.25, sm: 0.5 },
+                    height: { xs: 28, sm: 30 },
+                    fontSize: { xs: '0.72rem', sm: '0.78rem' },
+                    bgcolor: theme.m3.secondaryContainer,
+                    color: theme.m3.onSecondaryContainer,
+                  }}
+                />
+              </Tooltip>
+
+              <Chip
+                onClick={onOpenConnect}
+                icon={
+                  isLive ? (
+                    <CloudDoneRoundedIcon sx={{ fontSize: 15 }} />
+                  ) : (
+                    <CloudOffRoundedIcon sx={{ fontSize: 15 }} />
+                  )
+                }
+                label={isSmallPhone ? (isLive ? 'Live' : 'Demo') : isLive ? 'Live NET' : 'Demo Mode'}
+                size="small"
+                sx={{
+                  borderRadius: 999,
+                  fontWeight: 700,
+                  px: { xs: 0.25, sm: 0.6 },
+                  height: { xs: 28, sm: 30 },
+                  fontSize: { xs: '0.72rem', sm: '0.78rem' },
+                  bgcolor: isLive ? 'rgba(22, 163, 74, 0.16)' : theme.m3.tertiaryContainer,
+                  color: isLive ? 'success.main' : theme.m3.onTertiaryContainer,
+                }}
+              />
+
+              <Tooltip title="Sync / Refresh data">
+                <IconButton
+                  size={isSmallPhone ? 'small' : 'medium'}
+                  onClick={onRefresh}
+                  disabled={refreshing}
+                  aria-label="Refresh data"
+                >
+                  <RefreshRoundedIcon
+                    fontSize={isSmallPhone ? 'small' : 'medium'}
+                    sx={{
+                      animation: refreshing ? 'spin 1s linear infinite' : 'none',
+                      '@keyframes spin': {
+                        from: { transform: 'rotate(0deg)' },
+                        to: { transform: 'rotate(360deg)' },
+                      },
+                    }}
+                  />
+                </IconButton>
+              </Tooltip>
+
+              <Tooltip title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+                <IconButton
+                  size={isSmallPhone ? 'small' : 'medium'}
+                  onClick={onToggleMode}
+                  aria-label="Toggle dark mode"
+                >
+                  {mode === 'dark' ? (
+                    <LightModeRoundedIcon fontSize={isSmallPhone ? 'small' : 'medium'} />
+                  ) : (
+                    <DarkModeRoundedIcon fontSize={isSmallPhone ? 'small' : 'medium'} />
+                  )}
+                </IconButton>
+              </Tooltip>
+
+              <Tooltip title="Material You dynamic colors">
+                <IconButton
+                  onClick={onOpenThemeDrawer}
+                  aria-label="Customize theme"
+                  sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+                >
+                  <PaletteRoundedIcon />
+                </IconButton>
+              </Tooltip>
+            </Stack>
+          </Toolbar>
+        </AppBar>
+
+        {/* Page Container */}
+        <Box
+          component="main"
+          sx={{
+            flex: 1,
+            width: '100%',
+            maxWidth: 1380,
+            mx: 'auto',
+            px: { xs: 1.5, sm: 2.5, md: 3, lg: 4 },
+            py: { xs: 1.75, sm: 2.5, md: 3.5 },
+          }}
+        >
+          {children}
+        </Box>
+      </Box>
+
+      {/* Mobile Material 3 Bottom Navigation Bar */}
+      {!isTabletUp && (
+        <Paper
+          component="nav"
+          aria-label="Mobile navigation"
+          sx={{
+            position: 'fixed',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            zIndex: 1200,
+            bgcolor: theme.m3.surfaceContainer,
+            borderTop: `1px solid ${theme.m3.outlineVariant}66`,
+            px: { xs: 0.5, sm: 1 },
+            pt: 0.75,
+            pb: 'max(8px, env(safe-area-inset-bottom))',
+          }}
+        >
+          <Stack direction="row" justifyContent="space-around" alignItems="center">
+            {NAV_ITEMS.filter((i) => i.mobileQuick).map((item) => {
+              const active = section === item.id;
+              return (
+                <Box
+                  key={item.id}
+                  component="button"
+                  type="button"
+                  onClick={() => onChangeSection(item.id)}
+                  sx={{
+                    appearance: 'none',
+                    border: 'none',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 0.25,
+                    color: active ? theme.m3.onSurface : theme.m3.onSurfaceVariant,
+                    flex: 1,
+                    minWidth: 0,
+                    px: 0.25,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      px: { xs: 1.15, sm: 1.6 },
+                      py: 0.35,
+                      borderRadius: 999,
+                      bgcolor: active ? theme.m3.secondaryContainer : 'transparent',
+                      color: active ? theme.m3.onSecondaryContainer : 'inherit',
+                      display: 'flex',
+                      alignItems: 'center',
+                    }}
+                  >
+                    {item.icon}
+                  </Box>
+                  <Typography sx={{ fontSize: '0.65rem', fontWeight: active ? 700 : 500 }} noWrap>
+                    {item.label}
+                  </Typography>
+                </Box>
+              );
+            })}
+          </Stack>
+        </Paper>
+      )}
+    </Box>
+  );
+}

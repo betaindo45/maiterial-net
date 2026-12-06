@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.env.*
+server/.cache/
+.agents/
+skills-lock.json
+*.log
+npm-debug.log*
+
+# Android / Gradle build outputs & signing secrets
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

@@ -1,0 +1,517 @@
+import { useMemo, useState } from 'react';
+import {
+  Box,
+  Card,
+  CardContent,
+  Chip,
+  FormControl,
+  Grid2 as Grid,
+  IconButton,
+  InputLabel,
+  Link,
+  MenuItem,
+  Select,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+  useTheme,
+} from '@mui/material';
+import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
+import ViewListRoundedIcon from '@mui/icons-material/ViewListRounded';
+import ClearRoundedIcon from '@mui/icons-material/ClearRounded';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import type { Difficulty, SongScore } from '../types/maimai';
+import {
+  ChartTypeBadge,
+  DifficultyPill,
+  ScoreBadges,
+  SongArtThumb,
+} from '../components/RatingBadge';
+import type { InspectableItem } from '../components/ScoreDetailSheet';
+import { DIFFICULTY_META } from '../utils/rating';
+
+interface SongsPageProps {
+  songs: SongScore[];
+  searchQuery: string;
+  onClearSearch: () => void;
+  onInspect: (item: InspectableItem) => void;
+}
+
+type SortKey = 'rating' | 'achievement' | 'level' | 'dxPct' | 'title';
+
+const DIFFS: Array<'All' | Difficulty> = [
+  'All',
+  'Basic',
+  'Advanced',
+  'Expert',
+  'Master',
+  'Re:MASTER',
+];
+
+export function SongsPage({
+  songs,
+  searchQuery,
+  onClearSearch,
+  onInspect,
+}: SongsPageProps) {
+  const theme = useTheme();
+  const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
+  const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD'>('ALL');
+  const [medalFilter, setMedalFilter] = useState<string>('all');
+  const [minLevel, setMinLevel] = useState<number>(0);
+  const [genreFilter, setGenreFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('rating');
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+
+  const genres = useMemo(() => {
+    const set = new Set(songs.map((s) => s.genre).filter(Boolean));
+    return ['all', ...Array.from(set)];
+  }, [songs]);
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return songs
+      .filter((s) => {
+        if (diffFilter !== 'All' && s.difficulty !== diffFilter) return false;
+        if (chartType !== 'ALL' && s.chartType !== chartType) return false;
+        if (minLevel > 0 && s.levelValue < minLevel) return false;
+        if (genreFilter !== 'all' && s.genre !== genreFilter) return false;
+        if (medalFilter === 'sss+' && s.rank !== 'SSS+') return false;
+        if (medalFilter === 'under-sss' && s.achievement >= 100.0) return false;
+        if (medalFilter === 'ap' && s.fc !== 'AP' && s.fc !== 'AP+') return false;
+        if (medalFilter === 'fc' && !s.fc) return false;
+        if (medalFilter === 'no-fc' && s.fc) return false;
+        if (q) {
+          const hay = `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.difficulty}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        switch (sortBy) {
+          case 'achievement':
+            return b.achievement - a.achievement;
+          case 'level':
+            return b.levelValue - a.levelValue || b.achievement - a.achievement;
+          case 'dxPct': {
+            const pctA = a.dxScoreMax ? a.dxScore / a.dxScoreMax : 0;
+            const pctB = b.dxScoreMax ? b.dxScore / b.dxScoreMax : 0;
+            return pctB - pctA;
+          }
+          case 'title':
+            return a.title.localeCompare(b.title);
+          case 'rating':
+          default:
+            return b.rating - a.rating || b.achievement - a.achievement;
+        }
+      });
+  }, [songs, searchQuery, diffFilter, chartType, minLevel, genreFilter, medalFilter, sortBy]);
+
+  return (
+    <Stack spacing={2.5}>
+      {/* Header + Filter Surface */}
+      <Card>
+        <CardContent sx={{ p: { xs: 1.75, sm: 2.5 } }}>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ xs: 'flex-start', sm: 'center' }}
+            spacing={1.5}
+            sx={{ mb: 2 }}
+          >
+            <Box>
+              <Typography variant="h5" fontWeight={800}>
+                Music Library & Scores
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Instant client-side filtering across{' '}
+                <strong className="mono-num">{filtered.length}</strong> of{' '}
+                <strong className="mono-num">{songs.length}</strong> charts — zero page reloads
+              </Typography>
+            </Box>
+
+            <Stack direction="row" spacing={1} alignItems="center">
+              {searchQuery && (
+                <Chip
+                  label={`Query: "${searchQuery}"`}
+                  onDelete={onClearSearch}
+                  deleteIcon={<ClearRoundedIcon />}
+                  color="primary"
+                  variant="outlined"
+                />
+              )}
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={viewMode}
+                onChange={(_, v) => v && setViewMode(v)}
+                sx={{
+                  bgcolor: theme.m3.surfaceContainerHigh,
+                  borderRadius: 999,
+                  '& .MuiToggleButton-root': { border: 'none', borderRadius: 999, px: 1.5 },
+                }}
+              >
+                <ToggleButton value="table" aria-label="Table view">
+                  <Tooltip title="Compact Table">
+                    <ViewListRoundedIcon fontSize="small" />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="grid" aria-label="Grid view">
+                  <Tooltip title="Visual Cards">
+                    <GridViewRoundedIcon fontSize="small" />
+                  </Tooltip>
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </Stack>
+          </Stack>
+
+          {/* Data Source Attribution */}
+          <Box
+            sx={{
+              mb: 2,
+              px: 1.6,
+              py: 1.1,
+              borderRadius: 3,
+              bgcolor: theme.m3.surfaceContainerLow,
+              border: `1px solid ${theme.m3.outlineVariant}55`,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 1,
+            }}
+          >
+            <InfoOutlinedIcon
+              fontSize="small"
+              color="primary"
+              sx={{ mt: 0.15, flexShrink: 0 }}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>
+              <strong>Song Data Sources:</strong> Chart metadata (internal chart constants, BPM,
+              artists, release versions, note counts, note designers, region availability, and
+              cover jackets) is obtained from the{' '}
+              <Link
+                href="https://arcade-songs.zetaraku.dev/maimai/"
+                target="_blank"
+                rel="noopener noreferrer"
+                underline="hover"
+                sx={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 0.3 }}
+              >
+                Zetaraku Arcade Songs Database
+                <OpenInNewRoundedIcon sx={{ fontSize: 12 }} />
+              </Link>
+              . Personal play scores, achievements, clear ranks, and medals are synced from your
+              connected NET portal session (<code>/maimai-mobile/record/musicGenre/</code>), or
+              previewed locally in Demo Sandbox mode.
+            </Typography>
+          </Box>
+
+          {/* Difficulty Filter Chips */}
+          <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+            {DIFFS.map((d) => {
+              const active = diffFilter === d;
+              const diffColor = d === 'All' ? theme.palette.primary.main : DIFFICULTY_META[d].color;
+              return (
+                <Chip
+                  key={d}
+                  label={d}
+                  onClick={() => setDiffFilter(d)}
+                  sx={{
+                    borderRadius: 999,
+                    fontWeight: 700,
+                    bgcolor: active ? diffColor : theme.m3.surfaceContainerHigh,
+                    color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                    '&:hover': {
+                      bgcolor: active ? diffColor : theme.m3.surfaceContainerHighest,
+                    },
+                  }}
+                />
+              );
+            })}
+          </Stack>
+
+          {/* Secondary Filter Controls */}
+          <Grid container spacing={1.5} alignItems="center">
+            <Grid size={{ xs: 6, sm: 3, md: 2.2 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Chart Type</InputLabel>
+                <Select
+                  label="Chart Type"
+                  value={chartType}
+                  onChange={(e) => setChartType(e.target.value as 'ALL' | 'DX' | 'STD')}
+                >
+                  <MenuItem value="ALL">All (DX + STD)</MenuItem>
+                  <MenuItem value="DX">DX Charts</MenuItem>
+                  <MenuItem value="STD">Standard Charts</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+
+            <Grid size={{ xs: 6, sm: 3, md: 2.2 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Min Level</InputLabel>
+                <Select
+                  label="Min Level"
+                  value={minLevel}
+                  onChange={(e) => setMinLevel(Number(e.target.value))}
+                >
+                  <MenuItem value={0}>Any Level</MenuItem>
+                  <MenuItem value={12}>12+</MenuItem>
+                  <MenuItem value={13}>13+</MenuItem>
+                  <MenuItem value={13.6}>13+ (13.6+)</MenuItem>
+                  <MenuItem value={14}>14+</MenuItem>
+                  <MenuItem value={14.6}>14+ (14.6+)</MenuItem>
+                  <MenuItem value={15}>15 Only</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+
+            <Grid size={{ xs: 6, sm: 3, md: 2.6 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Genre</InputLabel>
+                <Select
+                  label="Genre"
+                  value={genreFilter}
+                  onChange={(e) => setGenreFilter(e.target.value)}
+                >
+                  {genres.map((g) => (
+                    <MenuItem key={g} value={g}>
+                      {g === 'all' ? 'All Genres' : g}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+
+            <Grid size={{ xs: 6, sm: 3, md: 2.5 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Medal / Status</InputLabel>
+                <Select
+                  label="Medal / Status"
+                  value={medalFilter}
+                  onChange={(e) => setMedalFilter(e.target.value)}
+                >
+                  <MenuItem value="all">All Scores</MenuItem>
+                  <MenuItem value="sss+">SSS+ Only</MenuItem>
+                  <MenuItem value="under-sss">Under SSS (Targets)</MenuItem>
+                  <MenuItem value="ap">AP / AP+ Clears</MenuItem>
+                  <MenuItem value="fc">Full Combo+</MenuItem>
+                  <MenuItem value="no-fc">Not Yet FC</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+
+            <Grid size={{ xs: 12, sm: 12, md: 2.5 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Sort By</InputLabel>
+                <Select
+                  label="Sort By"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                >
+                  <MenuItem value="rating">DX Rating (High → Low)</MenuItem>
+                  <MenuItem value="achievement">Achievement %</MenuItem>
+                  <MenuItem value="level">Chart Constant</MenuItem>
+                  <MenuItem value="dxPct">DX Score %</MenuItem>
+                  <MenuItem value="title">Song Title (A–Z)</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+          </Grid>
+        </CardContent>
+      </Card>
+
+      {/* Results */}
+      {filtered.length === 0 ? (
+        <Card>
+          <CardContent sx={{ py: 6, textAlign: 'center' }}>
+            <Typography variant="h6" fontWeight={700} gutterBottom>
+              No charts match those filters
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Try relaxing your difficulty, level, or search criteria.
+            </Typography>
+          </CardContent>
+        </Card>
+      ) : viewMode === 'table' ? (
+        <Card>
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow sx={{ bgcolor: theme.m3.surfaceContainerHigh }}>
+                  <TableCell sx={{ fontWeight: 800, py: 1.5 }}>Song</TableCell>
+                  <TableCell sx={{ fontWeight: 800 }}>Chart</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                    Achievement
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 800 }}>Medals</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                    DX Score
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                    Rating
+                  </TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {filtered.map((song) => {
+                  const dxPct = song.dxScoreMax
+                    ? ((song.dxScore / song.dxScoreMax) * 100).toFixed(1)
+                    : '—';
+                  return (
+                    <TableRow
+                      key={song.id}
+                      hover
+                      onClick={() => onInspect({ kind: 'song', data: song })}
+                      sx={{ cursor: 'pointer' }}
+                    >
+                      <TableCell sx={{ py: 1.3 }}>
+                        <Stack direction="row" spacing={1.4} alignItems="center">
+                          <SongArtThumb
+                            title={song.title}
+                            difficulty={song.difficulty}
+                            jacketUrl={song.jacketUrl}
+                            size={40}
+                          />
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography variant="subtitle2" fontWeight={700} noWrap sx={{ maxWidth: 260 }}>
+                              {song.title}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" noWrap display="block">
+                              {song.artist ? `${song.artist}` : song.genre}
+                              {song.bpm ? ` • ${song.bpm} BPM` : ''}
+                              {song.version ? ` • ${song.version}` : ''}
+                            </Typography>
+                          </Box>
+                        </Stack>
+                      </TableCell>
+                      <TableCell>
+                        <Stack direction="row" spacing={0.7} alignItems="center">
+                          <DifficultyPill difficulty={song.difficulty} level={song.level} />
+                          <ChartTypeBadge chartType={song.chartType} />
+                        </Stack>
+                      </TableCell>
+                      <TableCell align="right">
+                        <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
+                          {song.achievement.toFixed(4)}%
+                        </Typography>
+                      </TableCell>
+                      <TableCell>
+                        <ScoreBadges
+                          rank={song.rank}
+                          fc={song.fc}
+                          fs={song.fs}
+                          dxStars={song.dxStars}
+                        />
+                      </TableCell>
+                      <TableCell align="right">
+                        <Typography variant="caption" className="mono-num" fontWeight={700} display="block">
+                          {song.dxScore.toLocaleString()}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" className="mono-num">
+                          {dxPct}%
+                        </Typography>
+                      </TableCell>
+                      <TableCell align="right">
+                        <Chip
+                          size="small"
+                          label={song.rating}
+                          className="mono-num"
+                          sx={{
+                            fontWeight: 800,
+                            bgcolor: theme.m3.primaryContainer,
+                            color: theme.m3.onPrimaryContainer,
+                          }}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Card>
+      ) : (
+        <Grid container spacing={2}>
+          {filtered.map((song) => (
+            <Grid key={song.id} size={{ xs: 12, sm: 6, lg: 4 }}>
+              <Card
+                role="button"
+                tabIndex={0}
+                onClick={() => onInspect({ kind: 'song', data: song })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') onInspect({ kind: 'song', data: song });
+                }}
+                sx={{
+                  height: '100%',
+                  cursor: 'pointer',
+                  '&:hover': { borderColor: theme.palette.primary.main },
+                }}
+              >
+                <CardContent sx={{ p: 2 }}>
+                  <Stack direction="row" spacing={1.5} alignItems="center">
+                    <SongArtThumb
+                      title={song.title}
+                      difficulty={song.difficulty}
+                      jacketUrl={song.jacketUrl}
+                      size={50}
+                    />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography variant="subtitle2" fontWeight={800} noWrap>
+                        {song.title}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" noWrap display="block">
+                        {song.artist || song.genre}
+                        {song.bpm ? ` • ${song.bpm} BPM` : ''}
+                      </Typography>
+                      <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6 }}>
+                        <DifficultyPill difficulty={song.difficulty} level={song.level} />
+                        <ChartTypeBadge chartType={song.chartType} />
+                      </Stack>
+                    </Box>
+                    <IconButton size="small" sx={{ pointerEvents: 'none' }}>
+                      <Chip
+                        size="small"
+                        label={song.rating}
+                        className="mono-num"
+                        sx={{
+                          fontWeight: 800,
+                          bgcolor: theme.m3.primaryContainer,
+                          color: theme.m3.onPrimaryContainer,
+                        }}
+                      />
+                    </IconButton>
+                  </Stack>
+
+                  <Stack
+                    direction="row"
+                    justifyContent="space-between"
+                    alignItems="center"
+                    sx={{ mt: 1.5, pt: 1.2, borderTop: `1px solid ${theme.m3.outlineVariant}44` }}
+                  >
+                    <Typography variant="subtitle1" className="mono-num" fontWeight={800}>
+                      {song.achievement.toFixed(4)}%
+                    </Typography>
+                    <ScoreBadges
+                      rank={song.rank}
+                      fc={song.fc}
+                      fs={song.fs}
+                      dxStars={song.dxStars}
+                    />
+                  </Stack>
+                </CardContent>
+              </Card>
+            </Grid>
+          ))}
+        </Grid>
+      )}
+    </Stack>
+  );
+}

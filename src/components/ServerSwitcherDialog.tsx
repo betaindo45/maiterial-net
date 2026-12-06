@@ -1,0 +1,458 @@
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControlLabel,
+  IconButton,
+  Stack,
+  Switch,
+  TextField,
+  Typography,
+  useTheme,
+} from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
+import AutoFixHighRoundedIcon from '@mui/icons-material/AutoFixHighRounded';
+import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
+import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
+import PhoneAndroidRoundedIcon from '@mui/icons-material/PhoneAndroidRounded';
+import type { ServerHealthStatus, ServerId, ServerState } from '../types/maimai';
+import {
+  getBackendBaseUrl,
+  isNativeApp,
+  setBackendBaseUrl,
+  testBackendHealth,
+} from '../services/api';
+
+interface ServerSwitcherDialogProps {
+  open: boolean;
+  onClose: () => void;
+  serverState: ServerState | null;
+  onSelectServer: (serverId: ServerId, customOrigin?: string, autoSwitch?: boolean) => Promise<void>;
+  onAutoSelect: (customOrigin?: string) => Promise<void>;
+  onProbeAll: (customOrigin?: string) => Promise<void>;
+  onBackendUrlChanged?: () => Promise<void>;
+}
+
+function getHealthBadge(health: ServerHealthStatus): { label: string; color: string; bg: string } {
+  switch (health) {
+    case 'online':
+      return { label: 'ONLINE', color: '#16a34a', bg: 'rgba(22, 163, 74, 0.16)' };
+    case 'maintenance':
+      return { label: 'MAINTENANCE', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.18)' };
+    case 'tls_issue':
+      return { label: 'TLS CHAIN', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.18)' };
+    case 'local':
+      return { label: 'LOCAL', color: '#0284c7', bg: 'rgba(2, 132, 199, 0.16)' };
+    default:
+      return { label: 'UNREACHABLE', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.16)' };
+  }
+}
+
+export function ServerSwitcherDialog({
+  open,
+  onClose,
+  serverState,
+  onSelectServer,
+  onAutoSelect,
+  onProbeAll,
+  onBackendUrlChanged,
+}: ServerSwitcherDialogProps) {
+  const theme = useTheme();
+  const nativeAndroid = isNativeApp();
+  const [customUrl, setCustomUrl] = useState(serverState?.customOrigin || '');
+  const [backendUrlInput, setBackendUrlInput] = useState(() => getBackendBaseUrl());
+  const [backendStatus, setBackendStatus] = useState<{
+    severity: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [busy, setBusy] = useState<'probe' | 'auto' | 'select' | 'backend' | null>(null);
+
+  useEffect(() => {
+    if (serverState?.customOrigin !== undefined) {
+      setCustomUrl(serverState.customOrigin);
+    }
+  }, [serverState?.customOrigin]);
+
+  useEffect(() => {
+    if (open) {
+      setBackendUrlInput(getBackendBaseUrl());
+      setBackendStatus(null);
+    }
+  }, [open]);
+
+  const handleSaveBackendUrl = async () => {
+    const trimmed = backendUrlInput.trim();
+    if (!trimmed) {
+      setBackendBaseUrl('');
+      setBackendStatus({ severity: 'info', message: 'Cleared remote backend URL (using same-origin).' });
+      await onBackendUrlChanged?.();
+      return;
+    }
+    setBusy('backend');
+    setBackendStatus(null);
+    try {
+      const check = await testBackendHealth(trimmed);
+      if (!check.ok) {
+        setBackendStatus({
+          severity: 'error',
+          message: check.error || 'Could not reach Maiterial Net server.',
+        });
+        return;
+      }
+      const saved = setBackendBaseUrl(trimmed);
+      setBackendUrlInput(saved);
+      setBackendStatus({
+        severity: 'success',
+        message: `Connected to ${saved} (${check.service || 'Maiterial Net BFF'})!`,
+      });
+      await onBackendUrlChanged?.();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleClearBackendUrl = async () => {
+    setBackendBaseUrl('');
+    setBackendUrlInput('');
+    setBackendStatus({ severity: 'info', message: 'Reset to local same-origin backend.' });
+    await onBackendUrlChanged?.();
+  };
+
+  const handleToggleAuto = async (checked: boolean) => {
+    if (!serverState) return;
+    setBusy('select');
+    try {
+      await onSelectServer(serverState.activeServerId, customUrl, checked);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleManualPick = async (id: ServerId) => {
+    if (!serverState) return;
+    setBusy('select');
+    try {
+      await onSelectServer(id, id === 'custom' ? customUrl : undefined, serverState.autoSwitch);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleAutoSwitchNow = async () => {
+    setBusy('auto');
+    try {
+      await onAutoSelect(customUrl || undefined);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handlePing = async () => {
+    setBusy('probe');
+    try {
+      await onProbeAll(customUrl || undefined);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ pb: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Stack direction="row" spacing={1.2} alignItems="center">
+          <DnsRoundedIcon color="primary" />
+          <Box>
+            <Typography variant="h6" fontWeight={800}>
+              Server Switcher (Auto & Manual)
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              Switch between International, Japan, Custom Mirror, or Local Demo Sandbox
+            </Typography>
+          </Box>
+        </Stack>
+        <IconButton onClick={onClose} aria-label="Close server switcher">
+          <CloseRoundedIcon />
+        </IconButton>
+      </DialogTitle>
+
+      <DialogContent sx={{ pt: 1.5 }}>
+        <Stack spacing={2}>
+          {/* Android / Remote Maiterial Net BFF Server URL */}
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: 4,
+              bgcolor: theme.m3.surfaceContainerHigh,
+              border: nativeAndroid
+                ? `2px solid ${theme.palette.primary.main}`
+                : `1px solid ${theme.m3.outlineVariant}66`,
+            }}
+          >
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.6 }}>
+              <PhoneAndroidRoundedIcon fontSize="small" color="primary" />
+              <Typography variant="subtitle2" fontWeight={800}>
+                Maiterial Net Backend URL {nativeAndroid ? '(Android App)' : '(Mobile / Remote)'}
+              </Typography>
+            </Stack>
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.4 }}>
+              Point the Android app (or remote browser) to your PC/LAN or self-hosted Maiterial Net server. On your PC, start with{' '}
+              <code>HOST=0.0.0.0 npm start</code> on the same Wi-Fi network.
+            </Typography>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                label="Backend Server URL"
+                placeholder="http://192.168.1.50:3001 or https://maiterial.example.com"
+                value={backendUrlInput}
+                onChange={(e) => setBackendUrlInput(e.target.value)}
+              />
+              <Button
+                size="small"
+                variant="contained"
+                disabled={busy !== null}
+                onClick={handleSaveBackendUrl}
+                sx={{ flexShrink: 0 }}
+              >
+                {busy === 'backend' ? 'Testing…' : 'Test & Save'}
+              </Button>
+              {getBackendBaseUrl() && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={busy !== null}
+                  onClick={handleClearBackendUrl}
+                  sx={{ flexShrink: 0 }}
+                >
+                  Reset
+                </Button>
+              )}
+            </Stack>
+            {backendStatus && (
+              <Alert severity={backendStatus.severity} sx={{ mt: 1.2, borderRadius: 3 }}>
+                {backendStatus.message}
+              </Alert>
+            )}
+          </Box>
+
+          {serverState && (
+          <>
+          {/* Auto-Switch Control Box */}
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: 4,
+              bgcolor: theme.m3.primaryContainer,
+              color: theme.m3.onPrimaryContainer,
+            }}
+          >
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              justifyContent="space-between"
+              alignItems={{ xs: 'flex-start', sm: 'center' }}
+              spacing={1.5}
+            >
+              <FormControlLabel
+                sx={{ m: 0 }}
+                control={
+                  <Switch
+                    checked={serverState.autoSwitch}
+                    onChange={(e) => handleToggleAuto(e.target.checked)}
+                    disabled={busy !== null}
+                  />
+                }
+                label={
+                  <Box>
+                    <Typography variant="subtitle2" fontWeight={800}>
+                      Automatic Server Failover & Region Detection
+                    </Typography>
+                    <Typography variant="caption" sx={{ opacity: 0.85 }} display="block">
+                      Automatically switches if a server is in maintenance or your account/cookie belongs to another region
+                    </Typography>
+                  </Box>
+                }
+              />
+            </Stack>
+
+            <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={
+                  busy === 'auto' ? (
+                    <CircularProgress size={14} color="inherit" />
+                  ) : (
+                    <AutoFixHighRoundedIcon />
+                  )
+                }
+                disabled={busy !== null}
+                onClick={handleAutoSwitchNow}
+              >
+                Auto-Select Fastest Healthy Server
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={
+                  busy === 'probe' ? (
+                    <CircularProgress size={14} color="inherit" />
+                  ) : (
+                    <SpeedRoundedIcon />
+                  )
+                }
+                disabled={busy !== null}
+                onClick={handlePing}
+                sx={{ borderColor: `${theme.m3.onPrimaryContainer}55`, color: theme.m3.onPrimaryContainer }}
+              >
+                Ping All Servers
+              </Button>
+            </Stack>
+          </Box>
+
+          {serverState.lastSwitchReason && (
+            <Alert severity="info" sx={{ borderRadius: 3 }}>
+              {serverState.lastSwitchReason}
+            </Alert>
+          )}
+
+          {/* Server Cards */}
+          <Stack spacing={1.2}>
+            {serverState.servers.map((srv) => {
+              const selected = srv.id === serverState.activeServerId;
+              const badge = getHealthBadge(srv.health);
+              const isCustom = srv.id === 'custom';
+
+              return (
+                <Box
+                  key={srv.id}
+                  sx={{
+                    p: 2,
+                    borderRadius: 4,
+                    bgcolor: selected ? theme.m3.surfaceContainerHigh : theme.m3.surfaceContainerLow,
+                    border: selected
+                      ? `2px solid ${theme.palette.primary.main}`
+                      : `1px solid ${theme.m3.outlineVariant}66`,
+                    transition: 'border-color 150ms ease',
+                  }}
+                >
+                  <Stack
+                    direction="row"
+                    justifyContent="space-between"
+                    alignItems="flex-start"
+                    spacing={1.5}
+                  >
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <Typography variant="subtitle2" fontWeight={800}>
+                          {srv.name}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          label={srv.region}
+                          sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700 }}
+                        />
+                        <Chip
+                          size="small"
+                          label={
+                            srv.latencyMs !== undefined && srv.id !== 'demo'
+                              ? `${badge.label} • ${srv.latencyMs}ms`
+                              : badge.label
+                          }
+                          className="mono-num"
+                          sx={{
+                            height: 20,
+                            fontSize: '0.66rem',
+                            fontWeight: 800,
+                            bgcolor: badge.bg,
+                            color: badge.color,
+                          }}
+                        />
+                      </Stack>
+
+                      {srv.origin && (
+                        <Typography
+                          variant="caption"
+                          className="mono-num"
+                          color="primary.main"
+                          fontWeight={700}
+                          display="block"
+                          sx={{ mt: 0.4 }}
+                        >
+                          {srv.origin}
+                        </Typography>
+                      )}
+
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3 }}>
+                        {srv.statusNote || srv.description}
+                      </Typography>
+                    </Box>
+
+                    {selected ? (
+                      <Chip
+                        size="small"
+                        icon={<CheckCircleRoundedIcon fontSize="small" />}
+                        label="Active"
+                        color="primary"
+                        sx={{ fontWeight: 800, flexShrink: 0 }}
+                      />
+                    ) : (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={busy !== null || (isCustom && !customUrl.trim())}
+                        onClick={() => handleManualPick(srv.id)}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        Switch
+                      </Button>
+                    )}
+                  </Stack>
+
+                  {isCustom && (
+                    <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+                      <TextField
+                        size="small"
+                        fullWidth
+                        label="Custom Server Origin URL"
+                        placeholder="https://my-maimai-proxy.example.com"
+                        value={customUrl}
+                        onChange={(e) => setCustomUrl(e.target.value)}
+                      />
+                      <Button
+                        size="small"
+                        variant="contained"
+                        disabled={busy !== null || !customUrl.trim()}
+                        onClick={() => handleManualPick('custom')}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        Use URL
+                      </Button>
+                    </Stack>
+                  )}
+                </Box>
+              );
+            })}
+          </Stack>
+          </>
+          )}
+        </Stack>
+      </DialogContent>
+
+      <Divider />
+      <DialogActions sx={{ px: 3, py: 1.8 }}>
+        <Button onClick={onClose} variant="contained">
+          Done
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

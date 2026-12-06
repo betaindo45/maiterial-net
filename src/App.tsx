@@ -1,0 +1,753 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  CssBaseline,
+  Skeleton,
+  Snackbar,
+  Stack,
+  ThemeProvider,
+  Typography,
+} from '@mui/material';
+import { createM3Theme, type M3SeedId } from './theme/m3Theme';
+import { AppShell } from './components/AppShell';
+import { ConnectDialog } from './components/ConnectDialog';
+import { CautionDialog, CAUTION_STORAGE_KEY } from './components/CautionDialog';
+import { ServerSwitcherDialog } from './components/ServerSwitcherDialog';
+import { ThemeDrawer } from './components/ThemeDrawer';
+import { ScoreDetailSheet, type InspectableItem } from './components/ScoreDetailSheet';
+import { OverviewPage } from './pages/OverviewPage';
+import { RatingPage } from './pages/RatingPage';
+import { SongsPage } from './pages/SongsPage';
+import { RecordsPage } from './pages/RecordsPage';
+import { AlbumPage } from './pages/AlbumPage';
+import { EventsPage } from './pages/EventsPage';
+import { ShopPage } from './pages/ShopPage';
+import { CirclePage } from './pages/CirclePage';
+import { FriendsPage } from './pages/FriendsPage';
+import { CollectionsPage } from './pages/CollectionsPage';
+import { OptionsPage } from './pages/OptionsPage';
+import { maimaiApi } from './services/api';
+import {
+  CIRCLE_SUBTAB_PATH,
+  EVENTS_SUBTAB_PATH,
+  parseMaimaiPathname,
+  SECTION_DEFAULT_PATH,
+  type CircleSubTab,
+  type EventsSubTab,
+  type NavSection,
+} from './router/maimaiRoutes';
+import type {
+  AlbumData,
+  CircleData,
+  CollectionItem,
+  EventsData,
+  FavoriteSongItem,
+  FriendItem,
+  GameOptionsData,
+  MaimaiRouteInfo,
+  PlayerProfile,
+  PlayRecord,
+  RatingBreakdown,
+  ServerId,
+  ServerState,
+  ShopData,
+  ShopItem,
+  SongScore,
+} from './types/maimai';
+
+export function App() {
+  const [mode, setMode] = useState<'light' | 'dark'>(() => {
+    const saved = localStorage.getItem('mdxm_mode');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
+  const [seedId, setSeedId] = useState<M3SeedId>(() => {
+    const saved = localStorage.getItem('mdxm_seed') as M3SeedId | null;
+    return saved && ['sky', 'master', 'coral', 'emerald', 'amber'].includes(saved)
+      ? saved
+      : 'sky';
+  });
+
+  const theme = useMemo(() => createM3Theme(mode, seedId), [mode, seedId]);
+
+  const initialRoute = useMemo(() => parseMaimaiPathname(window.location.pathname), []);
+  const [section, setSection] = useState<NavSection>(initialRoute.section);
+  const [currentPath, setCurrentPath] = useState<string>(initialRoute.canonicalPath);
+  const [eventsTab, setEventsTab] = useState<EventsSubTab>(initialRoute.eventsTab || 'maps');
+  const [circleTab, setCircleTab] = useState<CircleSubTab>(initialRoute.circleTab || 'overview');
+
+  const navigateToPath = useCallback((rawPath: string, replace = false) => {
+    const parsed = parseMaimaiPathname(rawPath);
+    setSection(parsed.section);
+    setCurrentPath(parsed.canonicalPath);
+    if (parsed.eventsTab) setEventsTab(parsed.eventsTab);
+    if (parsed.circleTab) setCircleTab(parsed.circleTab);
+
+    if (window.location.pathname !== parsed.canonicalPath) {
+      if (replace) {
+        window.history.replaceState({}, '', parsed.canonicalPath);
+      } else {
+        window.history.pushState({}, '', parsed.canonicalPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      window.location.pathname === '/' ||
+      !window.location.pathname.startsWith('/maimai-mobile/')
+    ) {
+      window.history.replaceState({}, '', initialRoute.canonicalPath);
+    }
+
+    const onPopState = () => {
+      const parsed = parseMaimaiPathname(window.location.pathname);
+      setSection(parsed.section);
+      setCurrentPath(parsed.canonicalPath);
+      if (parsed.eventsTab) setEventsTab(parsed.eventsTab);
+      if (parsed.circleTab) setCircleTab(parsed.circleTab);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [initialRoute.canonicalPath]);
+
+  const handleChangeSection = useCallback(
+    (nextSection: NavSection) => {
+      navigateToPath(SECTION_DEFAULT_PATH[nextSection]);
+    },
+    [navigateToPath]
+  );
+
+  const handleEventsTabChange = useCallback(
+    (tab: EventsSubTab) => {
+      setEventsTab(tab);
+      navigateToPath(EVENTS_SUBTAB_PATH[tab]);
+    },
+    [navigateToPath]
+  );
+
+  const handleCircleTabChange = useCallback(
+    (tab: CircleSubTab) => {
+      setCircleTab(tab);
+      navigateToPath(CIRCLE_SUBTAB_PATH[tab]);
+    },
+    [navigateToPath]
+  );
+
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [serverDialogOpen, setServerDialogOpen] = useState(false);
+  const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
+  const [inspectItem, setInspectItem] = useState<InspectableItem | null>(null);
+  const [showStartupCaution, setShowStartupCaution] = useState<boolean>(
+    () => localStorage.getItem(CAUTION_STORAGE_KEY) !== '1'
+  );
+  const [cautionOpen, setCautionOpen] = useState<boolean>(
+    () => localStorage.getItem(CAUTION_STORAGE_KEY) !== '1'
+  );
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [isLive, setIsLive] = useState(false);
+  const [serverState, setServerState] = useState<ServerState | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    severity: 'success' | 'info' | 'warning';
+  } | null>(null);
+
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [rating, setRating] = useState<RatingBreakdown | null>(null);
+  const [songs, setSongs] = useState<SongScore[]>([]);
+  const [records, setRecords] = useState<PlayRecord[]>([]);
+  const [album, setAlbum] = useState<AlbumData | null>(null);
+  const [events, setEvents] = useState<EventsData | null>(null);
+  const [shop, setShop] = useState<ShopData | null>(null);
+  const [circle, setCircle] = useState<CircleData | null>(null);
+  const [friends, setFriends] = useState<FriendItem[]>([]);
+  const [collections, setCollections] = useState<CollectionItem[]>([]);
+  const [optionsData, setOptionsData] = useState<GameOptionsData | null>(null);
+  const [routes, setRoutes] = useState<MaimaiRouteInfo[]>([]);
+
+  const loadedSectionsRef = useRef<Set<NavSection>>(new Set());
+
+  const resetPrivateState = useCallback(() => {
+    loadedSectionsRef.current.clear();
+    setSongs([]);
+    setRecords([]);
+    setAlbum(null);
+    setEvents(null);
+    setShop(null);
+    setCircle(null);
+    setFriends([]);
+    setCollections([]);
+    setOptionsData(null);
+    setInspectItem(null);
+  }, []);
+
+  // Lazy-load each section strictly on demand (polite browser-wrapper pattern — never bulk-scrapes SEGA!)
+  const loadSectionData = useCallback(async (targetSection: NavSection, force = false) => {
+    if (!force && loadedSectionsRef.current.has(targetSection)) return;
+
+    try {
+      if (targetSection === 'rating') {
+        const res = await maimaiApi.getRating();
+        setRating(res);
+        loadedSectionsRef.current.add('rating');
+      } else if (targetSection === 'songs') {
+        const res = await maimaiApi.getSongs('all');
+        setSongs(res.songs);
+        loadedSectionsRef.current.add('songs');
+      } else if (targetSection === 'records') {
+        const res = await maimaiApi.getRecords();
+        setRecords(res.records);
+        loadedSectionsRef.current.add('records');
+      } else if (targetSection === 'album') {
+        const res = await maimaiApi.getAlbum();
+        setAlbum(res);
+        loadedSectionsRef.current.add('album');
+      } else if (targetSection === 'events') {
+        const res = await maimaiApi.getEvents();
+        setEvents(res);
+        loadedSectionsRef.current.add('events');
+      } else if (targetSection === 'shop') {
+        const res = await maimaiApi.getShop();
+        setShop(res);
+        loadedSectionsRef.current.add('shop');
+      } else if (targetSection === 'circle') {
+        const res = await maimaiApi.getCircle();
+        setCircle(res);
+        loadedSectionsRef.current.add('circle');
+      } else if (targetSection === 'friends') {
+        const res = await maimaiApi.getFriends();
+        setFriends(res.friends);
+        loadedSectionsRef.current.add('friends');
+      } else if (targetSection === 'collections') {
+        const res = await maimaiApi.getCollections();
+        setCollections(res.collections);
+        loadedSectionsRef.current.add('collections');
+      } else if (targetSection === 'options') {
+        const [optsRes, routesRes] = await Promise.all([
+          maimaiApi.getOptions(),
+          maimaiApi.getRoutes(),
+        ]);
+        setOptionsData(optsRes);
+        setRoutes(routesRes.routes);
+        loadedSectionsRef.current.add('options');
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+        setIsLive(false);
+        resetPrivateState();
+        setToast({
+          message: 'Your live NET session expired. Click Demo Mode / Connect to sign in again.',
+          severity: 'warning',
+        });
+      }
+    }
+  }, [resetPrivateState]);
+
+  // Load ONLY the core profile + active tab on startup/refresh (never blasts SEGA with 10+ simultaneous tabs)
+  const loadCoreData = useCallback(
+    async (isManualRefresh = false, customToast?: string) => {
+      if (isManualRefresh) {
+        setRefreshing(true);
+        await maimaiApi.clearCache().catch(() => {});
+      } else {
+        setLoading(true);
+      }
+
+      loadedSectionsRef.current.clear();
+
+      try {
+        const [auth, srvState] = await Promise.all([
+          maimaiApi.getAuthStatus(),
+          maimaiApi.getServers(),
+        ]);
+        const liveNow = auth.authenticated && auth.mode === 'live';
+        setIsLive(liveNow);
+        setServerState(srvState);
+
+        let profileRes: PlayerProfile;
+        try {
+          profileRes = await maimaiApi.getProfile();
+        } catch (err) {
+          if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+            setIsLive(false);
+            resetPrivateState();
+            setToast({
+              message:
+                'Your live NET session expired. Showing Demo Sandbox until you reconnect.',
+              severity: 'warning',
+            });
+            profileRes = await maimaiApi.getProfile();
+          } else {
+            throw err;
+          }
+        }
+        setProfile(profileRes);
+
+        // On Overview, load only Rating + Recent (paced); for any other initial tab, load just that tab!
+        const [ratingSettled, recordsSettled, routesSettled] = await Promise.allSettled([
+          maimaiApi.getRating(),
+          maimaiApi.getRecords(),
+          maimaiApi.getRoutes(),
+        ]);
+
+        if (ratingSettled.status === 'fulfilled') {
+          setRating(ratingSettled.value);
+          loadedSectionsRef.current.add('rating');
+        }
+        if (recordsSettled.status === 'fulfilled') {
+          setRecords(recordsSettled.value.records);
+          loadedSectionsRef.current.add('records');
+        }
+        if (routesSettled.status === 'fulfilled') setRoutes(routesSettled.value.routes);
+
+        if (
+          ['songs', 'album', 'events', 'shop', 'circle', 'friends', 'collections', 'options'].includes(
+            section
+          )
+        ) {
+          await loadSectionData(section, true);
+        }
+
+        if (customToast) {
+          setToast({ message: customToast, severity: 'success' });
+        } else if (isManualRefresh) {
+          setToast({
+            message:
+              profileRes.source === 'live'
+                ? `Synced live data from ${srvState.activeServerId.toUpperCase()} for ${profileRes.name}`
+                : 'Demo sandbox data refreshed',
+            severity: 'success',
+          });
+        }
+      } catch (err) {
+        setToast({
+          message:
+            err instanceof Error
+              ? `Unable to sync: ${err.message}`
+              : 'Unable to sync with local backend.',
+          severity: 'warning',
+        });
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [section, loadSectionData, resetPrivateState]
+  );
+
+  useEffect(() => {
+    loadCoreData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      loadSectionData(section, false);
+    }
+  }, [section, loading, loadSectionData]);
+
+  const handleToggleMode = () => {
+    setMode((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      localStorage.setItem('mdxm_mode', next);
+      return next;
+    });
+  };
+
+  const handleChangeSeed = (seed: M3SeedId) => {
+    setSeedId(seed);
+    localStorage.setItem('mdxm_seed', seed);
+  };
+
+  const handleSelectServer = async (
+    serverId: ServerId,
+    customOrigin?: string,
+    autoSwitch?: boolean
+  ) => {
+    const res = await maimaiApi.selectServer({ serverId, customOrigin, autoSwitch });
+    setServerState(res);
+    resetPrivateState();
+    await loadCoreData(false, `Switched server to ${serverId.toUpperCase()}`);
+  };
+
+  const handleAutoSelectServer = async (customOrigin?: string) => {
+    const res = await maimaiApi.autoSelectServer(customOrigin);
+    setServerState(res);
+    resetPrivateState();
+    await loadCoreData(false, res.reason);
+  };
+
+  const handleProbeServers = async (customOrigin?: string) => {
+    const res = await maimaiApi.probeServers(customOrigin);
+    setServerState(res);
+    setToast({ message: 'Server health & latency updated.', severity: 'info' });
+  };
+
+  const handleExchangeShopItem = async (item: ShopItem) => {
+    try {
+      const res = await maimaiApi.exchangeShopItem({
+        itemId: item.id,
+        formAction: item.formAction,
+        formFields: item.formFields,
+      });
+      const nextShop = await maimaiApi.getShop();
+      setShop(nextShop);
+      loadedSectionsRef.current.delete('events');
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Shop exchange failed.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleVoteFesta = async (teamId: string) => {
+    try {
+      const res = await maimaiApi.voteCircleFesta(teamId);
+      const nextCircle = await maimaiApi.getCircle();
+      setCircle(nextCircle);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to update Festa vote.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleSaveOptions = async (values: Record<string, string>) => {
+    try {
+      const res = await maimaiApi.updateOptions({
+        values,
+        formAction: optionsData?.formAction,
+        hiddenFields: optionsData?.hiddenFields,
+      });
+      const nextOpts = await maimaiApi.getOptions();
+      setOptionsData(nextOpts);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to save options.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleSavePlayerName = async (userName: string, token?: string) => {
+    try {
+      const res = await maimaiApi.updatePlayerName({ userName, token });
+      const [nextOpts, nextProfile] = await Promise.all([
+        maimaiApi.getOptions(),
+        maimaiApi.getProfile(),
+      ]);
+      setOptionsData(nextOpts);
+      setProfile(nextProfile);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to update Player Name.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleSaveFriendRegist = async (userOption: string, token?: string) => {
+    try {
+      const res = await maimaiApi.updateFriendRegistSkip({ userOption, token });
+      const nextOpts = await maimaiApi.getOptions();
+      setOptionsData(nextOpts);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to save setting.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleRemoveFavorite = async (fav: FavoriteSongItem) => {
+    try {
+      const res = await maimaiApi.removeFavoriteSong({
+        id: fav.id,
+        orderId: fav.orderId,
+        musicId: fav.musicId,
+        token: fav.token,
+        removeAction: fav.removeAction,
+      });
+      const nextOpts = await maimaiApi.getOptions();
+      setOptionsData(nextOpts);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to remove favorite song.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const handleEquipCollection = async (item: CollectionItem) => {
+    try {
+      const res = await maimaiApi.equipCollection({
+        id: item.id,
+        category: item.category,
+        idx: item.idx,
+        token: item.token,
+        formAction: item.formAction,
+      });
+      const nextCols = await maimaiApi.getCollections();
+      setCollections(nextCols.collections);
+      setToast({ message: res.message, severity: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to equip item.',
+        severity: 'warning',
+      });
+    }
+  };
+
+  const b50Floor = rating ? Math.min(rating.newFloor || 300, rating.oldFloor || 300) : 300;
+
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+
+      <AppShell
+        section={section}
+        currentPath={currentPath}
+        onChangeSection={handleChangeSection}
+        globalSearch={globalSearch}
+        onGlobalSearchChange={setGlobalSearch}
+        isLive={isLive}
+        activeServerId={serverState?.activeServerId || 'intl'}
+        autoSwitch={serverState?.autoSwitch ?? true}
+        playerName={profile?.name || 'SKY☆RUNNER'}
+        mode={mode}
+        onToggleMode={handleToggleMode}
+        onOpenThemeDrawer={() => setThemeDrawerOpen(true)}
+        onOpenConnect={() => setConnectOpen(true)}
+        onOpenServerSwitcher={() => setServerDialogOpen(true)}
+        onRefresh={() => loadCoreData(true)}
+        refreshing={refreshing}
+      >
+        {loading ? (
+          <Stack spacing={3}>
+            <Skeleton variant="rounded" height={180} sx={{ borderRadius: 6 }} />
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' },
+                gap: 2,
+              }}
+            >
+              {[1, 2, 3, 4].map((i) => (
+                <Skeleton key={i} variant="rounded" height={116} sx={{ borderRadius: 6 }} />
+              ))}
+            </Box>
+            <Skeleton variant="rounded" height={340} sx={{ borderRadius: 6 }} />
+          </Stack>
+        ) : !profile || !rating ? (
+          <Card sx={{ maxWidth: 560, mx: 'auto', mt: 4 }}>
+            <CardContent sx={{ p: { xs: 2.5, sm: 3.5 }, textAlign: 'center' }}>
+              <Box
+                component="img"
+                src="/derakuma.png"
+                alt="Maiterial Net"
+                sx={{ width: 64, height: 64, mb: 1.5, borderRadius: '50%' }}
+              />
+              <Typography variant="h5" fontWeight={800} gutterBottom>
+                Connect to Maiterial Net Server
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                Unable to reach a local Maiterial Net backend yet. If you are using the Android app,
+                enter your PC/LAN or self-hosted Maiterial Net server URL (e.g.{' '}
+                <code>http://192.168.1.50:3001</code>) in Server Settings.
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} justifyContent="center">
+                <Button variant="contained" onClick={() => setServerDialogOpen(true)}>
+                  Configure Server URL
+                </Button>
+                <Button variant="outlined" onClick={() => loadCoreData(false)}>
+                  Retry Connection
+                </Button>
+              </Stack>
+            </CardContent>
+          </Card>
+        ) : (
+          <>
+            {section === 'overview' && (
+              <OverviewPage
+                profile={profile}
+                rating={rating}
+                records={records}
+                onNavigate={handleChangeSection}
+                onInspect={setInspectItem}
+                onOpenConnect={() => setConnectOpen(true)}
+              />
+            )}
+            {section === 'rating' && (
+              <RatingPage
+                profile={profile}
+                rating={rating}
+                allSongs={songs}
+                onInspect={setInspectItem}
+              />
+            )}
+            {section === 'songs' && (
+              <SongsPage
+                songs={songs}
+                searchQuery={globalSearch}
+                onClearSearch={() => setGlobalSearch('')}
+                onInspect={setInspectItem}
+              />
+            )}
+            {section === 'records' && (
+              <RecordsPage records={records} onInspect={setInspectItem} />
+            )}
+            {section === 'album' &&
+              (album ? (
+                <AlbumPage
+                  album={album}
+                  onNotify={(message, severity = 'info') => setToast({ message, severity })}
+                />
+              ) : (
+                <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
+              ))}
+            {section === 'events' &&
+              (events ? (
+                <EventsPage
+                  events={events}
+                  activeTab={eventsTab}
+                  onChangeTab={handleEventsTabChange}
+                />
+              ) : (
+                <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
+              ))}
+            {section === 'shop' &&
+              (shop ? (
+                <ShopPage shop={shop} onExchange={handleExchangeShopItem} />
+              ) : (
+                <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
+              ))}
+            {section === 'circle' &&
+              (circle ? (
+                <CirclePage
+                  circle={circle}
+                  activeTab={circleTab}
+                  onChangeTab={handleCircleTabChange}
+                  onVoteFesta={handleVoteFesta}
+                />
+              ) : (
+                <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
+              ))}
+            {section === 'friends' && <FriendsPage profile={profile} friends={friends} />}
+            {section === 'collections' && (
+              <CollectionsPage collections={collections} onEquip={handleEquipCollection} />
+            )}
+            {section === 'options' &&
+              (optionsData ? (
+                <OptionsPage
+                  optionsData={optionsData}
+                  routes={routes}
+                  showStartupCaution={showStartupCaution}
+                  onToggleStartupCaution={(show) => {
+                    setShowStartupCaution(show);
+                    if (show) localStorage.removeItem(CAUTION_STORAGE_KEY);
+                    else localStorage.setItem(CAUTION_STORAGE_KEY, '1');
+                  }}
+                  onSaveOptions={handleSaveOptions}
+                  onSavePlayerName={handleSavePlayerName}
+                  onSaveFriendRegist={handleSaveFriendRegist}
+                  onRemoveFavorite={handleRemoveFavorite}
+                  onNavigatePath={(p) => navigateToPath(p)}
+                />
+              ) : (
+                <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
+              ))}
+          </>
+        )}
+      </AppShell>
+
+      <CautionDialog
+        open={cautionOpen}
+        onAcknowledge={(dontShowAgain) => {
+          setCautionOpen(false);
+          if (dontShowAgain) {
+            localStorage.setItem(CAUTION_STORAGE_KEY, '1');
+            setShowStartupCaution(false);
+          }
+        }}
+      />
+
+      <ConnectDialog
+        open={connectOpen}
+        onClose={() => setConnectOpen(false)}
+        isLive={isLive}
+        serverState={serverState}
+        onConnected={async (msg) => {
+          await loadCoreData(true, msg);
+        }}
+        onDisconnected={async () => {
+          setIsLive(false);
+          resetPrivateState();
+          await loadCoreData(false);
+          setToast({ message: 'Disconnected. Returned to Demo Sandbox mode.', severity: 'info' });
+        }}
+      />
+
+      <ServerSwitcherDialog
+        open={serverDialogOpen}
+        onClose={() => setServerDialogOpen(false)}
+        serverState={serverState}
+        onSelectServer={handleSelectServer}
+        onAutoSelect={handleAutoSelectServer}
+        onProbeAll={handleProbeServers}
+        onBackendUrlChanged={async () => {
+          resetPrivateState();
+          await loadCoreData(false, 'Updated Maiterial Net backend server URL.');
+        }}
+      />
+
+      <ThemeDrawer
+        open={themeDrawerOpen}
+        onClose={() => setThemeDrawerOpen(false)}
+        mode={mode}
+        onToggleMode={handleToggleMode}
+        seedId={seedId}
+        onChangeSeed={handleChangeSeed}
+      />
+
+      <ScoreDetailSheet
+        item={inspectItem}
+        onClose={() => setInspectItem(null)}
+        b50Floor={b50Floor}
+      />
+
+      <Snackbar
+        open={Boolean(toast)}
+        autoHideDuration={4000}
+        onClose={() => setToast(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        {toast ? (
+          <Alert
+            onClose={() => setToast(null)}
+            severity={toast.severity}
+            variant="filled"
+            sx={{ borderRadius: 999 }}
+          >
+            {toast.message}
+          </Alert>
+        ) : undefined}
+      </Snackbar>
+    </ThemeProvider>
+  );
+}
+
+export default App;
