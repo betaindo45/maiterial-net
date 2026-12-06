@@ -3,9 +3,15 @@ name: Build Android APK
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   android-apk:
@@ -40,15 +46,59 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
+      - name: Determine release version label
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="build-${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload Android APK artifact
+      - name: Build Signed Release APK (when signing secrets are configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+          ANDROID_KEYSTORE_PATH="$PWD/app/release-keystore.jks" ./gradlew assembleRelease --no-daemon
+          rm -f app/release-keystore.jks
+
+      - name: Prepare APK files
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-assets/Maiterial-Net-${{ steps.meta.outputs.tag }}-debug.apk"
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "release-assets/Maiterial-Net-${{ steps.meta.outputs.tag }}-release.apk"
+          fi
+          ls -lh release-assets
+
+      - name: Upload Android APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Maiterial-Net-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Maiterial-Net-${{ steps.meta.outputs.tag }}-apk
+          path: release-assets/*.apk
           if-no-files-found: error
+
+      - name: Attach APK to GitHub Release
+        if: ${{ github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          files: release-assets/*.apk
+          generate_release_notes: true
