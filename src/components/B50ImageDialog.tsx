@@ -27,6 +27,7 @@ import {
   type B50ThemeId,
 } from '../utils/b50ImageGenerator';
 import { saveBlobFile } from '../native/nativeHttp';
+import { useBackHandler } from '../native/backNavigation';
 
 interface B50ImageDialogProps {
   open: boolean;
@@ -60,6 +61,8 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [savedPath, setSavedPath] = useState<string | null>(null);
+
+  useBackHandler(open, onClose);
 
   const activeUrlRef = useRef<string | null>(null);
   const renderRunRef = useRef(0);

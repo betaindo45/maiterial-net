@@ -43,6 +43,7 @@ import CloudOffRoundedIcon from '@mui/icons-material/CloudOffRounded';
 import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
 import type { NavSection } from '../router/maimaiRoutes';
 import type { ServerId } from '../types/maimai';
+import { useBackHandler } from '../native/backNavigation';
 
 export type { NavSection };
 
@@ -106,6 +107,9 @@ export function AppShell({
   const showInlineSearch = isTabletUp;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchPopupOpen, setSearchPopupOpen] = useState(false);
+
+  useBackHandler(mobileMenuOpen, () => setMobileMenuOpen(false));
+  useBackHandler(searchPopupOpen, () => setSearchPopupOpen(false));
 
   const railWidth = isDesktop ? 236 : isTabletUp ? 88 : 0;
   const QUICK_SEARCH_CHIPS = ['14+', '14', '13+', 'Re:MASTER', 'DX'];

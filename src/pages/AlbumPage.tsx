@@ -43,6 +43,7 @@ import {
   isUsingOnDeviceBackend,
 } from '../services/api';
 import { saveBlobFile } from '../native/nativeHttp';
+import { useBackHandler } from '../native/backNavigation';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
 import { ChartTypeBadge, DifficultyPill } from '../components/RatingBadge';
 import { createZipBlob, type ZipEntryInput } from '../utils/zipBuilder';
@@ -129,6 +130,12 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
   const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useBackHandler(lightboxIdx !== null, () => setLightboxIdx(null));
+  useBackHandler(selectMode && lightboxIdx === null, () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  });
 
   const visiblePhotos = useMemo(() => {
     const q = query.trim().toLowerCase();

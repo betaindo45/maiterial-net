@@ -22,6 +22,7 @@ import ExploreRoundedIcon from '@mui/icons-material/ExploreRounded';
 import AutoStoriesRoundedIcon from '@mui/icons-material/AutoStoriesRounded';
 import type { EventMapDetail, EventMapItem } from '../types/maimai';
 import { maimaiApi } from '../services/api';
+import { useBackHandler } from '../native/backNavigation';
 
 const GAMERCH_VERSIONS = [
   '',
@@ -53,6 +54,8 @@ export function EventDetailSheet({ map, onClose }: EventDetailSheetProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [versionOverride, setVersionOverride] = useState<string>('');
+
+  useBackHandler(Boolean(map), onClose);
 
   useEffect(() => {
     setVersionOverride('');

@@ -38,6 +38,7 @@ import {
   setBackendBaseUrl,
   testBackendHealth,
 } from './services/api';
+import { setRootBackHandler, useBackHandler } from './native/backNavigation';
 import {
   CIRCLE_SUBTAB_PATH,
   EVENTS_SUBTAB_PATH,
@@ -85,22 +86,37 @@ export function App() {
   const [currentPath, setCurrentPath] = useState<string>(initialRoute.canonicalPath);
   const [eventsTab, setEventsTab] = useState<EventsSubTab>(initialRoute.eventsTab || 'maps');
   const [circleTab, setCircleTab] = useState<CircleSubTab>(initialRoute.circleTab || 'overview');
+  const pathHistoryRef = useRef<string[]>([initialRoute.canonicalPath]);
+  const lastExitPromptAtRef = useRef<number>(0);
 
-  const navigateToPath = useCallback((rawPath: string, replace = false) => {
-    const parsed = parseMaimaiPathname(rawPath);
-    setSection(parsed.section);
-    setCurrentPath(parsed.canonicalPath);
-    if (parsed.eventsTab) setEventsTab(parsed.eventsTab);
-    if (parsed.circleTab) setCircleTab(parsed.circleTab);
+  const navigateToPath = useCallback(
+    (rawPath: string, replace = false, recordHistory = true) => {
+      const parsed = parseMaimaiPathname(rawPath);
+      setSection(parsed.section);
+      setCurrentPath(parsed.canonicalPath);
+      if (parsed.eventsTab) setEventsTab(parsed.eventsTab);
+      if (parsed.circleTab) setCircleTab(parsed.circleTab);
 
-    if (window.location.pathname !== parsed.canonicalPath) {
-      if (replace) {
-        window.history.replaceState({}, '', parsed.canonicalPath);
-      } else {
-        window.history.pushState({}, '', parsed.canonicalPath);
+      if (recordHistory) {
+        const stack = pathHistoryRef.current;
+        if (replace && stack.length > 0) {
+          stack[stack.length - 1] = parsed.canonicalPath;
+        } else if (stack[stack.length - 1] !== parsed.canonicalPath) {
+          stack.push(parsed.canonicalPath);
+          if (stack.length > 50) stack.shift();
+        }
       }
-    }
-  }, []);
+
+      if (window.location.pathname !== parsed.canonicalPath) {
+        if (replace) {
+          window.history.replaceState({}, '', parsed.canonicalPath);
+        } else {
+          window.history.pushState({}, '', parsed.canonicalPath);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (
@@ -157,6 +173,41 @@ export function App() {
   );
 
   const [loading, setLoading] = useState(true);
+
+  // Android hardware / gesture back button support for dialogs, drawers, and route history
+  useBackHandler(cautionOpen, () => setCautionOpen(false));
+  useBackHandler(connectOpen, () => setConnectOpen(false));
+  useBackHandler(serverDialogOpen, () => setServerDialogOpen(false));
+  useBackHandler(themeDrawerOpen, () => setThemeDrawerOpen(false));
+  useBackHandler(Boolean(inspectItem), () => setInspectItem(null));
+
+  useEffect(() => {
+    return setRootBackHandler(() => {
+      const stack = pathHistoryRef.current;
+      if (stack.length > 1) {
+        stack.pop();
+        const prevPath = stack[stack.length - 1];
+        navigateToPath(prevPath, true, false);
+        return true;
+      }
+
+      const homePath = SECTION_DEFAULT_PATH.overview;
+      if (currentPath !== homePath) {
+        pathHistoryRef.current = [homePath];
+        navigateToPath(homePath, true, false);
+        return true;
+      }
+
+      // Already on Overview root — require a second press within 2s to exit cleanly
+      const now = Date.now();
+      if (now - lastExitPromptAtRef.current < 2000) {
+        return false;
+      }
+      lastExitPromptAtRef.current = now;
+      setToast({ message: 'Press back again to exit Maiterial Net', severity: 'info' });
+      return true;
+    });
+  }, [currentPath, navigateToPath]);
   const [refreshing, setRefreshing] = useState(false);
   const [isLive, setIsLive] = useState(false);
   const [serverState, setServerState] = useState<ServerState | null>(null);
