@@ -22,12 +22,13 @@
 - **Cabinet Options & Favorite Songs**: Manage cabinet game options, Favorite Songs, player name, friend registration skip setting, startup caution toggle, and route proxy inspector.
 - **Mobile-First Material You UI**: Dynamic seed palettes (*Prism Sky*, *Master Violet*, *Coral*, *Emerald*, *Amber*), Dark/Light mode, responsive phone layout, and a top-bar Search popup button on compact screens.
 
-## What's Currently Not Working/Incomplete (That I Discovered, There Might Be More Unidentified Bugs)
+## Problems, Bugs, and Missing Features (That I Discovered, There Might Be More Unidentified Bugs)
 
 - **Event and Chiho Area Details**: Currently can't show the progress correctly while on Live Mode.
 - **Friends**: Very limited function wise and still can't show the user friend code correctly (Currently showing as `—`).
 - **Account Management**: Basically anything from friend management (unfriend, rivals, favorite) and circle member is not available right now.
 - **Circle**: Circle challange song is now showing the progress and current song correctly.
+- **Songs**: Maybe lagging a lot because it needs to load many things.
 
 ## Data Sources & Attribution
 
