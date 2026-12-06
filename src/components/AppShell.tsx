@@ -476,6 +476,7 @@ export function AppShell({
           color="transparent"
           elevation={0}
           sx={{
+            pt: 'env(safe-area-inset-top)',
             bgcolor: `${theme.m3.surface}e6`,
             backdropFilter: 'blur(12px)',
             borderBottom: `1px solid ${theme.m3.outlineVariant}44`,

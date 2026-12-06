@@ -91,6 +91,9 @@ function rewriteAssetUrlsDeep<T>(value: T, base: string): T {
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const base = getBackendBaseUrl();
+  if (isNativeApp() && !base) {
+    throw new Error('BACKEND_NOT_CONFIGURED');
+  }
   const fullUrl = resolveApiUrl(url);
   const storedSid = base ? getStoredSessionToken() : '';
 
@@ -114,9 +117,18 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
 
-  const data = await res.json().catch(() => ({}));
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    if (!res.ok) {
+      throw new Error(`Request failed (${res.status})`);
+    }
+    // Capacitor WebView local static server returns index.html (200 text/html) for unknown /api/* paths
+    throw new Error('BACKEND_NOT_CONFIGURED');
+  }
+
+  const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new Error(data?.error || `Request failed (${res.status})`);
   }
   return rewriteAssetUrlsDeep(data as T, base);
 }

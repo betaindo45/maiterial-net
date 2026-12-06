@@ -9,6 +9,7 @@ import {
   Skeleton,
   Snackbar,
   Stack,
+  TextField,
   ThemeProvider,
   Typography,
 } from '@mui/material';
@@ -30,7 +31,13 @@ import { CirclePage } from './pages/CirclePage';
 import { FriendsPage } from './pages/FriendsPage';
 import { CollectionsPage } from './pages/CollectionsPage';
 import { OptionsPage } from './pages/OptionsPage';
-import { maimaiApi } from './services/api';
+import {
+  getBackendBaseUrl,
+  isNativeApp,
+  maimaiApi,
+  setBackendBaseUrl,
+  testBackendHealth,
+} from './services/api';
 import {
   CIRCLE_SUBTAB_PATH,
   EVENTS_SUBTAB_PATH,
@@ -153,6 +160,9 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [isLive, setIsLive] = useState(false);
   const [serverState, setServerState] = useState<ServerState | null>(null);
+  const [quickBackendUrl, setQuickBackendUrl] = useState(() => getBackendBaseUrl());
+  const [quickBackendBusy, setQuickBackendBusy] = useState(false);
+  const [quickBackendError, setQuickBackendError] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     message: string;
     severity: 'success' | 'info' | 'warning';
@@ -287,6 +297,9 @@ export function App() {
             throw err;
           }
         }
+        if (!profileRes || typeof profileRes.name !== 'string') {
+          throw new Error('BACKEND_NOT_CONFIGURED');
+        }
         setProfile(profileRes);
 
         // On Overview, load only Rating + Recent (paced); for any other initial tab, load just that tab!
@@ -296,15 +309,17 @@ export function App() {
           maimaiApi.getRoutes(),
         ]);
 
-        if (ratingSettled.status === 'fulfilled') {
+        if (ratingSettled.status === 'fulfilled' && Array.isArray(ratingSettled.value?.newSongs)) {
           setRating(ratingSettled.value);
           loadedSectionsRef.current.add('rating');
         }
-        if (recordsSettled.status === 'fulfilled') {
+        if (recordsSettled.status === 'fulfilled' && Array.isArray(recordsSettled.value?.records)) {
           setRecords(recordsSettled.value.records);
           loadedSectionsRef.current.add('records');
         }
-        if (routesSettled.status === 'fulfilled') setRoutes(routesSettled.value.routes);
+        if (routesSettled.status === 'fulfilled' && Array.isArray(routesSettled.value?.routes)) {
+          setRoutes(routesSettled.value.routes);
+        }
 
         if (
           ['songs', 'album', 'events', 'shop', 'circle', 'friends', 'collections', 'options'].includes(
@@ -326,13 +341,16 @@ export function App() {
           });
         }
       } catch (err) {
-        setToast({
-          message:
-            err instanceof Error
-              ? `Unable to sync: ${err.message}`
-              : 'Unable to sync with local backend.',
-          severity: 'warning',
-        });
+        const msg = err instanceof Error ? err.message : '';
+        if (msg === 'BACKEND_NOT_CONFIGURED') {
+          setProfile(null);
+          setRating(null);
+        } else {
+          setToast({
+            message: msg ? `Unable to sync: ${msg}` : 'Unable to sync with local backend.',
+            severity: 'warning',
+          });
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -553,8 +571,8 @@ export function App() {
             <Skeleton variant="rounded" height={340} sx={{ borderRadius: 6 }} />
           </Stack>
         ) : !profile || !rating ? (
-          <Card sx={{ maxWidth: 560, mx: 'auto', mt: 4 }}>
-            <CardContent sx={{ p: { xs: 2.5, sm: 3.5 }, textAlign: 'center' }}>
+          <Card sx={{ maxWidth: 540, mx: 'auto', mt: { xs: 1.5, sm: 4 } }}>
+            <CardContent sx={{ p: { xs: 2.2, sm: 3.5 }, textAlign: 'center' }}>
               <Box
                 component="img"
                 src="/derakuma.png"
@@ -564,19 +582,65 @@ export function App() {
               <Typography variant="h5" fontWeight={800} gutterBottom>
                 Connect to Maiterial Net Server
               </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
-                Unable to reach a local Maiterial Net backend yet. If you are using the Android app,
-                enter your PC/LAN or self-hosted Maiterial Net server URL (e.g.{' '}
-                <code>http://192.168.1.50:3001</code>) in Server Settings.
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                {isNativeApp()
+                  ? 'Enter the URL of your Maiterial Net server (running on your PC/LAN or VPS) to load your dashboard.'
+                  : 'Unable to reach a local Maiterial Net backend yet. Enter a remote server URL below or start the local server.'}
               </Typography>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} justifyContent="center">
-                <Button variant="contained" onClick={() => setServerDialogOpen(true)}>
-                  Configure Server URL
-                </Button>
-                <Button variant="outlined" onClick={() => loadCoreData(false)}>
-                  Retry Connection
-                </Button>
+
+              <Stack
+                component="form"
+                spacing={1.5}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setQuickBackendError(null);
+                  setQuickBackendBusy(true);
+                  try {
+                    const check = await testBackendHealth(quickBackendUrl);
+                    if (!check.ok) {
+                      setQuickBackendError(check.error || 'Could not reach server.');
+                      return;
+                    }
+                    const saved = setBackendBaseUrl(quickBackendUrl);
+                    setQuickBackendUrl(saved);
+                    resetPrivateState();
+                    await loadCoreData(false, `Connected to ${saved}!`);
+                  } finally {
+                    setQuickBackendBusy(false);
+                  }
+                }}
+              >
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="Maiterial Net Server URL"
+                  placeholder="http://192.168.1.50:3001 or https://maiterial.example.com"
+                  value={quickBackendUrl}
+                  onChange={(e) => setQuickBackendUrl(e.target.value)}
+                />
+                {quickBackendError && (
+                  <Alert severity="error" sx={{ borderRadius: 3, textAlign: 'left' }}>
+                    {quickBackendError}
+                  </Alert>
+                )}
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} justifyContent="center">
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    disabled={quickBackendBusy || !quickBackendUrl.trim()}
+                  >
+                    {quickBackendBusy ? 'Connecting…' : 'Test & Connect'}
+                  </Button>
+                  <Button variant="outlined" onClick={() => loadCoreData(false)}>
+                    Retry Connection
+                  </Button>
+                </Stack>
               </Stack>
+
+              <Alert severity="info" sx={{ mt: 2.2, borderRadius: 3, textAlign: 'left' }}>
+                On your PC (same Wi-Fi), start the server with <code>HOST=0.0.0.0 npm start</code>,
+                then enter <code>http://YOUR-PC-IP:3001</code> above.
+              </Alert>
             </CardContent>
           </Card>
         ) : (
