@@ -34,6 +34,7 @@ import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import SystemUpdateRoundedIcon from '@mui/icons-material/SystemUpdateRounded';
 import type {
   FavoriteSongItem,
   GameOptionItem,
@@ -42,7 +43,7 @@ import type {
   MaimaiRouteInfo,
 } from '../types/maimai';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
-import { maimaiApi } from '../services/api';
+import { isNativeApp, maimaiApi } from '../services/api';
 import { SongArtThumb } from '../components/RatingBadge';
 
 interface OptionsPageProps {
@@ -55,6 +56,9 @@ interface OptionsPageProps {
   onSaveFriendRegist: (userOption: string, token?: string) => Promise<void>;
   onRemoveFavorite: (fav: FavoriteSongItem) => Promise<void>;
   onNavigatePath: (path: string) => void;
+  appVersion?: string;
+  checkingUpdate?: boolean;
+  onCheckForUpdates?: () => Promise<void>;
 }
 
 const OPTION_CATEGORIES: Array<'All' | GameOptionItem['category']> = [
@@ -77,6 +81,9 @@ export function OptionsPage({
   onSaveFriendRegist,
   onRemoveFavorite,
   onNavigatePath,
+  appVersion,
+  checkingUpdate,
+  onCheckForUpdates,
 }: OptionsPageProps) {
   const theme = useTheme();
   const [subTab, setSubTab] = useState<'cabinet' | 'favorites' | 'account' | 'routes'>('cabinet');
@@ -189,16 +196,29 @@ export function OptionsPage({
                 Cabinet Options, Favorite Songs & Settings
               </Typography>
             </Box>
-            <Button
-              size="small"
-              variant="outlined"
-              endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-              href={getUpstreamUrl('/maimai-mobile/home/userOption/')}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              /home/userOption/
-            </Button>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {isNativeApp() && onCheckForUpdates && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<SystemUpdateRoundedIcon fontSize="small" />}
+                  disabled={checkingUpdate}
+                  onClick={onCheckForUpdates}
+                >
+                  {checkingUpdate ? 'Checking…' : `Updates (v${appVersion || '1.0.0'})`}
+                </Button>
+              )}
+              <Button
+                size="small"
+                variant="outlined"
+                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
+                href={getUpstreamUrl('/maimai-mobile/home/userOption/')}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                /home/userOption/
+              </Button>
+            </Stack>
           </Stack>
 
           <Box sx={{ mt: 2.2, maxWidth: '100%' }}>
@@ -515,6 +535,44 @@ export function OptionsPage({
               </CardContent>
             </Card>
           </Grid>
+
+          {isNativeApp() && onCheckForUpdates && (
+            <Grid size={{ xs: 12 }}>
+              <Card>
+                <CardContent sx={{ p: 2.8 }}>
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: 'flex-start', sm: 'center' }}
+                    spacing={2}
+                  >
+                    <Box>
+                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.4 }}>
+                        <SystemUpdateRoundedIcon color="primary" fontSize="small" />
+                        <Typography variant="h6" fontWeight={800}>
+                          App Updates (GitHub Releases)
+                        </Typography>
+                      </Stack>
+                      <Typography variant="body2" color="text.secondary">
+                        Installed version:{' '}
+                        <strong className="mono-num">v{appVersion || '1.0.0'}</strong> • Checks{' '}
+                        <code>betaindo45/maiterial-net</code> releases for new Android APK updates.
+                      </Typography>
+                    </Box>
+                    <Button
+                      variant="contained"
+                      startIcon={<SystemUpdateRoundedIcon />}
+                      disabled={checkingUpdate}
+                      onClick={onCheckForUpdates}
+                      sx={{ flexShrink: 0 }}
+                    >
+                      {checkingUpdate ? 'Checking…' : 'Check for Updates'}
+                    </Button>
+                  </Stack>
+                </CardContent>
+              </Card>
+            </Grid>
+          )}
 
           <Grid size={{ xs: 12 }}>
             <Card>

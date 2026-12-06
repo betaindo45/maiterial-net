@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "net.maiterial.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        def envVersionCode = System.getenv("APP_VERSION_CODE")
+        def envVersionName = System.getenv("APP_VERSION_NAME")
+        versionCode envVersionCode ? Integer.parseInt(envVersionCode) : 1
+        versionName envVersionName ? envVersionName : "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

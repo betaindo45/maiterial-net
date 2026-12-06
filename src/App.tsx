@@ -20,6 +20,7 @@ import { CautionDialog, CAUTION_STORAGE_KEY } from './components/CautionDialog';
 import { ServerSwitcherDialog } from './components/ServerSwitcherDialog';
 import { ThemeDrawer } from './components/ThemeDrawer';
 import { ScoreDetailSheet, type InspectableItem } from './components/ScoreDetailSheet';
+import { UpdateDialog } from './components/UpdateDialog';
 import { OverviewPage } from './pages/OverviewPage';
 import { RatingPage } from './pages/RatingPage';
 import { SongsPage } from './pages/SongsPage';
@@ -39,6 +40,11 @@ import {
   testBackendHealth,
 } from './services/api';
 import { setRootBackHandler, useBackHandler } from './native/backNavigation';
+import {
+  checkForAppUpdate,
+  getInstalledAppVersion,
+  type UpdateReleaseInfo,
+} from './native/appUpdater';
 import {
   CIRCLE_SUBTAB_PATH,
   EVENTS_SUBTAB_PATH,
@@ -86,16 +92,33 @@ export function App() {
   const [currentPath, setCurrentPath] = useState<string>(initialRoute.canonicalPath);
   const [eventsTab, setEventsTab] = useState<EventsSubTab>(initialRoute.eventsTab || 'maps');
   const [circleTab, setCircleTab] = useState<CircleSubTab>(initialRoute.circleTab || 'overview');
+  const [navAnim, setNavAnim] = useState<{ key: number; direction: 'forward' | 'back' | 'none' }>({
+    key: 0,
+    direction: 'none',
+  });
+  const currentPathRef = useRef<string>(initialRoute.canonicalPath);
   const pathHistoryRef = useRef<string[]>([initialRoute.canonicalPath]);
   const lastExitPromptAtRef = useRef<number>(0);
 
   const navigateToPath = useCallback(
-    (rawPath: string, replace = false, recordHistory = true) => {
+    (
+      rawPath: string,
+      replace = false,
+      recordHistory = true,
+      direction: 'forward' | 'back' | 'none' = 'forward'
+    ) => {
       const parsed = parseMaimaiPathname(rawPath);
+      const changed = parsed.canonicalPath !== currentPathRef.current;
+      currentPathRef.current = parsed.canonicalPath;
       setSection(parsed.section);
       setCurrentPath(parsed.canonicalPath);
       if (parsed.eventsTab) setEventsTab(parsed.eventsTab);
       if (parsed.circleTab) setCircleTab(parsed.circleTab);
+
+      if (changed && direction !== 'none') {
+        setNavAnim((prev) => ({ key: prev.key + 1, direction }));
+        window.scrollTo({ top: 0, left: 0 });
+      }
 
       if (recordHistory) {
         const stack = pathHistoryRef.current;
@@ -128,6 +151,10 @@ export function App() {
 
     const onPopState = () => {
       const parsed = parseMaimaiPathname(window.location.pathname);
+      if (parsed.canonicalPath !== currentPathRef.current) {
+        currentPathRef.current = parsed.canonicalPath;
+        setNavAnim((prev) => ({ key: prev.key + 1, direction: 'back' }));
+      }
       setSection(parsed.section);
       setCurrentPath(parsed.canonicalPath);
       if (parsed.eventsTab) setEventsTab(parsed.eventsTab);
@@ -173,6 +200,55 @@ export function App() {
   );
 
   const [loading, setLoading] = useState(true);
+  const [appVersion, setAppVersion] = useState<string>('1.0.0');
+  const [updateRelease, setUpdateRelease] = useState<UpdateReleaseInfo | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await checkForAppUpdate({ manual: true });
+      if (info?.hasUpdate) {
+        setUpdateRelease(info);
+        setUpdateDialogOpen(true);
+      } else {
+        setToast({
+          message: `You're on the latest version (v${info?.currentVersion || appVersion}).`,
+          severity: 'success',
+        });
+      }
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Unable to check for updates.',
+        severity: 'warning',
+      });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [appVersion]);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let cancelled = false;
+    void getInstalledAppVersion().then((v) => {
+      if (!cancelled) setAppVersion(v.versionName);
+    });
+    const timer = window.setTimeout(() => {
+      void checkForAppUpdate({ manual: false })
+        .then((info) => {
+          if (!cancelled && info?.hasUpdate) {
+            setUpdateRelease(info);
+            setUpdateDialogOpen(true);
+          }
+        })
+        .catch(() => {});
+    }, 1800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   // Android hardware / gesture back button support for dialogs, drawers, and route history
   useBackHandler(cautionOpen, () => setCautionOpen(false));
@@ -187,14 +263,14 @@ export function App() {
       if (stack.length > 1) {
         stack.pop();
         const prevPath = stack[stack.length - 1];
-        navigateToPath(prevPath, true, false);
+        navigateToPath(prevPath, true, false, 'back');
         return true;
       }
 
       const homePath = SECTION_DEFAULT_PATH.overview;
       if (currentPath !== homePath) {
         pathHistoryRef.current = [homePath];
-        navigateToPath(homePath, true, false);
+        navigateToPath(homePath, true, false, 'back');
         return true;
       }
 
@@ -713,7 +789,41 @@ export function App() {
             </CardContent>
           </Card>
         ) : (
-          <>
+          <Box
+            key={navAnim.key}
+            sx={{
+              willChange: navAnim.direction !== 'none' ? 'transform, opacity' : undefined,
+              animation:
+                navAnim.direction === 'back'
+                  ? 'm3SharedAxisBack 230ms cubic-bezier(0.2, 0, 0, 1) both'
+                  : navAnim.direction === 'forward'
+                    ? 'm3SharedAxisForward 220ms cubic-bezier(0.2, 0, 0, 1) both'
+                    : 'none',
+              '@keyframes m3SharedAxisBack': {
+                from: {
+                  opacity: 0,
+                  transform: 'translate3d(-28px, 0, 0) scale(0.985)',
+                },
+                to: {
+                  opacity: 1,
+                  transform: 'translate3d(0, 0, 0) scale(1)',
+                },
+              },
+              '@keyframes m3SharedAxisForward': {
+                from: {
+                  opacity: 0,
+                  transform: 'translate3d(28px, 0, 0) scale(0.985)',
+                },
+                to: {
+                  opacity: 1,
+                  transform: 'translate3d(0, 0, 0) scale(1)',
+                },
+              },
+              '@media (prefers-reduced-motion: reduce)': {
+                animation: 'none',
+              },
+            }}
+          >
             {section === 'overview' && (
               <OverviewPage
                 profile={profile}
@@ -799,11 +909,14 @@ export function App() {
                   onSaveFriendRegist={handleSaveFriendRegist}
                   onRemoveFavorite={handleRemoveFavorite}
                   onNavigatePath={(p) => navigateToPath(p)}
+                  appVersion={appVersion}
+                  checkingUpdate={checkingUpdate}
+                  onCheckForUpdates={handleCheckForUpdates}
                 />
               ) : (
                 <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
               ))}
-          </>
+          </Box>
         )}
       </AppShell>
 
@@ -860,6 +973,12 @@ export function App() {
         item={inspectItem}
         onClose={() => setInspectItem(null)}
         b50Floor={b50Floor}
+      />
+
+      <UpdateDialog
+        open={updateDialogOpen}
+        release={updateRelease}
+        onClose={() => setUpdateDialogOpen(false)}
       />
 
       <Snackbar

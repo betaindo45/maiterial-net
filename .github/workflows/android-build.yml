@@ -64,7 +64,20 @@ jobs:
           else
             TAG="build-${GITHUB_RUN_NUMBER}"
           fi
+          CLEAN_VER="${TAG#v}"
+          if [[ "$CLEAN_VER" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))? ]]; then
+            MAJ="${BASH_REMATCH[1]}"
+            MIN="${BASH_REMATCH[2]}"
+            PAT="${BASH_REMATCH[4]:-0}"
+            VER_NAME="${MAJ}.${MIN}.${PAT}"
+            VER_CODE=$(( MAJ * 10000 + MIN * 100 + PAT ))
+          else
+            VER_NAME="1.0.${GITHUB_RUN_NUMBER}"
+            VER_CODE=$(( 10000 + GITHUB_RUN_NUMBER ))
+          fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
 
       - name: Build Signed Release APK
         working-directory: android
@@ -74,6 +87,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
             echo "::error::Missing Android signing secrets. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in Settings -> Secrets and variables -> Actions."

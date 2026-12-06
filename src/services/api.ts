@@ -226,7 +226,12 @@ export const maimaiApi = {
       body: JSON.stringify({ sid, password, retention, serverId, autoSwitch }),
     }),
 
-  connectWithCookies: (cookieString: string, serverId?: ServerId, autoSwitch?: boolean) =>
+  connectWithCookies: (
+    cookieString: string,
+    serverId?: ServerId,
+    autoSwitch?: boolean,
+    retention = true
+  ) =>
     fetchJson<{
       ok: boolean;
       mode: 'live';
@@ -236,7 +241,7 @@ export const maimaiApi = {
       connectedAt?: string;
     }>('/api/auth/cookie', {
       method: 'POST',
-      body: JSON.stringify({ cookieString, serverId, autoSwitch }),
+      body: JSON.stringify({ cookieString, serverId, autoSwitch, retention }),
     }),
 
   logout: () =>

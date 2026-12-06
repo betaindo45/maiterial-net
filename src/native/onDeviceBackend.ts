@@ -43,6 +43,12 @@ import {
   searchGamerchChihosByVersion,
 } from './browserChihoCatalog';
 import { nativeFetchImageAsDataUrl, nativeHttpRequest } from './nativeHttp';
+import {
+  clearPersistedAuth,
+  loadPersistedAuth,
+  savePersistedAuth,
+  type PersistedAuthSession,
+} from './secureAuth';
 import type {
   DifficultyIndex,
   FriendItem,
@@ -147,6 +153,9 @@ interface OnDeviceState {
   cookies: Map<string, Map<string, CookieRecord>>;
   authenticated: boolean;
   mode: 'live' | 'demo';
+  retention: boolean;
+  authKind?: 'sega' | 'cookie';
+  savedCredentials?: { sid: string; password: string };
   playerName?: string;
   connectedAt?: string;
   lastError?: string;
@@ -175,6 +184,7 @@ const state: OnDeviceState = {
   cookies: new Map(),
   authenticated: false,
   mode: 'demo',
+  retention: false,
   discoveredPaths: new Set(),
   pageCache: new Map(),
   imageCache: new Map(),
@@ -187,6 +197,133 @@ const state: OnDeviceState = {
   demoRemovedFavorites: new Set(),
   demoEquipped: new Map(),
 };
+
+let restorePromise: Promise<void> | null = null;
+
+function serializeCookies(): Array<[string, Array<[string, CookieRecord]>]> {
+  const out: Array<[string, Array<[string, CookieRecord]>]> = [];
+  for (const [host, jar] of state.cookies.entries()) {
+    out.push([host, Array.from(jar.entries())]);
+  }
+  return out;
+}
+
+async function persistSessionIfRemembered(): Promise<void> {
+  if (!state.authenticated || state.mode !== 'live' || !state.retention) return;
+  const payload: PersistedAuthSession = {
+    version: 1,
+    serverId: state.serverId,
+    customOrigin: state.customOrigin,
+    autoSwitch: state.autoSwitch,
+    playerName: state.playerName,
+    connectedAt: state.connectedAt,
+    retention: true,
+    authKind: state.authKind || (state.savedCredentials ? 'sega' : 'cookie'),
+    ...(state.savedCredentials
+      ? { sid: state.savedCredentials.sid, password: state.savedCredentials.password }
+      : {}),
+    cookies: serializeCookies(),
+  };
+  await savePersistedAuth(payload);
+}
+
+async function ensureSessionRestored(): Promise<void> {
+  if (restorePromise) return restorePromise;
+  restorePromise = (async () => {
+    const saved = await loadPersistedAuth();
+    if (!saved || !saved.retention) return;
+
+    const validIds: ServerId[] = ['intl', 'jp', 'custom'];
+    if (validIds.includes(saved.serverId)) {
+      state.serverId = saved.serverId;
+    }
+    state.customOrigin = normalizeCustomOrigin(saved.customOrigin);
+    state.autoSwitch = Boolean(saved.autoSwitch ?? true);
+    state.retention = true;
+    state.authKind = saved.authKind || (saved.sid && saved.password ? 'sega' : 'cookie');
+    if (saved.sid && saved.password) {
+      state.savedCredentials = { sid: saved.sid, password: saved.password };
+    }
+    state.playerName = saved.playerName;
+    state.connectedAt = saved.connectedAt;
+
+    state.cookies.clear();
+    for (const [host, entries] of saved.cookies || []) {
+      if (!host || !Array.isArray(entries)) continue;
+      const jar = new Map<string, CookieRecord>();
+      for (const [name, rec] of entries) {
+        if (name && rec && typeof rec.value === 'string') {
+          jar.set(name, {
+            value: rec.value,
+            secure: Boolean(rec.secure),
+            path: rec.path || '/',
+            hostOnly: Boolean(rec.hostOnly),
+          });
+        }
+      }
+      if (jar.size > 0) state.cookies.set(host, jar);
+    }
+
+    if (state.cookies.size > 0 || state.savedCredentials) {
+      state.authenticated = true;
+      state.mode = 'live';
+    }
+  })();
+  return restorePromise;
+}
+
+/**
+ * Attempt seamless session recovery when an upstream page redirects to login:
+ * 1) Try SEGA's `clal` auto-renewal redirect via `/maimai-mobile/`
+ * 2) If `clal` expired and encrypted credentials are saved in Android Keystore, silently re-authenticate
+ */
+async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
+  const def = getActiveServerDef();
+  if (def.id === 'demo') return false;
+
+  // Step 1: Try `clal` auto-renewal first
+  try {
+    const renew = await fetchWithJar(`${def.origin}/maimai-mobile/`, {}, 12, epoch);
+    if (state.authEpoch !== epoch) return false;
+    const homeCheck = await selectFirstAimeIfNeeded(def.origin, renew, epoch);
+    if (state.authEpoch !== epoch) return false;
+    if (homeCheck.ok && homeCheck.homeHtml) {
+      cachePage(`${def.origin}/maimai-mobile/home/`, homeCheck.homeHtml);
+      await persistSessionIfRemembered();
+      return true;
+    }
+  } catch {
+    // fall through to silent credential re-login
+  }
+
+  // Step 2: Silent re-login using Keystore-saved credentials (if user enabled auto-login)
+  if (!state.savedCredentials) return false;
+  const { sid, password } = state.savedCredentials;
+  const srv = state.serverId === 'demo' ? 'intl' : state.serverId;
+  try {
+    state.cookies.clear();
+    const attempt = await attemptLoginOnServer(srv, sid, password, true, epoch);
+    if (state.authEpoch !== epoch) return false;
+    if (attempt.ok && attempt.homeHtml) {
+      state.authenticated = true;
+      state.mode = 'live';
+      state.connectedAt = new Date().toISOString();
+      state.lastError = undefined;
+      cachePage(`${getActiveServerDef().origin}/maimai-mobile/home/`, attempt.homeHtml);
+      try {
+        const prof = parseHomeAndPlayerData(attempt.homeHtml);
+        if (prof.name) state.playerName = prof.name;
+      } catch {
+        // ignore
+      }
+      await persistSessionIfRemembered();
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
 
 function normalizeCustomOrigin(raw?: string): string {
   if (!raw || typeof raw !== 'string') return '';
@@ -667,6 +804,9 @@ async function loginWithSegaIdOnDevice(
         state.serverId = srv;
         state.authenticated = true;
         state.mode = 'live';
+        state.retention = retention;
+        state.authKind = 'sega';
+        state.savedCredentials = retention ? { sid, password } : undefined;
         state.connectedAt = new Date().toISOString();
         state.lastError = undefined;
         invalidateCache();
@@ -676,6 +816,11 @@ async function loginWithSegaIdOnDevice(
           state.playerName = prof.name;
         } catch {
           // ignore
+        }
+        if (retention) {
+          await persistSessionIfRemembered();
+        } else {
+          await clearPersistedAuth();
         }
         return {
           ok: true,
@@ -695,7 +840,8 @@ async function loginWithSegaIdOnDevice(
 async function connectWithCookiesOnDevice(
   cookieString: string,
   requestedServer?: ServerId,
-  autoSwitch?: boolean
+  autoSwitch?: boolean,
+  retention = true
 ) {
   return enqueueTask(async (epoch) => {
     if (typeof autoSwitch === 'boolean') state.autoSwitch = autoSwitch;
@@ -745,6 +891,9 @@ async function connectWithCookiesOnDevice(
           const switchedServer = srv !== startServer;
           state.authenticated = true;
           state.mode = 'live';
+          state.retention = retention;
+          state.authKind = 'cookie';
+          state.savedCredentials = undefined;
           state.connectedAt = new Date().toISOString();
           state.lastError = undefined;
           invalidateCache();
@@ -754,6 +903,11 @@ async function connectWithCookiesOnDevice(
             state.playerName = prof.name;
           } catch {
             // ignore
+          }
+          if (retention) {
+            await persistSessionIfRemembered();
+          } else {
+            await clearPersistedAuth();
           }
           return {
             ok: true,
@@ -794,13 +948,28 @@ async function fetchMaimaiPage(
         return cached.html;
       }
     }
-    const res = await fetchWithJar(
+    let res = await fetchWithJar(
       url,
       { headers: { Referer: `${def.origin}/maimai-mobile/home/` } },
       12,
       epoch
     );
     if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
+    if (isAuthErrorPage(res.finalUrl, res.text)) {
+      const recovered = await tryRecoverExpiredSession(epoch);
+      if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
+      if (recovered) {
+        const activeDef = getActiveServerDef();
+        const retryUrl = resolveSameOriginMaimaiUrl(activeDef.origin, pagePath);
+        res = await fetchWithJar(
+          retryUrl,
+          { headers: { Referer: `${activeDef.origin}/maimai-mobile/home/` } },
+          12,
+          epoch
+        );
+        if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
+      }
+    }
     if (isAuthErrorPage(res.finalUrl, res.text)) {
       state.authenticated = false;
       state.mode = 'demo';
@@ -811,6 +980,7 @@ async function fetchMaimaiPage(
       throw new Error('Upstream page error.');
     }
     cachePage(url, res.text);
+    void persistSessionIfRemembered();
     return res.text;
   });
 }
@@ -840,7 +1010,7 @@ async function postMaimaiForm(
     const url = resolveSameOriginMaimaiUrl(def.origin, targetPath);
     const referer = resolveSameOriginMaimaiUrl(def.origin, refererPath);
     const body = new URLSearchParams(fields).toString();
-    const res = await fetchWithJar(
+    let res = await fetchWithJar(
       url,
       {
         method: 'POST',
@@ -856,6 +1026,28 @@ async function postMaimaiForm(
     );
     if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
     if (isAuthErrorPage(res.finalUrl, res.text)) {
+      const recovered = await tryRecoverExpiredSession(epoch);
+      if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
+      if (recovered) {
+        const activeDef = getActiveServerDef();
+        res = await fetchWithJar(
+          resolveSameOriginMaimaiUrl(activeDef.origin, targetPath),
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              Referer: resolveSameOriginMaimaiUrl(activeDef.origin, refererPath),
+              Origin: activeDef.origin,
+            },
+            body,
+          },
+          12,
+          epoch
+        );
+        if (state.authEpoch !== epoch) throw new Error('SESSION_REVOKED');
+      }
+    }
+    if (isAuthErrorPage(res.finalUrl, res.text)) {
       state.authenticated = false;
       state.mode = 'demo';
       throw new Error('SESSION_EXPIRED');
@@ -863,6 +1055,7 @@ async function postMaimaiForm(
     if (isGenericErrorPage(res.finalUrl, res.text)) {
       throw new Error('Action rejected by the upstream NET server (page error).');
     }
+    void persistSessionIfRemembered();
     return { finalUrl: res.finalUrl, text: res.text };
   });
 }
@@ -962,6 +1155,7 @@ async function probeServersOnDevice() {
  * Main on-device router handling every `/api/*` request locally inside the Android APK.
  */
 export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): Promise<T> {
+  await ensureSessionRestored();
   const method = (init?.method || 'GET').toUpperCase();
   const body =
     typeof init?.body === 'string' && init.body.trim()
@@ -1029,8 +1223,11 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
       state.authEpoch++;
       state.authenticated = false;
       state.mode = 'demo';
+      state.retention = false;
+      state.savedCredentials = undefined;
       state.cookies.clear();
       invalidateCache();
+      await clearPersistedAuth();
     }
     state.serverId = nextId;
     state.lastSwitchReason = `Selected ${getActiveServerDef().name}`;
@@ -1084,7 +1281,8 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     const res = await connectWithCookiesOnDevice(
       String(body.cookieString || ''),
       body.serverId,
-      body.autoSwitch
+      body.autoSwitch,
+      Boolean(body.retention ?? true)
     );
     if (!res.ok) throw new Error(res.error || 'Unable to verify session cookies.');
     return res as unknown as T;
@@ -1094,11 +1292,15 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     state.authEpoch++;
     state.authenticated = false;
     state.mode = 'demo';
+    state.retention = false;
+    state.authKind = undefined;
+    state.savedCredentials = undefined;
     state.playerName = undefined;
     state.connectedAt = undefined;
     state.cookies.clear();
     state.imageCache.clear();
     invalidateCache();
+    await clearPersistedAuth();
     return { ok: true, mode: 'demo' } as unknown as T;
   }
 

@@ -33,7 +33,7 @@ import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import CookieRoundedIcon from '@mui/icons-material/CookieRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
-import { maimaiApi } from '../services/api';
+import { isUsingOnDeviceBackend, maimaiApi } from '../services/api';
 import type { ServerId, ServerState } from '../types/maimai';
 
 interface ConnectDialogProps {
@@ -54,6 +54,7 @@ export function ConnectDialog({
   onDisconnected,
 }: ConnectDialogProps) {
   const theme = useTheme();
+  const onDeviceAndroid = isUsingOnDeviceBackend();
   const [tab, setTab] = useState(0);
   const [sid, setSid] = useState('');
   const [password, setPassword] = useState('');
@@ -121,7 +122,12 @@ export function ConnectDialog({
     setError(null);
     setLoading(true);
     try {
-      const res = await maimaiApi.connectWithCookies(cookieString, selectedServer, autoSwitch);
+      const res = await maimaiApi.connectWithCookies(
+        cookieString,
+        selectedServer,
+        autoSwitch,
+        retention
+      );
       setCookieString('');
       await onConnected(
         res.switchedServer
@@ -179,8 +185,9 @@ export function ConnectDialog({
             display="block"
             sx={{ mt: 0.4, lineHeight: 1.4 }}
           >
-            Credentials stay in memory only — never written to disk, with automatic <code>clal</code>{' '}
-            session renewal.
+            {onDeviceAndroid
+              ? 'With auto-login enabled, your session & credentials are encrypted in Android Keystore so Live Mode stays signed in after restarting.'
+              : 'Credentials stay in memory only — never written to disk, with automatic clal session renewal.'}
           </Typography>
         </Box>
         <IconButton
@@ -275,7 +282,7 @@ export function ConnectDialog({
             sx={{ mb: 2, borderRadius: 3 }}
             action={
               <Button color="inherit" size="small" onClick={handleDisconnect} disabled={loading}>
-                Disconnect
+                {onDeviceAndroid ? 'Disconnect & Forget' : 'Disconnect'}
               </Button>
             }
           >
@@ -372,7 +379,9 @@ export function ConnectDialog({
                   }
                   label={
                     <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, display: 'block' }}>
-                      Keep auto-login enabled (<code>clal</code> token auto-renews expired sessions)
+                      {onDeviceAndroid
+                        ? 'Remember login & keep Live Mode active after restarting (encrypted in Android Keystore)'
+                        : 'Keep auto-login enabled (clal token auto-renews expired sessions)'}
                     </Typography>
                   }
                 />
@@ -452,6 +461,24 @@ export function ConnectDialog({
                 required
                 InputProps={{ sx: { fontFamily: '"JetBrains Mono", monospace', fontSize: '0.82rem' } }}
               />
+
+              {onDeviceAndroid && (
+                <FormControlLabel
+                  sx={{ alignItems: 'center', mx: 0, gap: 0.75 }}
+                  control={
+                    <Switch
+                      checked={retention}
+                      onChange={(e) => setRetention(e.target.checked)}
+                      size="small"
+                    />
+                  }
+                  label={
+                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, display: 'block' }}>
+                      Remember session cookies across app restarts (encrypted in Android Keystore)
+                    </Typography>
+                  }
+                />
+              )}
             </Stack>
           </Box>
         )}
