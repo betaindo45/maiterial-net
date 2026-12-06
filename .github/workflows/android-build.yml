@@ -103,7 +103,7 @@ jobs:
           ls -lh app/build/outputs/apk/release/
 
       - name: Upload Unsigned APK artifact
-        uses: actions/upload-artifact@b4b15b8c7c6ac21eacc8fcf01d525b29225785e1 # v4.4.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unsigned-release-apk
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
@@ -117,7 +117,7 @@ jobs:
     permissions: {}
     steps:
       - name: Download Unsigned APK
-        uses: actions/download-artifact@fa0a91b85d4f404e4f4e00ecd3349419a4f93885 # v4.1.8
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: unsigned-release-apk
           path: unsigned-apk
@@ -167,7 +167,7 @@ jobs:
           ls -lh release-assets
 
       - name: Upload Signed Release APK artifact
-        uses: actions/upload-artifact@b4b15b8c7c6ac21eacc8fcf01d525b29225785e1 # v4.4.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Maiterial-Net-${{ needs.build.outputs.tag }}-release-apk
           path: release-assets/*.apk
@@ -188,7 +188,7 @@ jobs:
           persist-credentials: false
 
       - name: Download Signed Release APK
-        uses: actions/download-artifact@fa0a91b85d4f404e4f4e00ecd3349419a4f93885 # v4.1.8
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: Maiterial-Net-${{ needs.build.outputs.tag }}-release-apk
           path: release-assets
