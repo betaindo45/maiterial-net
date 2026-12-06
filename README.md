@@ -39,11 +39,23 @@
 
 ## Security & Safe Wrapper Protections
 
-- **Local-only by default**: Express binds to `127.0.0.1` (`HOST` env override available) with `X-Powered-By` disabled.
-- **Strict CORS, CSRF & Framing Protection**: Explicit local origin allowlist, `Origin` / `Sec-Fetch-Site` / `X-Requested-With` checks on all `POST /api/*` routes, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, and confirmation dialogs for irreversible actions.
-- **Session & Credential Hygiene**: Server-issued 48-hex `HttpOnly` session IDs, session rotation on login/cookie sync, atomic `authEpoch` + `AbortController` logout fencing, in-memory-only credentials (never written to disk), and SPA state/dialog credential clearing on logout or close.
-- **Hardened Outbound Proxy**: HTTPS-only non-loopback custom origins with DNS private-IP blocking, RFC 6265 cookie jar scoping, manual redirect allowlist validation, raster-image MIME allowlist + `sandbox` CSP on `/api/asset`, timeouts, and response size caps.
-- **Polite Wrapper Behavior**: Serialized per-session request queue with human pacing, on-demand tab loading, and 5-minute local page caching (no background scraping).
+### Shared Wrapper Protections
+- **Polite Wrapper Behavior**: Serialized per-session request queue with human pacing, strict on-demand tab loading, and 5-minute local page caching (never bulk-scrapes in the background).
+- **Scoped Upstream Isolation**: RFC 6265 cookie jar scoping, manual redirect allowlist validation across official portal & auth hosts, atomic `authEpoch` logout fencing, and confirmation dialogs before irreversible actions (such as maiMile exchanges).
+- **Clean Session Lifecycle**: In-memory session and UI state are cleared immediately on logout or dialog close, and expired live sessions prompt you to re-authenticate instead of leaking stale state.
+
+### Web / Local Server (Express BFF)
+- **Local-Only by Default**: Express binds strictly to `127.0.0.1` (`HOST` env override available) with `X-Powered-By` disabled.
+- **Strict CORS, CSRF & Framing Protection**: Explicit local origin allowlist, `Origin` / `Sec-Fetch-Site` / `X-Requested-With` validation on all `POST /api/*` routes, `X-Frame-Options: DENY`, and `Content-Security-Policy: frame-ancestors 'none'`.
+- **In-Memory Session & Credential Hygiene**: Server-issued 48-hex `HttpOnly` session IDs, session rotation on login/cookie sync, `AbortController` cancellation on logout, and strictly in-memory credentials (never written to disk).
+- **Hardened Outbound Proxy**: HTTPS-only non-loopback custom origins with DNS private-IP blocking, raster-image MIME allowlist + `sandbox` CSP on `/api/asset`, request timeouts, and response size caps.
+
+### Android Mobile App (Capacitor)
+- **Direct On-Device Requests (Zero Middleman)**: By default, the full BFF runs locally inside the app via native `CapacitorHttp` — your credentials and session cookies travel directly over HTTPS from your phone to the official portals, never through a third-party proxy unless you explicitly configure a custom remote server.
+- **Hardware-Backed Encrypted Persistent Login**: When auto-login / stay-signed-in is enabled, session data is encrypted with **AES-256-GCM** using a key generated and stored exclusively in **Android Keystore** and saved in app-private `MODE_PRIVATE` storage. Unchecking auto-login disables persistence, and tapping **Disconnect & Forget** immediately wipes stored credentials and cached snapshots.
+- **Hardened In-App Auto-Updater**: Release checks and APK downloads are strictly pinned to HTTPS URLs for `betaindo45/maiterial-net` on GitHub Releases and official GitHub asset CDNs, with per-hop redirect host validation and handoff to Android's system Package Installer via a private `FileProvider` (preserving Android's OS confirmation and APK signature checks).
+- **Minimal Permissions & Scoped Storage**: Declares only `INTERNET` and `REQUEST_INSTALL_PACKAGES` — no broad storage, camera, contacts, or location permissions. Exported B50 PNGs and Album files use Android **MediaStore** Scoped Storage with filename sanitization to save directly into `Downloads/MaiterialNet/`.
+- **Transparency Note (Play Protect & Optional LAN HTTP)**: `REQUEST_INSTALL_PACKAGES` is used solely for optional in-app GitHub Releases updates and may trigger standard Google Play Protect prompts on sideloaded APKs. Cleartext HTTP is permitted in the network security config only so users can optionally connect to a local PC/LAN server (`http://192.168.x.x:3001`); all built-in upstream portal and update connections remain strictly HTTPS.
 
 ## Getting Started
 
