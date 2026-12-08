@@ -22,6 +22,7 @@ import { ThemeDrawer } from './components/ThemeDrawer';
 import { ScoreDetailSheet, type InspectableItem } from './components/ScoreDetailSheet';
 import { UpdateDialog } from './components/UpdateDialog';
 import { OverviewPage } from './pages/OverviewPage';
+import { NewsPage } from './pages/NewsPage';
 import { RatingPage } from './pages/RatingPage';
 import { SongsPage } from './pages/SongsPage';
 import { RecordsPage } from './pages/RecordsPage';
@@ -1016,11 +1017,15 @@ export function App() {
                 records={records}
                 allSongs={songs}
                 progressHistory={progressHistory}
+                activeServerId={serverState?.activeServerId || 'intl'}
                 onNavigate={handleChangeSection}
                 onInspect={setInspectItem}
                 onOpenConnect={() => setConnectOpen(true)}
                 onSessionExpired={triggerSessionExpiredPrompt}
               />
+            )}
+            {section === 'news' && (
+              <NewsPage activeServerId={serverState?.activeServerId || 'intl'} />
             )}
             {section === 'rating' && (
               <RatingPage

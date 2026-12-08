@@ -1,5 +1,6 @@
 export type NavSection =
   | 'overview'
+  | 'news'
   | 'rating'
   | 'songs'
   | 'records'
@@ -23,6 +24,7 @@ export interface ParsedRoute {
 
 export const SECTION_DEFAULT_PATH: Record<NavSection, string> = {
   overview: '/maimai-mobile/home/',
+  news: '/news/',
   rating: '/maimai-mobile/home/ratingTargetMusic/',
   songs: '/maimai-mobile/record/musicGenre/',
   records: '/maimai-mobile/record/',
@@ -52,6 +54,9 @@ export const CIRCLE_SUBTAB_PATH: Record<CircleSubTab, string> = {
 export function parseMaimaiPathname(pathname: string): ParsedRoute {
   const clean = pathname.endsWith('/') ? pathname : `${pathname}/`;
 
+  if (clean.startsWith('/news/')) {
+    return { section: 'news', canonicalPath: '/news/' };
+  }
   if (clean.startsWith('/maimai-mobile/home/ratingTargetMusic/')) {
     return { section: 'rating', canonicalPath: '/maimai-mobile/home/ratingTargetMusic/' };
   }

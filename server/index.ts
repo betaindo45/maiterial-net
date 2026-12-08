@@ -29,6 +29,7 @@ import {
   probeAllServers,
   resolveServerDefinition,
 } from './servers.js';
+import { fetchOfficialNews } from './newsFeed.js';
 import {
   enrichEventMapDetailWithGamerch,
   mergeScoreBadgesFromLibrary,
@@ -1097,6 +1098,21 @@ app.get('/api/events/chiho-wiki', rateLimit('wiki', 60, 60_000), async (req, res
   } catch {
     res.status(502).json({
       error: 'Unable to fetch Gamerch Chiho wiki data.',
+    });
+  }
+});
+
+// Official news feed (INTL maimai.sega.com Notices POP / JP info-maimai.sega.jp RSS)
+app.get('/api/news', rateLimit('news', 60, 60_000), async (req, res) => {
+  resolveSession(req, res);
+  const region = safeString(req.query.region, 'intl', 16).trim();
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  try {
+    const data = await fetchOfficialNews(region, forceRefresh);
+    res.json(data);
+  } catch {
+    res.status(502).json({
+      error: 'Unable to fetch official news feed right now.',
     });
   }
 });

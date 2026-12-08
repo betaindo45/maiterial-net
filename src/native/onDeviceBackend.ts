@@ -33,6 +33,7 @@ import {
   DEMO_TOUR_MEMBERS,
 } from '../../server/demoData';
 import { MAIMAI_ROUTES } from '../../server/routesMap';
+import { fetchOfficialNewsOnDevice } from './browserNewsFeed';
 import {
   enrichFavoriteSong,
   enrichPlayRecord,
@@ -1793,6 +1794,12 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
       version: qp.get('version') || undefined,
       query: qp.get('q') || undefined,
     })) as unknown as T;
+  }
+
+  if (pathname === '/api/news') {
+    const region = qp.get('region') || (state.serverId === 'jp' ? 'jp' : 'intl');
+    const forceRefresh = qp.get('refresh') === '1' || qp.get('refresh') === 'true';
+    return (await fetchOfficialNewsOnDevice(region, forceRefresh)) as unknown as T;
   }
 
   // Shop

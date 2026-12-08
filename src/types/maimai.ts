@@ -581,3 +581,33 @@ export interface AuthStatus {
   aimeCards?: Array<{ idx: string; name: string }>;
   lastError?: string;
 }
+
+// --- Official News ---
+export type NewsRegion = 'intl' | 'jp';
+
+export interface NewsArticleItem {
+  id: string;
+  region: NewsRegion;
+  title: string;
+  publishedAt: string;
+  dateLabel: string;
+  category?: string;
+  summary?: string;
+  imageUrl?: string;
+  images?: string[];
+  paragraphs?: string[];
+  articleUrl: string;
+  pdfUrl?: string;
+  sourceLabel: string;
+}
+
+export interface NewsFeedResponse {
+  region: NewsRegion;
+  fetchedAt: string;
+  cached: boolean;
+  sourceName: string;
+  sourceUrl: string;
+  socialUrl: string;
+  socialLabel: string;
+  items: NewsArticleItem[];
+}

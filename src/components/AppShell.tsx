@@ -23,6 +23,7 @@ import {
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import DashboardRoundedIcon from '@mui/icons-material/DashboardRounded';
+import NewspaperRoundedIcon from '@mui/icons-material/NewspaperRounded';
 import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
 import LibraryMusicRoundedIcon from '@mui/icons-material/LibraryMusicRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
@@ -55,6 +56,7 @@ const PULL_THRESHOLD_PX = 64;
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: ReactNode; mobileQuick?: boolean }> = [
   { id: 'overview', label: 'Overview', icon: <DashboardRoundedIcon />, mobileQuick: true },
+  { id: 'news', label: 'News', icon: <NewspaperRoundedIcon /> },
   { id: 'rating', label: 'B50 Rating', icon: <TrendingUpRoundedIcon />, mobileQuick: true },
   { id: 'songs', label: 'Songs', icon: <LibraryMusicRoundedIcon />, mobileQuick: true },
   { id: 'records', label: 'Recent', icon: <HistoryRoundedIcon /> },

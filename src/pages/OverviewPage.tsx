@@ -20,7 +20,17 @@ import MilitaryTechRoundedIcon from '@mui/icons-material/MilitaryTechRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
 import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
-import type { Difficulty, DifficultyIndex, PlayerProfile, PlayRecord, RatingBreakdown, SongScore } from '../types/maimai';
+import NewspaperRoundedIcon from '@mui/icons-material/NewspaperRounded';
+import type {
+  Difficulty,
+  DifficultyIndex,
+  NewsArticleItem,
+  PlayerProfile,
+  PlayRecord,
+  RatingBreakdown,
+  ServerId,
+  SongScore,
+} from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -49,6 +59,7 @@ interface OverviewPageProps {
   records: PlayRecord[];
   allSongs?: SongScore[];
   progressHistory?: PlayerProgressData;
+  activeServerId?: ServerId;
   onNavigate: (section: NavSection) => void;
   onInspect: (item: InspectableItem) => void;
   onOpenConnect: () => void;
@@ -61,6 +72,7 @@ export function OverviewPage({
   records,
   allSongs = [],
   progressHistory,
+  activeServerId = 'intl',
   onNavigate,
   onInspect,
   onOpenConnect,
@@ -75,6 +87,29 @@ export function OverviewPage({
   const [milestoneDiff, setMilestoneDiff] = useState<'All' | Difficulty>('All');
   const [diffSongsCache, setDiffSongsCache] = useState<Partial<Record<Difficulty, SongScore[]>>>({});
   const [loadingDiff, setLoadingDiff] = useState(false);
+  const [latestNews, setLatestNews] = useState<NewsArticleItem[]>([]);
+  const [loadingNews, setLoadingNews] = useState(false);
+
+  const newsRegion = activeServerId === 'jp' ? 'jp' : 'intl';
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingNews(true);
+    maimaiApi
+      .getNews(newsRegion)
+      .then((res) => {
+        if (!cancelled) setLatestNews((res.items || []).slice(0, 3));
+      })
+      .catch(() => {
+        if (!cancelled) setLatestNews([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNews(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [newsRegion]);
 
   useEffect(() => {
     setDiffSongsCache({});
@@ -659,6 +694,91 @@ export function OverviewPage({
                     </Box>
                   ))}
                 </Stack>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent sx={{ p: 2.8 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.6 }}>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <NewspaperRoundedIcon fontSize="small" color="primary" />
+                    <Typography variant="h6" fontWeight={800}>
+                      Latest News
+                    </Typography>
+                    <Chip
+                      label={newsRegion === 'jp' ? 'JP' : 'INTL'}
+                      size="small"
+                      sx={{ fontWeight: 700, height: 22 }}
+                    />
+                  </Stack>
+                  <Button size="small" onClick={() => onNavigate('news')}>
+                    View all
+                  </Button>
+                </Stack>
+
+                {loadingNews && latestNews.length === 0 ? (
+                  <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1.5 }}>
+                    <CircularProgress size={18} />
+                    <Typography variant="body2" color="text.secondary">
+                      Loading official announcements...
+                    </Typography>
+                  </Stack>
+                ) : latestNews.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">
+                    Open the News page to check official International and Japan announcements.
+                  </Typography>
+                ) : (
+                  <Stack spacing={1.2}>
+                    {latestNews.map((item) => (
+                      <Box
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onNavigate('news')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') onNavigate('news');
+                        }}
+                        sx={{
+                          p: 1.2,
+                          borderRadius: 3.5,
+                          bgcolor: theme.m3.surfaceContainerLowest,
+                          border: `1px solid ${theme.m3.outlineVariant}55`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 1.4,
+                          cursor: 'pointer',
+                          '&:hover': { borderColor: theme.palette.primary.main },
+                        }}
+                      >
+                        {item.imageUrl && (
+                          <Box
+                            component="img"
+                            src={item.imageUrl}
+                            alt={item.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            sx={{
+                              width: 60,
+                              height: 44,
+                              borderRadius: 2,
+                              objectFit: 'cover',
+                              flexShrink: 0,
+                              bgcolor: theme.m3.surfaceContainerHigh,
+                            }}
+                          />
+                        )}
+                        <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+                          <Typography variant="caption" className="mono-num" color="text.secondary">
+                            {item.dateLabel}
+                          </Typography>
+                          <Typography variant="subtitle2" fontWeight={700} noWrap>
+                            {item.title}
+                          </Typography>
+                        </Box>
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
               </CardContent>
             </Card>
           </Stack>

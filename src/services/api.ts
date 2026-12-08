@@ -12,6 +12,8 @@ import type {
   GameOptionsData,
   LiveProxyPageResult,
   MaimaiRouteInfo,
+  NewsFeedResponse,
+  NewsRegion,
   PlayerProfile,
   PlayRecord,
   RatingBreakdown,
@@ -479,6 +481,11 @@ export const maimaiApi = {
     }),
 
   getRoutes: () => fetchJson<{ routes: MaimaiRouteInfo[] }>('/api/routes'),
+
+  getNews: (region: NewsRegion, refresh = false) =>
+    fetchJson<NewsFeedResponse>(
+      `/api/news?region=${encodeURIComponent(region)}${refresh ? '&refresh=1' : ''}`
+    ),
 
   inspectProxyPage: (path: string) =>
     fetchJson<LiveProxyPageResult>(`/api/proxy/page?path=${encodeURIComponent(path)}`),
