@@ -46,6 +46,7 @@ import {
 } from '../components/RatingBadge';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
+import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
 import { DIFFICULTY_META } from '../utils/rating';
 
 interface SongsPageProps {
@@ -391,7 +392,7 @@ export function SongsPage({
 }: SongsPageProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const [subMode, setSubMode] = useState<'library' | 'plates'>('library');
+  const [subMode, setSubMode] = useState<'library' | 'plates' | 'random'>('library');
   const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD'>('ALL');
   const [medalFilter, setMedalFilter] = useState<string>('all');
@@ -530,11 +531,14 @@ export function SongsPage({
         >
           <Tab value="library" label="Score Library" />
           <Tab value="plates" label="Plate Tracker" />
+          <Tab value="random" label="Random Picker" />
         </Tabs>
       </Box>
 
       {subMode === 'plates' ? (
         <PlateTrackerPanel songs={songs} onInspect={onInspect} />
+      ) : subMode === 'random' ? (
+        <RandomSongPickerPanel songs={songs} onInspect={onInspect} />
       ) : (
         <>
           {/* Header + Filter Surface */}
