@@ -14,12 +14,14 @@ import {
   MenuItem,
   Select,
   Stack,
+  Tab,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
+  Tabs,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
@@ -43,6 +45,7 @@ import {
   SongArtThumb,
 } from '../components/RatingBadge';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
+import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { DIFFICULTY_META } from '../utils/rating';
 
 interface SongsPageProps {
@@ -388,6 +391,7 @@ export function SongsPage({
 }: SongsPageProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const [subMode, setSubMode] = useState<'library' | 'plates'>('library');
   const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD'>('ALL');
   const [medalFilter, setMedalFilter] = useState<string>('all');
@@ -498,8 +502,43 @@ export function SongsPage({
 
   return (
     <Stack spacing={2.5}>
-      {/* Header + Filter Surface */}
-      <Card>
+      <Box sx={{ maxWidth: '100%' }}>
+        <Tabs
+          value={subMode}
+          onChange={(_, v) => setSubMode(v)}
+          variant="scrollable"
+          scrollButtons="auto"
+          allowScrollButtonsMobile
+          sx={{
+            display: 'inline-flex',
+            maxWidth: '100%',
+            bgcolor: theme.m3.surfaceContainerHigh,
+            borderRadius: 999,
+            p: 0.5,
+            minHeight: 42,
+            '& .MuiTabs-indicator': { display: 'none' },
+            '& .MuiTab-root': {
+              borderRadius: 999,
+              minHeight: 36,
+              px: { xs: 1.8, sm: 2.5 },
+              '&.Mui-selected': {
+                bgcolor: theme.m3.secondaryContainer,
+                color: theme.m3.onSecondaryContainer,
+              },
+            },
+          }}
+        >
+          <Tab value="library" label="Score Library" />
+          <Tab value="plates" label="Plate Tracker" />
+        </Tabs>
+      </Box>
+
+      {subMode === 'plates' ? (
+        <PlateTrackerPanel songs={songs} onInspect={onInspect} />
+      ) : (
+        <>
+          {/* Header + Filter Surface */}
+          <Card>
         <CardContent sx={{ p: { xs: 1.75, sm: 2.5 } }}>
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
@@ -862,6 +901,8 @@ export function SongsPage({
             </Button>
           )}
         </Box>
+      )}
+        </>
       )}
     </Stack>
   );
