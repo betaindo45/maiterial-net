@@ -11,6 +11,7 @@ import {
   IconButton,
   InputLabel,
   Link,
+  Menu,
   MenuItem,
   Select,
   Stack,
@@ -37,6 +38,7 @@ import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import FilterListRoundedIcon from '@mui/icons-material/FilterListRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import type { Difficulty, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -48,6 +50,7 @@ import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
 import { DIFFICULTY_META } from '../utils/rating';
+import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
 
 interface SongsPageProps {
   songs: SongScore[];
@@ -401,6 +404,7 @@ export function SongsPage({
   const [sortBy, setSortBy] = useState<SortKey>('rating');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
@@ -492,7 +496,12 @@ export function SongsPage({
       { rootMargin: '400px 0px' }
     );
     observer.observe(el);
-    return () => observer.disconnect();
+    const handleExport = async (format: ScoreExportFormat) => {
+    setExportAnchor(null);
+    await exportScoresFile(format, { songs });
+  };
+
+  return () => observer.disconnect();
   }, [visibleCount, filtered.length, loadMore]);
 
   const visibleSongs = useMemo(
@@ -500,6 +509,11 @@ export function SongsPage({
     [filtered, visibleCount]
   );
   const hasMore = visibleCount < filtered.length;
+
+  const handleExport = async (format: ScoreExportFormat) => {
+    setExportAnchor(null);
+    await exportScoresFile(format, { songs });
+  };
 
   return (
     <Stack spacing={2.5}>
@@ -557,7 +571,7 @@ export function SongsPage({
               </Typography>
             </Box>
 
-            <Stack direction="row" spacing={1} alignItems="center">
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               {searchQuery && (
                 <Chip
                   label={`Query: "${searchQuery}"`}
@@ -567,6 +581,30 @@ export function SongsPage({
                   variant="outlined"
                 />
               )}
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<DownloadRoundedIcon />}
+                disabled={songs.length === 0}
+                onClick={(e) => setExportAnchor(e.currentTarget)}
+              >
+                Export
+              </Button>
+              <Menu
+                anchorEl={exportAnchor}
+                open={Boolean(exportAnchor)}
+                onClose={() => setExportAnchor(null)}
+              >
+                <MenuItem onClick={() => void handleExport('library-csv')}>
+                  All Scores (CSV Spreadsheet)
+                </MenuItem>
+                <MenuItem onClick={() => void handleExport('library-json')}>
+                  Full Backup (JSON)
+                </MenuItem>
+                <MenuItem onClick={() => void handleExport('dxrating-json')}>
+                  DXRating.net Format (JSON)
+                </MenuItem>
+              </Menu>
               <ToggleButtonGroup
                 size="small"
                 exclusive
@@ -636,7 +674,12 @@ export function SongsPage({
             {DIFFS.map((d) => {
               const active = diffFilter === d;
               const diffColor = d === 'All' ? theme.palette.primary.main : DIFFICULTY_META[d].color;
-              return (
+              const handleExport = async (format: ScoreExportFormat) => {
+    setExportAnchor(null);
+    await exportScoresFile(format, { songs });
+  };
+
+  return (
                 <Chip
                   key={d}
                   label={d}

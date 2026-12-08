@@ -6,6 +6,7 @@ import {
   CardContent,
   Chip,
   Grid2 as Grid,
+  Menu,
   MenuItem,
   Select,
   Stack,
@@ -35,7 +36,7 @@ import {
   type RecommendationSort,
   type RecommendationTarget,
 } from '../utils/ratingTools';
-import { saveBlobFile } from '../native/nativeHttp';
+import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
 import type { PlayerProgressData } from '../utils/progressHistory';
 
 interface RatingPageProps {
@@ -58,6 +59,7 @@ export function RatingPage({
   const theme = useTheme();
   const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend' | 'simulator'>('new');
   const [b50ImageOpen, setB50ImageOpen] = useState(false);
+  const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [recBucket, setRecBucket] = useState<RecommendationBucket>('all');
   const [recTarget, setRecTarget] = useState<RecommendationTarget>('auto');
   const [recMaxGap, setRecMaxGap] = useState<number | 'any'>(2.0);
@@ -95,9 +97,13 @@ export function RatingPage({
     [rating, allSongs, recBucket, recTarget, recMaxGap, recSort]
   );
 
-  const handleExportJson = async () => {
-    const blob = new Blob([JSON.stringify(rating, null, 2)], { type: 'application/json' });
-    await saveBlobFile(blob, `maiterial-b50-${rating.totalRating}.json`);
+  const handleExport = async (format: ScoreExportFormat) => {
+    setExportAnchor(null);
+    await exportScoresFile(format, {
+      songs: allSongs.length > 0 ? allSongs : [...rating.newSongs, ...rating.oldSongs],
+      rating,
+      profile,
+    });
   };
 
   const newSharePct =
@@ -136,10 +142,24 @@ export function RatingPage({
                 variant="outlined"
                 size="small"
                 startIcon={<DownloadRoundedIcon />}
-                onClick={handleExportJson}
+                onClick={(e) => setExportAnchor(e.currentTarget)}
               >
-                Export B50 JSON
+                Export
               </Button>
+              <Menu
+                anchorEl={exportAnchor}
+                open={Boolean(exportAnchor)}
+                onClose={() => setExportAnchor(null)}
+              >
+                <MenuItem onClick={() => void handleExport('b50-json')}>B50 Breakdown (JSON)</MenuItem>
+                <MenuItem onClick={() => void handleExport('b50-csv')}>B50 Breakdown (CSV)</MenuItem>
+                <MenuItem onClick={() => void handleExport('library-json')}>
+                  Full Backup (JSON)
+                </MenuItem>
+                <MenuItem onClick={() => void handleExport('dxrating-json')}>
+                  DXRating.net Format (JSON)
+                </MenuItem>
+              </Menu>
             </Stack>
           </Stack>
 

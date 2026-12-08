@@ -39,6 +39,7 @@ public class FileSaverPlugin extends Plugin {
         m.put(".webp", "image/webp");
         m.put(".gif", "image/gif");
         m.put(".json", "application/json");
+        m.put(".csv", "text/csv");
         m.put(".zip", "application/zip");
         ALLOWED_EXT_TO_MIME = Collections.unmodifiableMap(m);
     }
