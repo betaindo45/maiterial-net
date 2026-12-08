@@ -148,3 +148,104 @@ export function buildRatingRecommendations(
 
   return results.slice(0, limit);
 }
+
+export interface SimulatedPlayInput {
+  id: string;
+  label: string;
+  chartKey?: string;
+  bucket: 'new' | 'old';
+  levelConstant: number;
+  achievement: number;
+}
+
+export interface RatingSimulationResult {
+  currentTotal: number;
+  simulatedTotal: number;
+  deltaTotal: number;
+  newTotal: number;
+  oldTotal: number;
+  newFloor: number;
+  oldFloor: number;
+  perPlay: Array<{
+    id: string;
+    label: string;
+    bucket: 'new' | 'old';
+    singleRating: number;
+    rank: ClearRank;
+    improvesTotal: boolean;
+  }>;
+}
+
+export function simulateWhatIfPlays(
+  rating: RatingBreakdown,
+  plays: SimulatedPlayInput[]
+): RatingSimulationResult {
+  const newMap = new Map<string, number>();
+  rating.newSongs.forEach((s, idx) => {
+    newMap.set(songChartKey(s) || `new-${idx}`, s.rating);
+  });
+
+  const oldMap = new Map<string, number>();
+  rating.oldSongs.forEach((s, idx) => {
+    oldMap.set(songChartKey(s) || `old-${idx}`, s.rating);
+  });
+
+  const sumTop = (map: Map<string, number>, cap: number): { total: number; floor: number } => {
+    const sorted = Array.from(map.values()).sort((a, b) => b - a).slice(0, cap);
+    const total = sorted.reduce((acc, v) => acc + v, 0);
+    const floor = sorted.length >= cap ? sorted[sorted.length - 1] : 0;
+    return { total, floor };
+  };
+
+  const baselineNew = sumTop(newMap, 15);
+  const baselineOld = sumTop(oldMap, 35);
+  const currentTotal =
+    rating.totalRating > 0 ? rating.totalRating : baselineNew.total + baselineOld.total;
+  const baselineSum = baselineNew.total + baselineOld.total;
+
+  const perPlay: RatingSimulationResult['perPlay'] = [];
+
+  for (let i = 0; i < plays.length; i++) {
+    const play = plays[i];
+    const clampedConst = Math.max(1, Math.min(15.5, play.levelConstant));
+    const clampedAch = Math.max(0, Math.min(101.0, play.achievement));
+    const singleRating = computeSingleSongRating(clampedConst, clampedAch);
+    const rank = getRankFromAchievement(clampedAch);
+
+    const targetMap = play.bucket === 'new' ? newMap : oldMap;
+    const cap = play.bucket === 'new' ? 15 : 35;
+    const before = sumTop(targetMap, cap).total;
+
+    const key = play.chartKey || `sim-${play.bucket}-${play.id}-${i}`;
+    const existing = targetMap.get(key) ?? 0;
+    if (singleRating > existing) {
+      targetMap.set(key, singleRating);
+    }
+
+    const after = sumTop(targetMap, cap).total;
+    perPlay.push({
+      id: play.id,
+      label: play.label,
+      bucket: play.bucket,
+      singleRating,
+      rank,
+      improvesTotal: after > before,
+    });
+  }
+
+  const finalNew = sumTop(newMap, 15);
+  const finalOld = sumTop(oldMap, 35);
+  const deltaTotal = Math.max(0, finalNew.total + finalOld.total - baselineSum);
+  const simulatedTotal = currentTotal + deltaTotal;
+
+  return {
+    currentTotal,
+    simulatedTotal,
+    deltaTotal,
+    newTotal: finalNew.total,
+    oldTotal: finalOld.total,
+    newFloor: finalNew.floor,
+    oldFloor: finalOld.floor,
+    perPlay,
+  };
+}

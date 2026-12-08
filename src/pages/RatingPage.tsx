@@ -27,6 +27,7 @@ import {
 } from '../components/RatingBadge';
 import { B50ImageDialog } from '../components/B50ImageDialog';
 import { ProgressHistoryCard } from '../components/ProgressHistoryCard';
+import { RatingSimulatorCard } from '../components/RatingSimulatorCard';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import {
   buildRatingRecommendations,
@@ -55,7 +56,7 @@ export function RatingPage({
   onInspect,
 }: RatingPageProps) {
   const theme = useTheme();
-  const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend'>('new');
+  const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend' | 'simulator'>('new');
   const [b50ImageOpen, setB50ImageOpen] = useState(false);
   const [recBucket, setRecBucket] = useState<RecommendationBucket>('all');
   const [recTarget, setRecTarget] = useState<RecommendationTarget>('auto');
@@ -172,7 +173,7 @@ export function RatingPage({
       </Card>
 
       {/* Recommended Rating-Up Targets Banner */}
-      {tab !== 'recommend' && topRecommendations.length > 0 && (
+      {tab !== 'recommend' && tab !== 'simulator' && topRecommendations.length > 0 && (
         <Card
           sx={{
             bgcolor: theme.m3.primaryContainer,
@@ -290,11 +291,14 @@ export function RatingPage({
           <Tab value="old" label={`Best 35 Old`} />
           <Tab value="all" label={`All 50`} />
           <Tab value="recommend" label="What to Play Next" />
+          <Tab value="simulator" label="What-If Simulator" />
         </Tabs>
       </Box>
 
-      {/* What to Play Next Recommender View */}
-      {tab === 'recommend' ? (
+      {/* What-If Rating Simulator */}
+      {tab === 'simulator' ? (
+        <RatingSimulatorCard rating={rating} allSongs={allSongs} />
+      ) : tab === 'recommend' ? (
         <Stack spacing={2}>
           <Card>
             <CardContent sx={{ p: 2.2 }}>
