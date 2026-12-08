@@ -1,13 +1,19 @@
 package net.maiterial.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -18,7 +24,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -76,6 +84,7 @@ public class FileSaverPlugin extends Plugin {
             else if (reqMime.startsWith("image/webp")) matchedExt = ".webp";
             else if (reqMime.startsWith("image/gif")) matchedExt = ".gif";
             else if (reqMime.startsWith("application/json")) matchedExt = ".json";
+            else if (reqMime.startsWith("text/csv")) matchedExt = ".csv";
             else if (reqMime.startsWith("application/zip")) matchedExt = ".zip";
             else return null;
 
@@ -192,6 +201,134 @@ public class FileSaverPlugin extends Plugin {
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("Failed to save file.");
+        }
+    }
+
+    private File writeTempClipboardImage(String rawName, String requestedMime, String base64Data) throws Exception {
+        if (base64Data == null || base64Data.isEmpty()) {
+            throw new IllegalArgumentException("Missing image data");
+        }
+        if (base64Data.length() > MAX_BASE64_CHARS) {
+            throw new IllegalArgumentException("Image exceeds maximum allowed size (25 MB).");
+        }
+        String safeName = sanitizeFilename(rawName, requestedMime);
+        if (safeName == null) {
+            throw new IllegalArgumentException("Unsupported image format or invalid filename.");
+        }
+        String lower = safeName.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".png") && !lower.endsWith(".jpg") && !lower.endsWith(".jpeg") && !lower.endsWith(".webp") && !lower.endsWith(".gif")) {
+            throw new IllegalArgumentException("Only raster images can be copied or shared.");
+        }
+
+        byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+        if (bytes == null || bytes.length == 0 || bytes.length > MAX_DECODED_BYTES) {
+            throw new IllegalArgumentException("Decoded image exceeds size limit.");
+        }
+
+        File dir = new File(getContext().getCacheDir(), "clipboard");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IllegalStateException("Unable to prepare image cache directory.");
+        }
+
+        // Keep at most the 5 newest temporary clipboard/share images so cache stays small
+        File[] existing = dir.listFiles();
+        if (existing != null && existing.length >= 6) {
+            Arrays.sort(existing, Comparator.comparingLong(File::lastModified));
+            for (int i = 0; i < existing.length - 4; i++) {
+                try {
+                    existing[i].delete();
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+        }
+
+        String uniqueName = System.currentTimeMillis() + "_" + safeName;
+        if (uniqueName.length() > MAX_FILENAME_LEN) {
+            int dot = safeName.lastIndexOf('.');
+            String ext = dot >= 0 ? safeName.substring(dot) : ".png";
+            uniqueName = System.currentTimeMillis() + ext;
+        }
+        File outFile = new File(dir, uniqueName);
+        String canonicalDir = dir.getCanonicalPath() + File.separator;
+        if (!outFile.getCanonicalPath().startsWith(canonicalDir)) {
+            throw new SecurityException("Blocked unsafe cache output path.");
+        }
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(bytes);
+            fos.flush();
+        }
+        return outFile;
+    }
+
+    private String resolveImageMime(File file) {
+        String lower = file.getName().toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".gif")) return "image/gif";
+        return "image/png";
+    }
+
+    @PluginMethod
+    public void copyImageToClipboard(PluginCall call) {
+        String rawName = call.getString("filename", "maiterial-image.png");
+        String requestedMime = call.getString("mimeType", "image/png");
+        String base64Data = call.getString("base64Data");
+        try {
+            File outFile = writeTempClipboardImage(rawName, requestedMime, base64Data);
+            Context ctx = getContext();
+            Uri contentUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+            getActivity().runOnUiThread(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm == null) {
+                        call.reject("Clipboard service unavailable.");
+                        return;
+                    }
+                    ClipData clip = ClipData.newUri(ctx.getContentResolver(), "Maiterial Net Image", contentUri);
+                    cm.setPrimaryClip(clip);
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    call.reject("Failed to copy image to clipboard.");
+                }
+            });
+        } catch (Exception e) {
+            call.reject(e.getMessage() != null ? e.getMessage() : "Failed to prepare image for clipboard.");
+        }
+    }
+
+    @PluginMethod
+    public void shareImage(PluginCall call) {
+        String rawName = call.getString("filename", "maiterial-image.png");
+        String requestedMime = call.getString("mimeType", "image/png");
+        String base64Data = call.getString("base64Data");
+        String title = call.getString("title", "Share Image");
+        try {
+            File outFile = writeTempClipboardImage(rawName, requestedMime, base64Data);
+            String mime = resolveImageMime(outFile);
+            Context ctx = getContext();
+            Uri contentUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+            getActivity().runOnUiThread(() -> {
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType(mime);
+                    send.putExtra(Intent.EXTRA_STREAM, contentUri);
+                    send.setClipData(ClipData.newRawUri("Maiterial Net Image", contentUri));
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(send, title);
+                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    getActivity().startActivity(chooser);
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    call.resolve(ret);
+                } catch (Exception e) {
+                    call.reject("Unable to open Android share sheet.");
+                }
+            });
+        } catch (Exception e) {
+            call.reject(e.getMessage() != null ? e.getMessage() : "Failed to prepare image for sharing.");
         }
     }
 }

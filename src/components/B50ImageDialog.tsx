@@ -17,6 +17,7 @@ import {
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import ShareRoundedIcon from '@mui/icons-material/ShareRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
@@ -26,7 +27,12 @@ import {
   type B50RenderResult,
   type B50ThemeId,
 } from '../utils/b50ImageGenerator';
-import { saveBlobFile } from '../native/nativeHttp';
+import {
+  canShareImages,
+  copyImageBlobToClipboard,
+  saveBlobFile,
+  shareImageBlob,
+} from '../native/nativeHttp';
 import { useBackHandler } from '../native/backNavigation';
 
 interface B50ImageDialogProps {
@@ -140,11 +146,10 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
 
   const handleCopyImage = async () => {
     if (!result) return;
+    setError(null);
+    const filename = `maiterial-net-b50-${sanitizeFileSegment(profile.name)}-${rating.totalRating}.png`;
     try {
-      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-        throw new Error('Image clipboard copy is not supported in this browser — use Download PNG.');
-      }
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': result.blob })]);
+      await copyImageBlobToClipboard(result.blob, filename);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2500);
     } catch (err) {
@@ -153,6 +158,18 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
           ? err.message
           : 'Could not copy image to clipboard — please use Download PNG.'
       );
+    }
+  };
+
+  const handleShareImage = async () => {
+    if (!result) return;
+    setError(null);
+    const filename = `maiterial-net-b50-${sanitizeFileSegment(profile.name)}-${rating.totalRating}.png`;
+    try {
+      await shareImageBlob(result.blob, filename, `Maiterial Net B50 (${rating.totalRating} RT)`);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      setError(err instanceof Error ? err.message : 'Unable to share PNG.');
     }
   };
 
@@ -296,7 +313,7 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
           Regenerate
         </Button>
 
-        <Stack direction="row" spacing={1.2}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           <Button
             variant="outlined"
             startIcon={copied ? <CheckRoundedIcon /> : <ContentCopyRoundedIcon />}
@@ -305,6 +322,16 @@ export function B50ImageDialog({ open, onClose, profile, rating }: B50ImageDialo
           >
             {copied ? 'Copied PNG!' : 'Copy Image'}
           </Button>
+          {canShareImages() && (
+            <Button
+              variant="outlined"
+              startIcon={<ShareRoundedIcon />}
+              disabled={!result || rendering}
+              onClick={handleShareImage}
+            >
+              Share
+            </Button>
+          )}
           <Button
             variant="contained"
             startIcon={savedPath ? <CheckRoundedIcon /> : <DownloadRoundedIcon />}

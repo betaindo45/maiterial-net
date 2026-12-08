@@ -14,6 +14,17 @@ interface FileSaverPluginInterface {
     mimeType: string;
     base64Data: string;
   }): Promise<{ savedPath: string }>;
+  copyImageToClipboard(options: {
+    filename: string;
+    mimeType: string;
+    base64Data: string;
+  }): Promise<{ ok: boolean }>;
+  shareImage(options: {
+    filename: string;
+    mimeType: string;
+    base64Data: string;
+    title?: string;
+  }): Promise<{ ok: boolean }>;
 }
 
 const FileSaver = registerPlugin<FileSaverPluginInterface>('FileSaver');
@@ -252,4 +263,88 @@ export async function saveBlobFile(blob: Blob, filename: string): Promise<string
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return filename;
+}
+
+async function convertBlobToPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob;
+  const bitmapUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode image for clipboard.'));
+      el.src = bitmapUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 430;
+    canvas.height = img.naturalHeight || 430;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable.');
+    ctx.drawImage(img, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed.'))), 'image/png');
+    });
+  } finally {
+    URL.revokeObjectURL(bitmapUrl);
+  }
+}
+
+/**
+ * Copy a raster image Blob to the system clipboard on BOTH Android (native FileProvider + ClipboardManager)
+ * and Web browsers (ClipboardItem with automatic JPEG->PNG conversion).
+ */
+export async function copyImageBlobToClipboard(blob: Blob, filename = 'maiterial-image.png'): Promise<void> {
+  if (isCapacitorNative()) {
+    const pngBlob = blob.type === 'image/png' ? blob : await convertBlobToPng(blob);
+    const pngName = /\.(png)$/i.test(filename)
+      ? filename
+      : `${filename.replace(/\.[^.]+$/, '')}.png`;
+    const base64Data = await blobToBase64(pngBlob);
+    await FileSaver.copyImageToClipboard({
+      filename: pngName,
+      mimeType: 'image/png',
+      base64Data,
+    });
+    return;
+  }
+
+  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+    throw new Error('Image clipboard copy is not supported in this browser — use Download.');
+  }
+  const pngBlob = await convertBlobToPng(blob);
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+}
+
+export function canShareImages(): boolean {
+  if (isCapacitorNative()) return true;
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+/**
+ * Share an image via Android's native ACTION_SEND chooser or Web Share API Level 2.
+ */
+export async function shareImageBlob(
+  blob: Blob,
+  filename = 'maiterial-image.png',
+  title = 'Share Image'
+): Promise<void> {
+  if (isCapacitorNative()) {
+    const base64Data = await blobToBase64(blob);
+    await FileSaver.shareImage({
+      filename,
+      mimeType: blob.type || 'image/png',
+      base64Data,
+      title,
+    });
+    return;
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    const file = new File([blob], filename, { type: blob.type || 'image/png' });
+    if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title });
+      return;
+    }
+  }
+  throw new Error('Direct image sharing is not supported in this browser — use Download.');
 }

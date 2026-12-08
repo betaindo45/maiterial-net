@@ -28,6 +28,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import ShareRoundedIcon from '@mui/icons-material/ShareRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CheckBoxOutlinedIcon from '@mui/icons-material/CheckBoxOutlined';
 import SelectAllRoundedIcon from '@mui/icons-material/SelectAllRounded';
@@ -40,7 +41,12 @@ import {
   getStoredSessionToken,
   isUsingOnDeviceBackend,
 } from '../services/api';
-import { saveBlobFile } from '../native/nativeHttp';
+import {
+  canShareImages,
+  copyImageBlobToClipboard,
+  saveBlobFile,
+  shareImageBlob,
+} from '../native/nativeHttp';
 import { useBackHandler } from '../native/backNavigation';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
 import { ChartTypeBadge, DifficultyPill } from '../components/RatingBadge';
@@ -210,41 +216,27 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
 
   const handleCopyPhoto = async (photo: AlbumPhotoItem) => {
     try {
-      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-        throw new Error('Clipboard image copy is not supported in this browser — use Download.');
-      }
-      const { blob } = await fetchPhotoBlob(photo);
-      // Clipboard API requires image/png in Chromium/Safari; convert JPEG/WebP via canvas if needed
-      let pngBlob = blob;
-      if (blob.type !== 'image/png') {
-        const bitmapUrl = URL.createObjectURL(blob);
-        try {
-          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const el = new Image();
-            el.onload = () => resolve(el);
-            el.onerror = () => reject(new Error('Failed to decode photo for clipboard.'));
-            el.src = bitmapUrl;
-          });
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth || 430;
-          canvas.height = img.naturalHeight || 430;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error('Canvas unavailable.');
-          ctx.drawImage(img, 0, 0);
-          pngBlob = await new Promise<Blob>((resolve, reject) => {
-            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encode failed.'))), 'image/png');
-          });
-        } finally {
-          URL.revokeObjectURL(bitmapUrl);
-        }
-      }
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+      const { blob, filename } = await fetchPhotoBlob(photo);
+      await copyImageBlobToClipboard(blob, filename);
       setCopiedId(photo.id);
       window.setTimeout(() => setCopiedId(null), 2200);
       onNotify?.('Copied photo to clipboard!', 'success');
     } catch (err) {
       onNotify?.(
         err instanceof Error ? err.message : 'Could not copy photo — use Download instead.',
+        'warning'
+      );
+    }
+  };
+
+  const handleSharePhoto = async (photo: AlbumPhotoItem) => {
+    try {
+      const { blob, filename } = await fetchPhotoBlob(photo);
+      await shareImageBlob(blob, filename, photo.title || 'Cabinet Photo');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      onNotify?.(
+        err instanceof Error ? err.message : 'Could not share photo — use Download instead.',
         'warning'
       );
     }
@@ -618,22 +610,48 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                         </Typography>
                       </Tooltip>
 
-                      <Button
-                        size="small"
-                        variant="contained"
-                        disabled={isBusy}
-                        startIcon={
-                          isBusy ? (
-                            <CircularProgress size={14} color="inherit" />
-                          ) : (
-                            <DownloadRoundedIcon fontSize="small" />
-                          )
-                        }
-                        onClick={() => handleDownloadSingle(photo)}
-                        sx={{ flexShrink: 0 }}
-                      >
-                        {isBusy ? 'Saving…' : 'Download'}
-                      </Button>
+                      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                        <Tooltip title={copiedId === photo.id ? 'Copied!' : 'Copy image to clipboard'}>
+                          <IconButton
+                            size="small"
+                            aria-label="Copy photo to clipboard"
+                            onClick={() => handleCopyPhoto(photo)}
+                          >
+                            {copiedId === photo.id ? (
+                              <CheckRoundedIcon fontSize="small" color="success" />
+                            ) : (
+                              <ContentCopyRoundedIcon fontSize="small" />
+                            )}
+                          </IconButton>
+                        </Tooltip>
+                        {canShareImages() && (
+                          <Tooltip title="Share photo">
+                            <IconButton
+                              size="small"
+                              aria-label="Share photo"
+                              onClick={() => handleSharePhoto(photo)}
+                            >
+                              <ShareRoundedIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        <Button
+                          size="small"
+                          variant="contained"
+                          disabled={isBusy}
+                          startIcon={
+                            isBusy ? (
+                              <CircularProgress size={14} color="inherit" />
+                            ) : (
+                              <DownloadRoundedIcon fontSize="small" />
+                            )
+                          }
+                          onClick={() => handleDownloadSingle(photo)}
+                          sx={{ flexShrink: 0 }}
+                        >
+                          {isBusy ? 'Saving…' : 'Download'}
+                        </Button>
+                      </Stack>
                     </Stack>
                   </CardContent>
                 </Card>
@@ -777,7 +795,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
               <Button onClick={() => setLightboxIdx(null)} color="inherit">
                 Close
               </Button>
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                 <Button
                   variant="outlined"
                   startIcon={
@@ -791,6 +809,15 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                 >
                   {copiedId === activeLightboxPhoto.id ? 'Copied!' : 'Copy Image'}
                 </Button>
+                {canShareImages() && (
+                  <Button
+                    variant="outlined"
+                    startIcon={<ShareRoundedIcon fontSize="small" />}
+                    onClick={() => handleSharePhoto(activeLightboxPhoto)}
+                  >
+                    Share
+                  </Button>
+                )}
                 <Button
                   variant="contained"
                   disabled={downloadingId === activeLightboxPhoto.id}
