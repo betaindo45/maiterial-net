@@ -180,6 +180,9 @@ interface OnDeviceState {
   authenticated: boolean;
   mode: 'live' | 'demo';
   retention: boolean;
+  autoRelogin: boolean;
+  savedSid?: string;
+  savedPassword?: string;
   authKind?: 'sega' | 'cookie';
   playerName?: string;
   connectedAt?: string;
@@ -211,6 +214,7 @@ const state: OnDeviceState = {
   authenticated: false,
   mode: 'demo',
   retention: false,
+  autoRelogin: false,
   discoveredPaths: new Set(),
   pageCache: new Map(),
   imageCache: new Map(),
@@ -255,6 +259,13 @@ async function persistSessionIfRemembered(expectedEpoch: number, force = false):
     retention: true,
     authKind: state.authKind || 'cookie',
     cookies: serializeCookies(),
+    ...(state.autoRelogin && state.savedSid && state.savedPassword
+      ? {
+          autoRelogin: true,
+          savedSid: state.savedSid,
+          savedPassword: state.savedPassword,
+        }
+      : {}),
   };
   await savePersistedAuth(payload);
 }
@@ -264,6 +275,9 @@ async function teardownLiveSession(): Promise<void> {
   state.authenticated = false;
   state.mode = 'demo';
   state.retention = false;
+  state.autoRelogin = false;
+  state.savedSid = undefined;
+  state.savedPassword = undefined;
   state.authKind = undefined;
   state.playerName = undefined;
   state.connectedAt = undefined;
@@ -290,6 +304,9 @@ async function ensureSessionRestored(): Promise<void> {
     }
     state.autoSwitch = Boolean(saved.autoSwitch ?? true);
     state.retention = true;
+    state.autoRelogin = Boolean(saved.autoRelogin && saved.savedSid && saved.savedPassword);
+    state.savedSid = state.autoRelogin ? saved.savedSid : undefined;
+    state.savedPassword = state.autoRelogin ? saved.savedPassword : undefined;
     state.authKind = saved.authKind || 'cookie';
     state.playerName = saved.playerName;
     state.connectedAt = saved.connectedAt;
@@ -332,25 +349,63 @@ async function ensureSessionRestored(): Promise<void> {
 }
 
 /**
- * Attempt seamless session recovery when an upstream page redirects to login
- * using SEGA's revocable `clal` auto-renewal cookie (raw passwords are never persisted).
+ * Attempt seamless session recovery when an upstream page expires:
+ * 1. Follow /maimai-mobile/ redirect chain (portal 302 -> am-all.net)
+ * 2. Directly hit SEGA's auth gateway (am-all.net/common_auth/login) so the long-lived `clal` cookie mints a fresh session
+ * 3. Only if the user explicitly opted into Android Keystore credential fallback, re-sign in silently via attemptLoginOnServer
  */
 async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
   const def = getActiveServerDef();
   if (def.id === 'demo') return false;
 
   try {
+    // 1. Portal root redirect chain
     const renew = await fetchWithJar(`${def.origin}/maimai-mobile/`, {}, 12, epoch);
     if (state.authEpoch !== epoch) return false;
-    const homeCheck = await selectFirstAimeIfNeeded(def.origin, renew, epoch);
+    if (!renew.finalUrl.includes('am-all.net') && !isAuthErrorPage(renew.finalUrl, renew.text)) {
+      const homeCheck = await selectFirstAimeIfNeeded(def.origin, renew, epoch);
+      if (state.authEpoch !== epoch) return false;
+      if (homeCheck.ok && homeCheck.homeHtml) {
+        cachePage(`${def.origin}/maimai-mobile/home/`, homeCheck.homeHtml);
+        await persistSessionIfRemembered(epoch, true);
+        return true;
+      }
+    }
+
+    // 2. Direct SEGA auth gateway call so `clal` auto-login runs even if /maimai-mobile/ returned a 200 error HTML page
+    const gwUrl = `${AUTH_ORIGIN}/common_auth/login?site_id=${encodeURIComponent(def.siteId)}&redirect_url=${encodeURIComponent(
+      `${def.origin}/maimai-mobile/`
+    )}&back_url=${encodeURIComponent(def.backUrl)}`;
+    const gwRes = await fetchWithJar(gwUrl, {}, 12, epoch);
     if (state.authEpoch !== epoch) return false;
-    if (homeCheck.ok && homeCheck.homeHtml) {
-      cachePage(`${def.origin}/maimai-mobile/home/`, homeCheck.homeHtml);
-      await persistSessionIfRemembered(epoch);
-      return true;
+    if (!gwRes.finalUrl.includes('am-all.net') && !isAuthErrorPage(gwRes.finalUrl, gwRes.text)) {
+      const homeCheck = await selectFirstAimeIfNeeded(def.origin, gwRes, epoch);
+      if (state.authEpoch !== epoch) return false;
+      if (homeCheck.ok && homeCheck.homeHtml) {
+        cachePage(`${def.origin}/maimai-mobile/home/`, homeCheck.homeHtml);
+        await persistSessionIfRemembered(epoch, true);
+        return true;
+      }
+    }
+
+    // 3. Opt-in encrypted Android Keystore SEGA ID/password fallback (off by default)
+    if (state.autoRelogin && state.savedSid && state.savedPassword) {
+      const relogin = await attemptLoginOnServer(
+        def.id,
+        state.savedSid,
+        state.savedPassword,
+        true,
+        epoch
+      );
+      if (state.authEpoch !== epoch) return false;
+      if (relogin.ok && relogin.homeHtml) {
+        cachePage(`${def.origin}/maimai-mobile/home/`, relogin.homeHtml);
+        await persistSessionIfRemembered(epoch, true);
+        return true;
+      }
     }
   } catch {
-    // clal expired or rejected; caller will trigger interactive re-login
+    // Recovery failed; caller handles SESSION_EXPIRED
   }
   return false;
 }
@@ -591,6 +646,11 @@ function storeSetCookies(requestUrl: string, setCookies: string[], expectedEpoch
       if (state.cookies.size >= MAX_COOKIE_DOMAINS) continue;
       state.cookies.set(domain, new Map());
     }
+    // Ensure SEGA's long-lived `clal` auto-login cookie stays readable across /common_auth/* on am-all.net
+    if (name.toLowerCase() === 'clal' && domain === 'lng-tgk-aime-gw.am-all.net') {
+      cookiePath = '/';
+    }
+
     const jar = state.cookies.get(domain)!;
     const key = cookieKey(cookiePath, hostOnly, name);
     if (expired || value === '' || value.toLowerCase() === 'deleted') {
@@ -901,7 +961,8 @@ async function loginWithSegaIdOnDevice(
   password: string,
   retention: boolean,
   requestedServer?: ServerId,
-  autoSwitch?: boolean
+  autoSwitch?: boolean,
+  autoRelogin = false
 ) {
   return enqueueTask(async (epoch) => {
     if (typeof autoSwitch === 'boolean') state.autoSwitch = autoSwitch;
@@ -930,6 +991,9 @@ async function loginWithSegaIdOnDevice(
         state.authenticated = true;
         state.mode = 'live';
         state.retention = retention;
+        state.autoRelogin = Boolean(retention && autoRelogin);
+        state.savedSid = state.autoRelogin ? sid : undefined;
+        state.savedPassword = state.autoRelogin ? password : undefined;
         state.authKind = 'sega';
         state.connectedAt = new Date().toISOString();
         state.lastError = undefined;
@@ -1099,8 +1163,10 @@ async function fetchMaimaiPage(
       }
     }
     if (isAuthErrorPage(res.finalUrl, res.text)) {
-      state.authenticated = false;
-      state.mode = 'demo';
+      if (!opts?.optional) {
+        state.authenticated = false;
+        state.mode = 'demo';
+      }
       throw new Error('SESSION_EXPIRED');
     }
     if (isGenericErrorPage(res.finalUrl, res.text)) {
@@ -1417,13 +1483,27 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     } as unknown as T;
   }
 
+  if (pathname === '/api/auth/keepalive' && method === 'POST') {
+    if (!state.authenticated || state.mode !== 'live') {
+      return { ok: false, active: false } as unknown as T;
+    }
+    try {
+      await fetchMaimaiPage('/maimai-mobile/home/', { optional: true, bypassCache: true });
+      return { ok: true, active: true } as unknown as T;
+    } catch (err) {
+      const expired = err instanceof Error && err.message === 'SESSION_EXPIRED';
+      return { ok: false, active: !expired, expired } as unknown as T;
+    }
+  }
+
   if (pathname === '/api/auth/login' && method === 'POST') {
     const res = await loginWithSegaIdOnDevice(
       String(body.sid || ''),
       String(body.password || ''),
       Boolean(body.retention ?? true),
       body.serverId,
-      body.autoSwitch
+      body.autoSwitch,
+      Boolean(body.autoRelogin ?? false)
     );
     if (!res.ok) throw new Error(res.error || 'Unable to sign in.');
     return res as unknown as T;

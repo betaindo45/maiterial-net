@@ -504,6 +504,22 @@ app.get('/api/auth/status', async (req, res) => {
   });
 });
 
+// Gentle foreground keep-alive: touches /maimai-mobile/home/ to refresh SEGA's ~15-30m idle session
+app.post('/api/auth/keepalive', rateLimit('auth', 30, 5 * 60_000), async (req, res) => {
+  const session = resolveSession(req, res);
+  if (!session.authenticated || session.mode !== 'live') {
+    res.json({ ok: false, active: false });
+    return;
+  }
+  try {
+    await fetchMaimaiPage(session, '/maimai-mobile/home/', { optional: true, bypassCache: true });
+    res.json({ ok: true, active: true });
+  } catch (err) {
+    const expired = err instanceof Error && err.message === 'SESSION_EXPIRED';
+    res.json({ ok: false, active: !expired, expired });
+  }
+});
+
 // Login via SEGA ID
 app.post('/api/auth/login', rateLimit('auth', 15, 5 * 60_000), async (req, res) => {
   const session = resolveSession(req, res, true);

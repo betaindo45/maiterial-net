@@ -70,6 +70,7 @@ export function ConnectDialog({
   const [showPassword, setShowPassword] = useState(false);
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [retention, setRetention] = useState(true);
+  const [autoRelogin, setAutoRelogin] = useState(false);
   const [cookieString, setCookieString] = useState('');
   const [selectedServer, setSelectedServer] = useState<ServerId>(
     serverState?.activeServerId && serverState.activeServerId !== 'demo'
@@ -107,7 +108,8 @@ export function ConnectDialog({
         password,
         retention,
         selectedServer,
-        autoSwitch
+        autoSwitch,
+        onDeviceAndroid && retention && autoRelogin
       );
       setSid('');
       setPassword('');
@@ -406,7 +408,10 @@ export function ConnectDialog({
                   control={
                     <Switch
                       checked={retention}
-                      onChange={(e) => setRetention(e.target.checked)}
+                      onChange={(e) => {
+                        setRetention(e.target.checked);
+                        if (!e.target.checked) setAutoRelogin(false);
+                      }}
                       size="small"
                     />
                   }
@@ -418,6 +423,23 @@ export function ConnectDialog({
                     </Typography>
                   }
                 />
+                {onDeviceAndroid && retention && (
+                  <FormControlLabel
+                    sx={{ mt: 0.8, alignItems: 'center', mx: 0, gap: 0.75 }}
+                    control={
+                      <Switch
+                        checked={autoRelogin}
+                        onChange={(e) => setAutoRelogin(e.target.checked)}
+                        size="small"
+                      />
+                    }
+                    label={
+                      <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, display: 'block' }}>
+                        <strong>Auto re-sign-in fallback (optional):</strong> Also store encrypted SEGA ID/password in Android Keystore to silently re-sign in if SEGA revokes the auto-login cookie. Cleared on Disconnect &amp; Forget.
+                      </Typography>
+                    }
+                  />
+                )}
               </Box>
 
               <Stack

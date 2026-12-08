@@ -497,6 +497,11 @@ function storeCookiesFromResponse(
       if (session.cookies.size >= MAX_COOKIE_DOMAINS) continue;
       session.cookies.set(domain, new Map());
     }
+    // Ensure SEGA's long-lived `clal` auto-login cookie stays readable across /common_auth/* on am-all.net
+    if (name.toLowerCase() === 'clal' && domain === 'lng-tgk-aime-gw.am-all.net') {
+      cookiePath = '/';
+    }
+
     const jar = session.cookies.get(domain)!;
     const key = makeCookieKey(cookiePath, hostOnly, name);
     if (val === '' || expired) {
@@ -1036,13 +1041,28 @@ async function trySilentReauth(session: SessionState, expectedEpoch: number): Pr
   if (def.id === 'demo') return false;
 
   try {
+    // Attempt 1: follow /maimai-mobile/ redirect chain (works when portal issues a 302 to am-all.net)
     const reauthRes = await fetchWithJar(session, `${def.origin}/maimai-mobile/`, {}, 12, expectedEpoch);
-    if (isLoginGatewayUrl(reauthRes.finalUrl)) return false;
-    const verified = await handleAimeSelectionIfNeeded(session, def.origin, reauthRes, expectedEpoch);
-    return verified.ok;
+    if (session.authEpoch !== expectedEpoch) return false;
+    if (!isLoginGatewayUrl(reauthRes.finalUrl) && !isAuthErrorPage(reauthRes.finalUrl, reauthRes.text)) {
+      const verified = await handleAimeSelectionIfNeeded(session, def.origin, reauthRes, expectedEpoch);
+      if (verified.ok) return true;
+    }
+
+    // Attempt 2: directly hit SEGA's auth gateway so the long-lived `clal` cookie on am-all.net can mint a fresh session
+    const gwUrl = `${AUTH_ORIGIN}/common_auth/login?site_id=${encodeURIComponent(def.siteId)}&redirect_url=${encodeURIComponent(
+      `${def.origin}/maimai-mobile/`
+    )}&back_url=${encodeURIComponent(def.backUrl)}`;
+    const gwRes = await fetchWithJar(session, gwUrl, {}, 12, expectedEpoch);
+    if (session.authEpoch !== expectedEpoch) return false;
+    if (!isLoginGatewayUrl(gwRes.finalUrl) && !isAuthErrorPage(gwRes.finalUrl, gwRes.text)) {
+      const verified = await handleAimeSelectionIfNeeded(session, def.origin, gwRes, expectedEpoch);
+      if (verified.ok) return true;
+    }
   } catch {
     return false;
   }
+  return false;
 }
 
 function setBoundedPageCache(session: SessionState, key: string, html: string): void {

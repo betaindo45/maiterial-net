@@ -12,8 +12,9 @@ export interface StoredCookieEntry {
 }
 
 /**
- * Cookies-only persisted live session (stored encrypted in Android Keystore via SecureAuthPlugin).
- * Raw SEGA ID / passwords are NEVER persisted to disk or held in WebView heap.
+ * Persisted live session stored encrypted in Android Keystore (AES-256-GCM) via SecureAuthPlugin.
+ * Default is cookies-only; `savedSid`/`savedPassword` are ONLY stored if the user explicitly opts into
+ * auto re-sign-in fallback on Android, and are always cleared on Disconnect & Forget.
  */
 export interface PersistedAuthSession {
   version: 2;
@@ -25,6 +26,9 @@ export interface PersistedAuthSession {
   retention: boolean;
   authKind: 'sega' | 'cookie';
   cookies: Array<[string, Array<[string, StoredCookieEntry]>]>;
+  autoRelogin?: boolean;
+  savedSid?: string;
+  savedPassword?: string;
 }
 
 interface SecureAuthPluginInterface {

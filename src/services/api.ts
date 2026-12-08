@@ -317,7 +317,8 @@ export const maimaiApi = {
     password: string,
     retention: boolean,
     serverId?: ServerId,
-    autoSwitch?: boolean
+    autoSwitch?: boolean,
+    autoRelogin = false
   ) =>
     fetchJson<{
       ok: boolean;
@@ -328,7 +329,12 @@ export const maimaiApi = {
       connectedAt?: string;
     }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ sid, password, retention, serverId, autoSwitch }),
+      body: JSON.stringify({ sid, password, retention, serverId, autoSwitch, autoRelogin }),
+    }),
+
+  keepaliveSession: () =>
+    fetchJson<{ ok: boolean; active: boolean; expired?: boolean }>('/api/auth/keepalive', {
+      method: 'POST',
     }),
 
   connectWithCookies: (

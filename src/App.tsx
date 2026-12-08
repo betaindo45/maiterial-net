@@ -432,6 +432,32 @@ export function App() {
     }
   }, [triggerSessionExpiredPrompt, profile]);
 
+  // Foreground keep-alive while Live Mode is active: prevents SEGA's ~15-30 min idle timeout
+  useEffect(() => {
+    if (!isLive) return;
+    let lastPingAt = Date.now();
+    const INTERVAL_MS = 10 * 60_000;
+    const MIN_RESUME_GAP_MS = 8 * 60_000;
+
+    const ping = () => {
+      if (document.visibilityState !== 'visible') return;
+      lastPingAt = Date.now();
+      void maimaiApi.keepaliveSession().catch(() => {});
+    };
+
+    const timer = window.setInterval(ping, INTERVAL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastPingAt >= MIN_RESUME_GAP_MS) {
+        ping();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [isLive]);
+
   // Load ONLY the core profile + active tab on startup/refresh (never blasts SEGA with 10+ simultaneous tabs)
   const loadCoreData = useCallback(
     async (isManualRefresh = false, customToast?: string) => {
