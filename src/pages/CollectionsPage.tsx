@@ -67,6 +67,7 @@ export function CollectionsPage({
   const theme = useTheme();
   const [category, setCategory] = useState<CollectionItem['category']>('Title');
   const [titleRarity, setTitleRarity] = useState<'All' | TitleRarity>('All');
+  const [tourAreaFilter, setTourAreaFilter] = useState<'All' | 'Area' | 'Event Area'>('All');
   const [query, setQuery] = useState('');
   const [selectedPresetNum, setSelectedPresetNum] = useState<number>(1);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -110,13 +111,17 @@ export function CollectionsPage({
       if (category === 'Title' && titleRarity !== 'All' && item.rarity !== titleRarity) {
         return false;
       }
+      if (category === 'Tour Member' && tourAreaFilter !== 'All') {
+        const group = item.areaGroup || 'Area';
+        if (group !== tourAreaFilter) return false;
+      }
       if (q) {
-        const hay = `${item.name} ${item.description} ${item.rarity}`.toLowerCase();
+        const hay = `${item.name} ${item.description} ${item.rarity} ${item.areaGroup || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [collections, category, titleRarity, query]);
+  }, [collections, category, titleRarity, tourAreaFilter, query]);
 
   const handleEquip = async (item: CollectionItem) => {
     setBusyId(item.id);
@@ -156,11 +161,11 @@ export function CollectionsPage({
     return [1, 2, 3].map((n) => ({
       id: `preset-${n}`,
       presetNumber: n,
-      label: `Formation ${n}`,
-      active: n === 1,
-      members: n === 1 ? currentFormation.slice(0, 5) : [],
+      label: `Preset ${n}`,
+      active: false,
+      members: [],
     }));
-  }, [tourMembers, currentFormation]);
+  }, [tourMembers]);
 
   const previewPreset =
     presets.find((p) => p.presetNumber === selectedPresetNum) || presets[0] || null;
@@ -544,9 +549,40 @@ export function CollectionsPage({
 
           {/* 3. All Obtained Tour Members */}
           <Box>
-            <Typography variant="h6" fontWeight={800} sx={{ mb: 1.5 }}>
-              All Obtained Tour Members ({filtered.length})
-            </Typography>
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              justifyContent="space-between"
+              alignItems={{ xs: 'flex-start', sm: 'center' }}
+              spacing={1.2}
+              sx={{ mb: 1.5 }}
+            >
+              <Typography variant="h6" fontWeight={800}>
+                All Obtained Tour Members ({filtered.length})
+              </Typography>
+              <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>
+                {(['All', 'Area', 'Event Area'] as const).map((tab) => {
+                  const count =
+                    tab === 'All'
+                      ? obtainedTourMembers.length
+                      : obtainedTourMembers.filter((m) => (m.areaGroup || 'Area') === tab).length;
+                  const selected = tourAreaFilter === tab;
+                  return (
+                    <Chip
+                      key={tab}
+                      size="small"
+                      label={`${tab} (${count})`}
+                      onClick={() => setTourAreaFilter(tab)}
+                      sx={{
+                        borderRadius: 999,
+                        fontWeight: 700,
+                        bgcolor: selected ? theme.m3.primaryContainer : theme.m3.surfaceContainerHigh,
+                        color: selected ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
+                      }}
+                    />
+                  );
+                })}
+              </Stack>
+            </Stack>
             {filtered.length === 0 ? (
               <Alert severity="info" sx={{ borderRadius: 4 }}>
                 No obtained Tour Members match your search.
@@ -595,19 +631,23 @@ export function CollectionsPage({
                                     sx={{ height: 20, fontSize: '0.68rem', fontWeight: 800 }}
                                   />
                                 )}
-                                <Box
+                                <Chip
+                                  size="small"
+                                  label={item.areaGroup || 'Area'}
                                   sx={{
-                                    px: 0.9,
-                                    py: 0.15,
-                                    borderRadius: 999,
-                                    background: rarityStyle.bg,
-                                    border: `1px solid ${rarityStyle.border}`,
+                                    height: 20,
                                     fontSize: '0.66rem',
                                     fontWeight: 800,
+                                    bgcolor:
+                                      item.areaGroup === 'Event Area'
+                                        ? 'rgba(236, 72, 153, 0.16)'
+                                        : theme.m3.secondaryContainer,
+                                    color:
+                                      item.areaGroup === 'Event Area'
+                                        ? '#ec4899'
+                                        : theme.m3.onSecondaryContainer,
                                   }}
-                                >
-                                  {item.rarity}
-                                </Box>
+                                />
                               </Stack>
                               <Typography variant="subtitle1" fontWeight={800} noWrap sx={{ mt: 0.4 }}>
                                 {item.name}

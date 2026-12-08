@@ -1640,6 +1640,8 @@ app.get('/api/collections', async (req, res) => {
     const trophyHtml = await fetchOptionalCollection('/maimai-mobile/collection/trophy/');
     const partnerHtml = await fetchOptionalCollection('/maimai-mobile/collection/partner/');
     const charaHtml = await fetchOptionalCollection('/maimai-mobile/collection/character/');
+    const eventCharaHtml = await fetchOptionalCollection('/maimai-mobile/collection/eventCharacter/');
+    const editCharaHtml = await fetchOptionalCollection('/maimai-mobile/collection/editCharacter/');
 
     // Fetch ALL 5 Title rarity tabs: Normal (default), Bronze (?rare=1), Silver (?rare=2), Gold (?rare=3), Rainbow (?rare=4)
     const titleItemsMap = new Map<string, ReturnType<typeof parseCollections>[number]>();
@@ -1673,7 +1675,7 @@ app.get('/api/collections', async (req, res) => {
       if (rHtml) mergeTitleBatch(parseCollections(rHtml, 'Title', tab.hint));
     }
 
-    const parsedTour = parseTourMembersPage(charaHtml);
+    const parsedTour = parseTourMembersPage(charaHtml, eventCharaHtml, editCharaHtml);
 
     const collections = [
       ...parseCollections(iconHtml, 'Icon'),
@@ -1721,11 +1723,20 @@ app.post('/api/collections/equip', async (req, res) => {
   }
 
   try {
+    const isTourPreset =
+      cleanCategory === 'Tour Preset' || cleanAction.includes('editCharacter/set');
+    const fields = isTourPreset
+      ? { num: cleanIdx, ...(cleanToken ? { token: cleanToken } : {}) }
+      : { idx: cleanIdx, ...(cleanToken ? { token: cleanToken } : {}) };
+    const referer = isTourPreset
+      ? '/maimai-mobile/collection/editCharacter/'
+      : '/maimai-mobile/collection/';
+
     await postMaimaiForm(
       session,
       cleanAction,
-      { idx: cleanIdx, ...(cleanToken ? { token: cleanToken } : {}) },
-      '/maimai-mobile/collection/',
+      fields,
+      referer,
       '/maimai-mobile/collection/'
     );
     invalidateSessionCache(session, '/maimai-mobile/collection/');

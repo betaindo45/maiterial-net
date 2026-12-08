@@ -212,6 +212,7 @@ export interface CollectionItem {
   imageUrl?: string;
   level?: number;
   awakening?: number;
+  areaGroup?: 'Area' | 'Event Area';
   idx?: string;
   token?: string;
   formAction?: string;

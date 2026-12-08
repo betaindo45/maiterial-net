@@ -1100,96 +1100,288 @@ export function parseCollections(
   return items.sort((a, b) => Number(Boolean(b.equipped)) - Number(Boolean(a.equipped)) || Number(b.unlocked) - Number(a.unlocked));
 }
 
+function extractCharaImageKey(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  let decoded = rawUrl;
+  try {
+    const qIdx = rawUrl.indexOf('url=');
+    if (qIdx >= 0) {
+      decoded = decodeURIComponent(rawUrl.slice(qIdx + 4).split('&')[0]);
+    }
+  } catch {
+    // keep original
+  }
+  const clean = decoded.split('?')[0].split('#')[0];
+  const base = clean.slice(clean.lastIndexOf('/') + 1).toLowerCase();
+  return base;
+}
+
 /**
- * Dedicated parser for `/maimai-mobile/collection/character/` (Tour Members):
- * Extracts the active 5-member Current Formation, 3 Formation Presets (Set 1-3), and all obtained Tour Members.
+ * Dedicated parser for Tour Members across SEGA's 3 pages:
+ *  - `/maimai-mobile/collection/character/` (Area tour members)
+ *  - `/maimai-mobile/collection/eventCharacter/` (Event Area tour members)
+ *  - `/maimai-mobile/collection/editCharacter/` (Active Formation + Presets 1-3 with `editCharacter/set/` forms)
  */
-export function parseTourMembersPage(html: string): {
+export function parseTourMembersPage(
+  charaHtml: string,
+  eventCharaHtml = '',
+  editCharaHtml = ''
+): {
   obtained: CollectionItem[];
   formation: TourMemberFormationData;
 } {
-  if (!html) {
+  if (!charaHtml && !eventCharaHtml && !editCharaHtml) {
     return { obtained: [], formation: { currentFormation: [], presets: [] } };
   }
-  const $ = cheerio.load(html);
 
-  const parseMemberCard = ($card: cheerio.Cheerio<any>, idPrefix: string, idxNum: number): CollectionItem | null => {
-    const name =
-      $card
-        .find('.collection_chara_name, .collection_name, .p_t_10.p_b_5.f_14, .f_14.break, .f_13.break, .f_14, .f_13, .f_12')
-        .filter((_, el) => {
-          const t = $(el).text().trim();
-          return Boolean(t) && !/^Lv\.?\s*\d+$/i.test(t) && !/^\d+$/.test(t);
-        })
-        .first()
-        .text()
-        .replace(/\s+/g, ' ')
-        .trim() || '';
-    const imgSrc =
-      $card
-        .find('img')
-        .map((_, im) => $(im).attr('src') || '')
-        .get()
-        .find((s) => /\/chara\//i.test(s) && !/frame|base|star|awaken|btn_|icon_|line_/i.test(s)) ||
-      $card
-        .find('img')
-        .map((_, im) => $(im).attr('src') || '')
-        .get()
-        .find((s) => Boolean(s) && !/btn_|collection_setting|line_|dot_|arrow|star|awaken|reborn|spacer/i.test(s));
+  const obtainedMap = new Map<string, CollectionItem>();
+  const obtainedByImgKey = new Map<string, CollectionItem>();
 
-    if (!name && !imgSrc) return null;
+  const parseMemberListHtml = (html: string, areaGroup: 'Area' | 'Event Area') => {
+    if (!html) return;
+    const $ = cheerio.load(html);
+    let idxCounter = 0;
 
-    const cardText = $card.text().replace(/\s+/g, ' ');
-    const lvMatch = cardText.match(/Lv\.?\s*(\d+)/i);
-    const level = lvMatch ? parseInt(lvMatch[1], 10) : undefined;
-    const awakening = $card.find('img[src*="awaken"], img[src*="star_on"], img[src*="reborn"]').length || undefined;
+    $('.see_through_block.p_r.m_t_10.p_10').each((_, el) => {
+      const $card = $(el);
+      // Skip the top "TOUR MEMBER'S FORMATION" active-formation summary card
+      if (
+        $card.hasClass('collection_setting_block') ||
+        $card.find('.col5').length >= 2 ||
+        $card.find('a[href*="editCharacter"]').length > 0
+      ) {
+        return;
+      }
 
-    const $form = $card.find('form[action*="set"], form[action*="character"]').first();
-    const hidden = extractHiddenFields($, $form);
-    const equipped =
-      $card.find('img.collection_setting_img, img[src*="collection_setting"], .chara_set_icon').length > 0 ||
-      $card.hasClass('collection_setting_block');
-    const unlocked = equipped || $form.length > 0 || !$card.hasClass('gray');
-    const desc = level ? `Lv.${level}${awakening ? ` • ★${awakening}` : ''}` : 'Tour Member';
+      const imgSrc =
+        $card.find('img.chara_cycle_img').first().attr('src') ||
+        $card
+          .find('img')
+          .map((__, im) => $(im).attr('src') || '')
+          .get()
+          .find((s) => /\/chara\//i.test(s) && !/frame|base|star|awaken|btn_|icon_|line_/i.test(s)) ||
+        '';
 
-    return {
-      id: `${idPrefix}-${hidden.idx || idxNum}`,
-      category: 'Tour Member',
-      name: name || `Tour Member #${idxNum + 1}`,
-      description: desc,
-      rarity: detectTitleRarity($card.attr('class')),
-      unlocked,
-      equipped,
-      level,
-      awakening,
-      imageUrl: proxyImage(imgSrc),
-      idx: hidden.idx,
-      token: hidden.token,
-      formAction: sanitizeMaimaiFormAction($form.attr('action'), '/maimai-mobile/collection/'),
-    };
+      const name =
+        $card.find('.w_300 .p_t_10.p_b_5.f_15.break, .f_15.break').first().text().replace(/\s+/g, ' ').trim() ||
+        $card
+          .find('.collection_chara_name, .collection_name, .p_t_10.p_b_5.f_14, .f_14.break, .f_13.break')
+          .filter((__, node) => {
+            const t = $(node).text().trim();
+            return Boolean(t) && !/^Lv\.?\s*\d+$/i.test(t) && !/^\d+$/.test(t);
+          })
+          .first()
+          .text()
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      if (!name && !imgSrc) return;
+
+      const lvText =
+        $card.find('.collection_chara_lv_block').first().text().trim() || $card.text();
+      const lvMatch = lvText.match(/Lv\.?\s*(\d+)/i);
+      const level = lvMatch ? parseInt(lvMatch[1], 10) : undefined;
+
+      const awakText = $card.find('.collection_chara_awakening_block').first().text().trim();
+      const awakNum = /^\d+$/.test(awakText) ? parseInt(awakText, 10) : undefined;
+      const awakening =
+        awakNum !== undefined
+          ? awakNum
+          : $card.find('img[src*="awaken"], img[src*="star_on"]').length || undefined;
+
+      const areaDesc =
+        $card.find('.w_300 .p_t_5.f_12.gray.break, .f_12.gray.break').first().text().replace(/\s+/g, ' ').trim() ||
+        '';
+      const sectionHeading =
+        $card.closest('.town_block').find('.screw_block, .f_14.t_c, .f_13.t_c').first().text().replace(/\s+/g, ' ').trim() ||
+        '';
+
+      const imgKey = extractCharaImageKey(imgSrc);
+      const key = imgKey || `${areaGroup}:${name}`;
+      const proxiedImg = proxyImage(imgSrc);
+      const desc =
+        areaDesc ||
+        (sectionHeading ? `${sectionHeading}` : level ? `Lv.${level}${awakening ? ` • ★${awakening}` : ''}` : areaGroup);
+
+      const item: CollectionItem = {
+        id: `TourMember-${areaGroup === 'Event Area' ? 'ev' : 'ar'}-${imgKey ? imgKey.replace(/\.[^.]+$/, '') : idxCounter++}`,
+        category: 'Tour Member',
+        name: name || `Tour Member #${idxCounter}`,
+        description: desc,
+        rarity: 'Normal',
+        unlocked: true,
+        equipped: false,
+        level,
+        awakening,
+        areaGroup,
+        imageUrl: proxiedImg,
+      };
+
+      const existing = obtainedMap.get(key);
+      if (!existing) {
+        obtainedMap.set(key, item);
+        if (imgKey) obtainedByImgKey.set(imgKey, item);
+      } else {
+        const merged: CollectionItem = {
+          ...existing,
+          name: existing.name.startsWith('Tour Member #') ? item.name : existing.name,
+          level: existing.level ?? item.level,
+          awakening: existing.awakening ?? item.awakening,
+          imageUrl: existing.imageUrl || item.imageUrl,
+          areaGroup: existing.areaGroup || item.areaGroup,
+        };
+        obtainedMap.set(key, merged);
+        if (imgKey) obtainedByImgKey.set(imgKey, merged);
+      }
+    });
   };
 
-  // 1. Parse all obtained Tour Members (reuse generic + chara-specific selectors)
-  const obtainedMap = new Map<string, CollectionItem>();
-  for (const item of parseCollections(html, 'Tour Member')) {
-    obtainedMap.set(item.idx || item.name, item);
-  }
-  $('.chara_block, .collection_chara_block, .see_through_block.p_r.m_t_10.p_10').each((i, el) => {
-    const parsed = parseMemberCard($(el), 'Tour Member', i);
-    if (!parsed) return;
-    const key = parsed.idx || parsed.name;
-    const existing = obtainedMap.get(key);
-    if (!existing) {
-      obtainedMap.set(key, parsed);
-    } else {
-      obtainedMap.set(key, {
-        ...existing,
-        level: existing.level ?? parsed.level,
-        awakening: existing.awakening ?? parsed.awakening,
-        imageUrl: existing.imageUrl || parsed.imageUrl,
-        equipped: existing.equipped || parsed.equipped,
+  // 1. Parse obtained Tour Members from BOTH Area (/character/) and Event Area (/eventCharacter/)
+  parseMemberListHtml(charaHtml, 'Area');
+  parseMemberListHtml(eventCharaHtml, 'Event Area');
+
+  // Helper to parse 5 slots inside a formation/preset container on /editCharacter/ or /character/
+  const parseFormationSlots = ($: cheerio.CheerioAPI, $container: cheerio.Cheerio<any>, idPrefix: string): CollectionItem[] => {
+    const members: CollectionItem[] = [];
+    const slotNodes =
+      $container.find('.p_r.col5.d_ib, .col5').length > 0
+        ? $container.find('.p_r.col5.d_ib, .col5')
+        : $container.find('.collection_chara_img_block');
+
+    slotNodes.each((slotIdx, slotEl) => {
+      if (members.length >= 5) return;
+      const $slot = $(slotEl);
+      const imgSrc =
+        $slot.find('img.chara_cycle_img').first().attr('src') ||
+        $slot
+          .find('img')
+          .map((__, im) => $(im).attr('src') || '')
+          .get()
+          .find((s) => /\/chara\//i.test(s) && !/frame|base|star|awaken|btn_|icon_|line_|leader|lock/i.test(s)) ||
+        '';
+      if (!imgSrc) return;
+
+      const imgKey = extractCharaImageKey(imgSrc);
+      const matched = imgKey ? obtainedByImgKey.get(imgKey) : undefined;
+      const lvText = $slot.find('.collection_chara_lv_block').first().text().trim() || $slot.text();
+      const lvMatch = lvText.match(/Lv\.?\s*(\d+)/i);
+      const level = lvMatch ? parseInt(lvMatch[1], 10) : matched?.level;
+      const awakText = $slot.find('.collection_chara_awakening_block').first().text().trim();
+      const awakening = /^\d+$/.test(awakText) ? parseInt(awakText, 10) : matched?.awakening;
+
+      members.push({
+        id: matched?.id || `${idPrefix}-slot-${slotIdx}`,
+        category: 'Tour Member',
+        name: matched?.name || $slot.find('img.chara_cycle_img').first().attr('alt') || `Slot ${slotIdx + 1}`,
+        description: matched?.description || (level ? `Lv.${level}` : `Slot ${slotIdx + 1}`),
+        rarity: 'Normal',
+        unlocked: true,
+        equipped: idPrefix === 'active',
+        level,
+        awakening,
+        areaGroup: matched?.areaGroup,
+        imageUrl: matched?.imageUrl || proxyImage(imgSrc),
       });
+    });
+
+    return members;
+  };
+
+  // 2. Parse Active Formation + Presets 1-3 from /maimai-mobile/collection/editCharacter/
+  let currentFormation: CollectionItem[] = [];
+  const presetsByNum = new Map<number, TourMemberPreset>();
+
+  if (editCharaHtml) {
+    const $edit = cheerio.load(editCharaHtml);
+    $edit('.town_block').each((_, blockEl) => {
+      const $block = $edit(blockEl);
+      const blockText = $block.text().replace(/\s+/g, ' ').trim();
+      const $setForm = $block.find('form[action*="editCharacter/set"]').first();
+      const presetHeadingMatch = blockText.match(/PRESET\s*([1-3])/i);
+
+      if ($setForm.length > 0 || presetHeadingMatch) {
+        const hidden = extractHiddenFields($edit, $setForm);
+        const rawNum = hidden.num ? parseInt(hidden.num, 10) : NaN;
+        const presetNum = presetHeadingMatch
+          ? parseInt(presetHeadingMatch[1], 10)
+          : !Number.isNaN(rawNum) && rawNum >= 1 && rawNum <= 3
+            ? rawNum
+            : presetsByNum.size + 1;
+
+        if (presetNum >= 1 && presetNum <= 3 && !presetsByNum.has(presetNum)) {
+          const $slotBox = $block.find('.see_through_block').first().length
+            ? $block.find('.see_through_block').first()
+            : $block;
+          const members = parseFormationSlots($edit, $slotBox, `preset-${presetNum}`);
+          presetsByNum.set(presetNum, {
+            id: `preset-${presetNum}`,
+            presetNumber: presetNum,
+            label: `Preset ${presetNum}`,
+            active: false,
+            members,
+            idx: hidden.num || String(presetNum),
+            token: hidden.token,
+            formAction: sanitizeMaimaiFormAction(
+              $setForm.attr('action'),
+              '/maimai-mobile/collection/'
+            ),
+          });
+        }
+      } else if (
+        currentFormation.length === 0 &&
+        ($block.find('.collection_setting_block').length > 0 || /FORMATION/i.test(blockText))
+      ) {
+        const $slotBox = $block.find('.see_through_block.collection_setting_block, .see_through_block').first();
+        currentFormation = parseFormationSlots($edit, $slotBox.length ? $slotBox : $block, 'active');
+      }
+    });
+  }
+
+  // Fallback for Active Formation if editCharacter HTML was unavailable: parse summary on /character/ or /eventCharacter/
+  if (currentFormation.length === 0 && (charaHtml || eventCharaHtml)) {
+    const $fallback = cheerio.load(charaHtml || eventCharaHtml);
+    const $activeWrap = $fallback('.see_through_block.collection_setting_block').first();
+    if ($activeWrap.length) {
+      currentFormation = parseFormationSlots($fallback, $activeWrap, 'active');
     }
+  }
+
+  // Mark obtained members currently in Active Formation as equipped
+  const activeImgKeys = new Set(
+    currentFormation.map((m) => extractCharaImageKey(m.imageUrl)).filter(Boolean)
+  );
+  for (const [key, item] of obtainedMap.entries()) {
+    const imgKey = extractCharaImageKey(item.imageUrl);
+    if (imgKey && activeImgKeys.has(imgKey)) {
+      obtainedMap.set(key, { ...item, equipped: true });
+    }
+  }
+
+  // Build ordered Presets 1-3 (never copy Active Formation into Preset 1!)
+  const activeSignature = currentFormation
+    .map((m) => extractCharaImageKey(m.imageUrl))
+    .filter(Boolean)
+    .join('|');
+
+  const presets: TourMemberPreset[] = [1, 2, 3].map((n) => {
+    const found = presetsByNum.get(n);
+    if (found) {
+      const presetSig = found.members
+        .map((m) => extractCharaImageKey(m.imageUrl))
+        .filter(Boolean)
+        .join('|');
+      return {
+        ...found,
+        active: Boolean(activeSignature && presetSig && presetSig === activeSignature),
+      };
+    }
+    return {
+      id: `preset-${n}`,
+      presetNumber: n,
+      label: `Preset ${n}`,
+      active: false,
+      members: [],
+    };
   });
 
   const obtained = Array.from(obtainedMap.values()).sort(
@@ -1199,85 +1391,11 @@ export function parseTourMembersPage(html: string): {
       a.name.localeCompare(b.name)
   );
 
-  // 2. Parse Current Formation (5 active slots)
-  const currentFormation: CollectionItem[] = [];
-  const $formationWrap = $(
-    '.chara_set_block, .collection_chara_set, .chara_formation_block, .town_block'
-  ).first();
-  if ($formationWrap.length) {
-    $formationWrap
-      .find('.chara_slot, .collection_chara_slot, .p_r.f_l, .d_ib')
-      .each((i, slot) => {
-        if (currentFormation.length >= 5) return;
-        const m = parseMemberCard($(slot), 'formation', i);
-        if (m && m.imageUrl) currentFormation.push({ ...m, equipped: true });
-      });
-  }
-  if (currentFormation.length === 0) {
-    const equippedMembers = obtained.filter((m) => m.equipped).slice(0, 5);
-    currentFormation.push(...equippedMembers);
-  }
-
-  // 3. Parse 3 Formation Presets (Set 1, Set 2, Set 3)
-  const presets: TourMemberPreset[] = [];
-  const presetBlocks = $(
-    '[class*="preset"], [class*="chara_set_"], form[action*="characterSet"], form[action*="preset"]'
-  );
-  presetBlocks.each((i, el) => {
-    if (presets.length >= 3) return;
-    const $el = $(el);
-    const $form = $el.is('form') ? $el : $el.find('form').first();
-    const hidden = extractHiddenFields($, $form);
-    const members: CollectionItem[] = [];
-    $el.find('img[src*="/chara/"], img[src*="/Chara/"]').each((mi, im) => {
-      if (members.length >= 5) return;
-      const src = $(im).attr('src') || '';
-      if (!src || /frame|base|star|awaken|btn_/i.test(src)) return;
-      const matched = obtained.find((o) => o.imageUrl && o.imageUrl.includes(encodeURIComponent(src)));
-      members.push(
-        matched || {
-          id: `preset-${i + 1}-slot-${mi}`,
-          category: 'Tour Member',
-          name: $(im).attr('alt') || `Slot ${mi + 1}`,
-          description: 'Formation Slot',
-          rarity: 'Normal',
-          unlocked: true,
-          equipped: false,
-          imageUrl: proxyImage(src),
-        }
-      );
-    });
-    const presetNum = presets.length + 1;
-    const active = $el.find('img[src*="setting"], .on, .active').length > 0 || presetNum === 1;
-    presets.push({
-      id: `preset-${presetNum}`,
-      presetNumber: presetNum,
-      label: `Formation ${presetNum}`,
-      active,
-      members: members.length > 0 ? members : presetNum === 1 ? currentFormation.slice(0, 5) : [],
-      idx: hidden.idx || String(presetNum),
-      token: hidden.token,
-      formAction: sanitizeMaimaiFormAction($form.attr('action'), '/maimai-mobile/collection/'),
-    });
-  });
-
-  // Always provide all 3 preset slots cleanly even when upstream omits empty presets
-  while (presets.length < 3) {
-    const n = presets.length + 1;
-    presets.push({
-      id: `preset-${n}`,
-      presetNumber: n,
-      label: `Formation ${n}`,
-      active: n === 1 && !presets.some((p) => p.active),
-      members: n === 1 ? currentFormation.slice(0, 5) : [],
-    });
-  }
-
   return {
     obtained,
     formation: {
       currentFormation: currentFormation.slice(0, 5),
-      presets: presets.slice(0, 3),
+      presets,
     },
   };
 }

@@ -1965,6 +1965,8 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     const trophyHtml = await fetchMaimaiPage('/maimai-mobile/collection/trophy/', { optional: true }).catch(() => '');
     const partnerHtml = await fetchMaimaiPage('/maimai-mobile/collection/partner/', { optional: true }).catch(() => '');
     const charaHtml = await fetchMaimaiPage('/maimai-mobile/collection/character/', { optional: true }).catch(() => '');
+    const eventCharaHtml = await fetchMaimaiPage('/maimai-mobile/collection/eventCharacter/', { optional: true }).catch(() => '');
+    const editCharaHtml = await fetchMaimaiPage('/maimai-mobile/collection/editCharacter/', { optional: true }).catch(() => '');
 
     // Fetch ALL 5 Title rarity tabs: Normal (default), Bronze (?rare=1), Silver (?rare=2), Gold (?rare=3), Rainbow (?rare=4)
     const titleItemsMap = new Map<string, ReturnType<typeof parseCollections>[number]>();
@@ -2006,7 +2008,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
       }
     }
 
-    const parsedTour = parseTourMembersPage(charaHtml);
+    const parsedTour = parseTourMembersPage(charaHtml, eventCharaHtml, editCharaHtml);
 
     return unwrapAssetUrlsDeep({
       source: 'live',
@@ -2027,10 +2029,16 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
       if (body.category && body.id) state.demoEquipped.set(String(body.category), String(body.id));
       return { ok: true, message: `Equipped ${body.category || 'item'} (Demo preview).` } as unknown as T;
     }
+    const formAction = String(body.formAction || '');
+    const isTourPreset =
+      body.category === 'Tour Preset' || formAction.includes('editCharacter/set');
+    const fields = isTourPreset
+      ? { num: String(body.idx || ''), ...(body.token ? { token: String(body.token) } : {}) }
+      : { idx: String(body.idx || ''), ...(body.token ? { token: String(body.token) } : {}) };
     await postMaimaiForm(
-      String(body.formAction || ''),
-      { idx: String(body.idx || ''), ...(body.token ? { token: String(body.token) } : {}) },
-      '/maimai-mobile/collection/',
+      formAction,
+      fields,
+      isTourPreset ? '/maimai-mobile/collection/editCharacter/' : '/maimai-mobile/collection/',
       '/maimai-mobile/collection/'
     );
     invalidateCache('/maimai-mobile/collection/');
