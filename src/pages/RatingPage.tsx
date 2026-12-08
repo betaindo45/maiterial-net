@@ -6,6 +6,8 @@ import {
   CardContent,
   Chip,
   Grid2 as Grid,
+  MenuItem,
+  Select,
   Stack,
   Tab,
   Tabs,
@@ -26,7 +28,12 @@ import {
 import { B50ImageDialog } from '../components/B50ImageDialog';
 import { ProgressHistoryCard } from '../components/ProgressHistoryCard';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
-import { getNextRatingTarget } from '../utils/rating';
+import {
+  buildRatingRecommendations,
+  type RecommendationBucket,
+  type RecommendationSort,
+  type RecommendationTarget,
+} from '../utils/ratingTools';
 import { saveBlobFile } from '../native/nativeHttp';
 import type { PlayerProgressData } from '../utils/progressHistory';
 
@@ -48,8 +55,12 @@ export function RatingPage({
   onInspect,
 }: RatingPageProps) {
   const theme = useTheme();
-  const [tab, setTab] = useState<'new' | 'old' | 'all'>('new');
+  const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend'>('new');
   const [b50ImageOpen, setB50ImageOpen] = useState(false);
+  const [recBucket, setRecBucket] = useState<RecommendationBucket>('all');
+  const [recTarget, setRecTarget] = useState<RecommendationTarget>('auto');
+  const [recMaxGap, setRecMaxGap] = useState<number | 'any'>(2.0);
+  const [recSort, setRecSort] = useState<RecommendationSort>('efficiency');
 
   const visibleSongs = useMemo(() => {
     if (tab === 'new') return rating.newSongs;
@@ -57,43 +68,31 @@ export function RatingPage({
     return [...rating.newSongs, ...rating.oldSongs].sort((a, b) => b.rating - a.rating);
   }, [tab, rating]);
 
-  // Compute top 3 realistic rating-up targets across user's library + SEGA rating candidates
-  const recommendations = useMemo(() => {
-    const candidates: Array<{
-      song: SongScore;
-      targetRank: string;
-      targetAchievement: number;
-      gainOverFloor: number;
-    }> = [];
+  // Quick top-3 realistic rating-up targets for the summary banner
+  const topRecommendations = useMemo(
+    () =>
+      buildRatingRecommendations(rating, allSongs, {
+        bucket: 'all',
+        target: 'auto',
+        maxGapPct: 1.5,
+        sortBy: 'efficiency',
+        limit: 3,
+      }),
+    [rating, allSongs]
+  );
 
-    const pool = [
-      ...allSongs,
-      ...(rating.newCandidates || []),
-      ...(rating.oldCandidates || []),
-    ];
-    const seen = new Set<string>();
-
-    for (const song of pool) {
-      const key = `${song.title}:${song.difficulty}:${song.chartType}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (song.achievement >= 100.5 || song.levelValue < 12.5) continue;
-      const floor = song.isNew ? rating.newFloor : rating.oldFloor;
-      const next = getNextRatingTarget(song.levelValue, song.achievement, floor);
-      if (next && next.gainOverFloor > 0 && next.targetAchievement - song.achievement <= 1.5) {
-        candidates.push({
-          song,
-          targetRank: next.targetRank,
-          targetAchievement: next.targetAchievement,
-          gainOverFloor: next.gainOverFloor,
-        });
-      }
-    }
-
-    return candidates
-      .sort((a, b) => b.gainOverFloor - a.gainOverFloor)
-      .slice(0, 3);
-  }, [allSongs, rating.newFloor, rating.oldFloor, rating.newCandidates, rating.oldCandidates]);
+  // Full interactive recommendations for the "What to Play Next" tab
+  const fullRecommendations = useMemo(
+    () =>
+      buildRatingRecommendations(rating, allSongs, {
+        bucket: recBucket,
+        target: recTarget,
+        maxGapPct: recMaxGap === 'any' ? null : recMaxGap,
+        sortBy: recSort,
+        limit: 36,
+      }),
+    [rating, allSongs, recBucket, recTarget, recMaxGap, recSort]
+  );
 
   const handleExportJson = async () => {
     const blob = new Blob([JSON.stringify(rating, null, 2)], { type: 'application/json' });
@@ -172,8 +171,8 @@ export function RatingPage({
         </CardContent>
       </Card>
 
-      {/* Recommended Rating-Up Targets */}
-      {recommendations.length > 0 && (
+      {/* Recommended Rating-Up Targets Banner */}
+      {tab !== 'recommend' && topRecommendations.length > 0 && (
         <Card
           sx={{
             bgcolor: theme.m3.primaryContainer,
@@ -182,15 +181,31 @@ export function RatingPage({
           }}
         >
           <CardContent sx={{ p: 2.5 }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.8 }}>
-              <AutoAwesomeRoundedIcon fontSize="small" />
-              <Typography variant="subtitle1" fontWeight={800}>
-                Rating-Up Recommendations
-              </Typography>
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              spacing={1}
+              sx={{ mb: 1.8 }}
+            >
+              <Stack direction="row" spacing={1} alignItems="center">
+                <AutoAwesomeRoundedIcon fontSize="small" />
+                <Typography variant="subtitle1" fontWeight={800}>
+                  Top Rating-Up Targets
+                </Typography>
+              </Stack>
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => setTab('recommend')}
+                sx={{ fontWeight: 700 }}
+              >
+                Open Recommender
+              </Button>
             </Stack>
             <Grid container spacing={1.5}>
-              {recommendations.map((rec) => (
-                <Grid key={rec.song.id} size={{ xs: 12, md: 4 }}>
+              {topRecommendations.map((rec) => (
+                <Grid key={`${rec.song.id}-${rec.targetAchievement}`} size={{ xs: 12, md: 4 }}>
                   <Box
                     role="button"
                     tabIndex={0}
@@ -215,7 +230,7 @@ export function RatingPage({
                       </Typography>
                       <Chip
                         size="small"
-                        label={`+${rec.gainOverFloor} RT`}
+                        label={`+${rec.netGain} RT`}
                         className="mono-num"
                         sx={{
                           fontWeight: 800,
@@ -274,11 +289,183 @@ export function RatingPage({
           />
           <Tab value="old" label={`Best 35 Old`} />
           <Tab value="all" label={`All 50`} />
+          <Tab value="recommend" label="What to Play Next" />
         </Tabs>
       </Box>
 
-      {/* B50 Song Grid */}
-      <Grid container spacing={2}>
+      {/* What to Play Next Recommender View */}
+      {tab === 'recommend' ? (
+        <Stack spacing={2}>
+          <Card>
+            <CardContent sx={{ p: 2.2 }}>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={1.2}
+                alignItems={{ xs: 'stretch', sm: 'center' }}
+                flexWrap="wrap"
+                useFlexGap
+              >
+                <Select
+                  size="small"
+                  value={recBucket}
+                  onChange={(e) => setRecBucket(e.target.value as RecommendationBucket)}
+                  sx={{ minWidth: 135 }}
+                >
+                  <MenuItem value="all">All Pools (B15 + B35)</MenuItem>
+                  <MenuItem value="new">New B15 Only</MenuItem>
+                  <MenuItem value="old">Old B35 Only</MenuItem>
+                </Select>
+
+                <Select
+                  size="small"
+                  value={recTarget}
+                  onChange={(e) => setRecTarget(e.target.value as RecommendationTarget)}
+                  sx={{ minWidth: 145 }}
+                >
+                  <MenuItem value="auto">Target: Nearest Gain</MenuItem>
+                  <MenuItem value="SSS+">Target: SSS+ (100.5%)</MenuItem>
+                  <MenuItem value="SSS">Target: SSS (100.0%)</MenuItem>
+                  <MenuItem value="SS+">Target: SS+ (99.5%)</MenuItem>
+                  <MenuItem value="SS">Target: SS (99.0%)</MenuItem>
+                  <MenuItem value="S+">Target: S+ (98.0%)</MenuItem>
+                  <MenuItem value="S">Target: S (97.0%)</MenuItem>
+                </Select>
+
+                <Select
+                  size="small"
+                  value={String(recMaxGap)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setRecMaxGap(v === 'any' ? 'any' : Number(v));
+                  }}
+                  sx={{ minWidth: 135 }}
+                >
+                  <MenuItem value="0.5">Gap ≤ 0.5%</MenuItem>
+                  <MenuItem value="1">Gap ≤ 1.0%</MenuItem>
+                  <MenuItem value="2">Gap ≤ 2.0%</MenuItem>
+                  <MenuItem value="4">Gap ≤ 4.0%</MenuItem>
+                  <MenuItem value="any">Any % Gap</MenuItem>
+                </Select>
+
+                <Select
+                  size="small"
+                  value={recSort}
+                  onChange={(e) => setRecSort(e.target.value as RecommendationSort)}
+                  sx={{ minWidth: 155 }}
+                >
+                  <MenuItem value="efficiency">Sort: Best Gain / Effort</MenuItem>
+                  <MenuItem value="gain">Sort: Highest +RT</MenuItem>
+                  <MenuItem value="gap">Sort: Smallest % Gap</MenuItem>
+                </Select>
+
+                <Typography variant="caption" color="text.secondary" sx={{ ml: { sm: 'auto' } }}>
+                  {fullRecommendations.length} chart{fullRecommendations.length === 1 ? '' : 's'} shown
+                </Typography>
+              </Stack>
+            </CardContent>
+          </Card>
+
+          {fullRecommendations.length === 0 ? (
+            <Card>
+              <CardContent sx={{ py: 4, textAlign: 'center' }}>
+                <Typography variant="subtitle1" fontWeight={700}>
+                  No matching rating-up targets for these filters.
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                  Try raising the max % gap, switching the target rank, or opening the Songs tab once to load your full score library.
+                </Typography>
+              </CardContent>
+            </Card>
+          ) : (
+            <Grid container spacing={2}>
+              {fullRecommendations.map((rec) => (
+                <Grid key={`${rec.song.id}-${rec.targetAchievement}`} size={{ xs: 12, sm: 6, lg: 4 }}>
+                  <Card
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onInspect({ kind: 'song', data: rec.song })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') onInspect({ kind: 'song', data: rec.song });
+                    }}
+                    sx={{
+                      height: '100%',
+                      cursor: 'pointer',
+                      transition: 'transform 140ms ease, border-color 140ms ease',
+                      '&:hover': {
+                        transform: 'translateY(-2px)',
+                        borderColor: theme.palette.primary.main,
+                      },
+                    }}
+                  >
+                    <CardContent sx={{ p: 2 }}>
+                      <Stack direction="row" spacing={1.4} alignItems="flex-start">
+                        <SongArtThumb
+                          title={rec.song.title}
+                          difficulty={rec.song.difficulty}
+                          jacketUrl={rec.song.jacketUrl}
+                          size={50}
+                        />
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.8}>
+                            <Typography variant="caption" fontWeight={800} color="primary.main">
+                              {rec.bucket === 'new' ? 'NEW B15' : 'OLD B35'}
+                              {rec.inCurrentB50 ? ' • IN B50' : ' • ENTRY'}
+                            </Typography>
+                            <Chip
+                              size="small"
+                              label={`+${rec.netGain} RT`}
+                              className="mono-num"
+                              sx={{
+                                height: 22,
+                                fontWeight: 800,
+                                bgcolor: 'rgba(22, 163, 74, 0.16)',
+                                color: 'success.main',
+                              }}
+                            />
+                          </Stack>
+                          <Typography variant="subtitle2" fontWeight={800} noWrap sx={{ mt: 0.3 }}>
+                            {rec.song.title}
+                          </Typography>
+                          <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                            <DifficultyPill difficulty={rec.song.difficulty} level={rec.song.level} />
+                            <ChartTypeBadge chartType={rec.song.chartType} />
+                            <Typography variant="caption" className="mono-num" color="text.secondary">
+                              CC {rec.song.levelValue.toFixed(1)}
+                            </Typography>
+                          </Stack>
+                        </Box>
+                      </Stack>
+
+                      <Stack
+                        direction="row"
+                        justifyContent="space-between"
+                        alignItems="center"
+                        sx={{
+                          mt: 1.5,
+                          pt: 1.2,
+                          borderTop: `1px solid ${theme.m3.outlineVariant}44`,
+                        }}
+                      >
+                        <Typography variant="caption" className="mono-num" fontWeight={700}>
+                          {rec.song.achievement.toFixed(4)}% →{' '}
+                          <strong>
+                            {rec.targetAchievement.toFixed(1)}% ({rec.targetRank})
+                          </strong>
+                        </Typography>
+                        <Typography variant="caption" className="mono-num" color="text.secondary">
+                          +{rec.deltaAchievement.toFixed(2)}% ({rec.targetRating} RT)
+                        </Typography>
+                      </Stack>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+          )}
+        </Stack>
+      ) : (
+        /* B50 Song Grid */
+        <Grid container spacing={2}>
         {visibleSongs.map((song, idx) => (
           <Grid key={song.id} size={{ xs: 12, sm: 6, lg: 4 }}>
             <Card
@@ -372,7 +559,8 @@ export function RatingPage({
             </Card>
           </Grid>
         ))}
-      </Grid>
+        </Grid>
+      )}
 
       {progressHistory && onClearProgressHistory && (
         <ProgressHistoryCard
