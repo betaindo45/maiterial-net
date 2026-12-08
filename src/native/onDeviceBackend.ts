@@ -1966,34 +1966,42 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     const partnerHtml = await fetchMaimaiPage('/maimai-mobile/collection/partner/', { optional: true }).catch(() => '');
     const charaHtml = await fetchMaimaiPage('/maimai-mobile/collection/character/', { optional: true }).catch(() => '');
 
+    // Fetch ALL 5 Title rarity tabs: Normal (default), Bronze (?rare=1), Silver (?rare=2), Gold (?rare=3), Rainbow (?rare=4)
     const titleItemsMap = new Map<string, ReturnType<typeof parseCollections>[number]>();
-    for (const t of parseCollections(trophyHtml, 'Title')) {
-      titleItemsMap.set(t.idx || t.name, t);
-    }
-    if (trophyHtml) {
-      const $t = cheerio.load(trophyHtml);
-      const genreOpts = $t('select[name="genre"] option')
-        .map((_, o) => ($t(o).attr('value') || '').trim())
-        .get()
-        .filter((v) => /^\d{1,4}$/.test(v) && v !== '0');
-      const targetGenres = genreOpts.includes('99')
-        ? ['99']
-        : Array.from(new Set(genreOpts)).slice(0, 8);
-      for (const g of targetGenres) {
-        try {
-          const gHtml = await fetchMaimaiPage(
-            `/maimai-mobile/collection/trophy/?genre=${encodeURIComponent(g)}`,
-            { optional: true }
-          );
-          for (const t of parseCollections(gHtml, 'Title')) {
-            const key = t.idx || t.name;
-            if (!titleItemsMap.has(key)) titleItemsMap.set(key, t);
-          }
-        } catch (err) {
-          if (err instanceof Error && (err.message === 'SESSION_EXPIRED' || err.message === 'SESSION_REVOKED')) {
-            throw err;
-          }
-          // Non-fatal
+    const mergeTitleBatch = (parsedTitles: ReturnType<typeof parseCollections>) => {
+      for (const t of parsedTitles) {
+        const key = t.idx ? `idx:${t.idx}` : `name:${t.name}`;
+        const existing = titleItemsMap.get(key);
+        if (!existing) {
+          titleItemsMap.set(key, t);
+        } else {
+          titleItemsMap.set(key, {
+            ...existing,
+            equipped: Boolean(existing.equipped || t.equipped),
+            rarity: existing.rarity !== 'Normal' ? existing.rarity : t.rarity,
+            idx: existing.idx || t.idx,
+            token: existing.token || t.token,
+            formAction: existing.formAction || t.formAction,
+          });
+        }
+      }
+    };
+    mergeTitleBatch(parseCollections(trophyHtml, 'Title', 'Normal'));
+    const extraRarityTabs: Array<{ rare: string; hint: 'Bronze' | 'Silver' | 'Gold' | 'Rainbow' }> = [
+      { rare: '1', hint: 'Bronze' },
+      { rare: '2', hint: 'Silver' },
+      { rare: '3', hint: 'Gold' },
+      { rare: '4', hint: 'Rainbow' },
+    ];
+    for (const tab of extraRarityTabs) {
+      try {
+        const rHtml = await fetchMaimaiPage(`/maimai-mobile/collection/trophy/?rare=${tab.rare}`, {
+          optional: true,
+        });
+        if (rHtml) mergeTitleBatch(parseCollections(rHtml, 'Title', tab.hint));
+      } catch (err) {
+        if (err instanceof Error && (err.message === 'SESSION_EXPIRED' || err.message === 'SESSION_REVOKED')) {
+          throw err;
         }
       }
     }

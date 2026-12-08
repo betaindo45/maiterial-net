@@ -903,7 +903,8 @@ export function parseFriends(html: string): FriendItem[] {
 // FIXED: Matches exact live Collection DOM (.see_through_block.collection_setting_block, .trophyList, img.collection_setting_img, hidden idx+token)
 export function parseCollections(
   html: string,
-  category: CollectionItem['category']
+  category: CollectionItem['category'],
+  rarityHint?: TitleRarity
 ): CollectionItem[] {
   if (!html) return [];
   const $ = cheerio.load(html);
@@ -922,12 +923,11 @@ export function parseCollections(
     };
 
     $(
-      '.trophyList .see_through_block, .collection_trophy_block, .see_through_block.collection_setting_block, .see_through_block'
+      '.trophyList .see_through_block, .see_through_block.collection_setting_block, .see_through_block'
     ).each((_, el) => {
       const $el = $(el);
       if (
-        $el.find('.trophy_inner_block, .trophy_block').length > 0 ||
-        $el.hasClass('collection_trophy_block') ||
+        $el.find('.trophy_inner_block, .collection_trophy_block, .trophy_block').length > 0 ||
         $el.closest('.trophyList').length > 0
       ) {
         // Avoid outer wrappers that contain multiple trophy cards
@@ -936,52 +936,70 @@ export function parseCollections(
       }
     });
 
-    // Fallback: any standalone .trophy_block not already captured
-    $('.trophy_block').each((_, el) => {
-      const $parent = $(el).closest('.see_through_block, .collection_trophy_block, .m_t_10, .p_10');
+    // Fallback: any standalone .collection_trophy_block / .trophy_block not already captured
+    $('.collection_trophy_block, .trophy_block').each((_, el) => {
+      const $parent = $(el).closest('.see_through_block, .m_t_10, .p_10');
       const $target =
-        $parent.length && $parent.find('.trophy_block').length === 1 ? $parent : $(el);
+        $parent.length && $parent.find('.collection_trophy_block, .trophy_block').length === 1
+          ? $parent
+          : $(el);
       collectTitleCard($target);
     });
 
     titleCards.forEach(($card, i) => {
       const name =
         $card.find('.trophy_inner_block').first().text().replace(/\s+/g, ' ').trim() ||
-        $card.find('.trophy_block').first().text().replace(/\s+/g, ' ').trim() ||
+        $card.find('.collection_trophy_block, .trophy_block').first().text().replace(/\s+/g, ' ').trim() ||
         $card.find('.f_14, .f_13').first().text().replace(/\s+/g, ' ').trim();
       if (!name || name.length < 1) return;
 
-      const $form = $card.find('form[action*="set"], form[action*="trophy"]').first();
+      // Prefer the exact /set/ form (never mistake favoriteOn/ for equip!)
+      const $form =
+        $card.find('form[action*="/set"]').first().length > 0
+          ? $card.find('form[action*="/set"]').first()
+          : $card.find('form[action*="set"]').not('[action*="favorite"]').first();
       const hidden = extractHiddenFields($, $form);
       const dedupeKey = hidden.idx ? `idx:${hidden.idx}` : `name:${name}`;
       if (seen.has(dedupeKey)) return;
       seen.add(dedupeKey);
 
       const equipped =
-        $card.find('img.collection_setting_img, img[src*="collection_setting"]').length > 0;
+        $card.hasClass('collection_setting_block') ||
+        $card.find('.collection_setting_img, img.collection_setting_img, img[src*="collection_setting"]').length > 0;
       const unlocked =
         equipped ||
         $form.length > 0 ||
-        $card.hasClass('collection_setting_block') ||
         !$card.hasClass('gray');
+      const descEl = $card.find('.p_l_5.f_12.gray.break, .f_12.t_l, .f_12.gray, .f_12, .f_11, .collection_info').first();
       const desc =
-        $card
-          .find('.f_12.t_l, .f_12.gray, .f_12, .f_11, .collection_info')
-          .first()
+        descEl
+          .clone()
+          .children('div.f_r, form')
+          .remove()
+          .end()
           .text()
           .replace(/\s+/g, ' ')
           .trim() || 'Obtained Title';
 
-      const trophyClass = $card.find('.trophy_block').first().attr('class') || '';
+      const trophyBlockClass = $card.find('.collection_trophy_block, .trophy_block').first().attr('class') || '';
+      const blockInfoText = $card.find('.block_info').first().text().trim();
+      const listId = $card.closest('.trophyList').attr('id') || '';
       const trophyImg = $card.find('img[src*="trophy"]').first().attr('src') || '';
-      const rarityCls = `${trophyClass} ${$card.attr('class') || ''} ${trophyImg}`;
+      const raritySource = `${trophyBlockClass} ${blockInfoText} ${listId} ${$card.attr('class') || ''} ${trophyImg}`;
+      const detectedRarity = detectTitleRarity(raritySource);
+      const rarity: TitleRarity =
+        detectedRarity !== 'Normal'
+          ? detectedRarity
+          : /\bnormal\b/i.test(`${trophyBlockClass} ${blockInfoText} ${listId}`)
+            ? 'Normal'
+            : rarityHint || 'Normal';
 
       items.push({
-        id: `Title-${hidden.idx || i}`,
+        id: `Title-${hidden.idx || `${rarity}-${i}`}`,
         category: 'Title',
         name,
         description: desc,
-        rarity: detectTitleRarity(rarityCls),
+        rarity,
         unlocked,
         equipped,
         idx: hidden.idx,
