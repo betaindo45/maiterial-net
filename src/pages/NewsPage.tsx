@@ -161,11 +161,6 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
                   }}
                 />
               </Stack>
-              <Typography variant="body2" color="text.secondary">
-                {region === 'jp'
-                  ? 'Live official announcements from SEGA Japan RSS feed (info-maimai.sega.jp).'
-                  : 'Official International announcement posters (maimai.sega.com) with quick link to the official Facebook page.'}
-              </Typography>
             </Box>
 
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
