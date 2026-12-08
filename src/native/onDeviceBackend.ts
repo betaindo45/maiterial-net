@@ -1680,6 +1680,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   if (pathname === '/api/events/map-detail') {
     const id = qp.get('id') || '';
     const idx = qp.get('idx') || '';
+    const detailIdx = qp.get('detailIdx') || '';
     const type: 'Event' | 'Chiho' = qp.get('type') === 'Chiho' ? 'Chiho' : 'Event';
     const hintName = qp.get('name')?.trim() || undefined;
     const hintCurrentKm = qp.get('currentKm') !== null && qp.get('currentKm') !== '' ? Number(qp.get('currentKm')) : undefined;
@@ -1772,7 +1773,7 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
 
     const detailPath =
       type === 'Event'
-        ? `/maimai-mobile/map/eventMapDetail/?idx=${encodeURIComponent(idx)}`
+        ? `/maimai-mobile/map/eventMapDetail/?idx=${encodeURIComponent(idx)}${detailIdx ? `&detailIdx=${encodeURIComponent(detailIdx)}` : ''}`
         : `/maimai-mobile/map/mapDetail/?idx=${encodeURIComponent(idx)}`;
     const html = await fetchMaimaiPage(detailPath, { optional: true });
     const parsed = parseEventMapDetail(html, {

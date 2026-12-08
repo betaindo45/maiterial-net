@@ -397,6 +397,7 @@ export const maimaiApi = {
     id: string;
     type: 'Event' | 'Chiho';
     idx?: string;
+    detailIdx?: string;
     name?: string;
     currentKm?: number;
     totalKm?: number;
@@ -407,6 +408,7 @@ export const maimaiApi = {
       id: params.id,
       type: params.type,
       ...(params.idx ? { idx: params.idx } : {}),
+      ...(params.detailIdx ? { detailIdx: params.detailIdx } : {}),
       ...(params.name ? { name: params.name } : {}),
       ...(typeof params.currentKm === 'number' ? { currentKm: String(params.currentKm) } : {}),
       ...(typeof params.totalKm === 'number' ? { totalKm: String(params.totalKm) } : {}),

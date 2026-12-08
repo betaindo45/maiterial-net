@@ -938,6 +938,7 @@ app.get('/api/events/map-detail', rateLimit('wiki', 60, 60_000), async (req, res
   const session = resolveSession(req, res);
   const id = safeString(req.query.id, '', 128);
   const idx = safeString(req.query.idx, '', 128);
+  const detailIdx = safeString(req.query.detailIdx, '', 128);
   const type: 'Event' | 'Chiho' = safeString(req.query.type, 'Event', 16) === 'Chiho' ? 'Chiho' : 'Event';
   const rawName = safeString(req.query.name, '', 160).trim();
   const hintName = rawName || undefined;
@@ -1059,7 +1060,7 @@ app.get('/api/events/map-detail', rateLimit('wiki', 60, 60_000), async (req, res
 
   const detailPath =
     type === 'Event'
-      ? `/maimai-mobile/map/eventMapDetail/?idx=${encodeURIComponent(idx)}`
+      ? `/maimai-mobile/map/eventMapDetail/?idx=${encodeURIComponent(idx)}${detailIdx ? `&detailIdx=${encodeURIComponent(detailIdx)}` : ''}`
       : `/maimai-mobile/map/mapDetail/?idx=${encodeURIComponent(idx)}`;
 
   try {

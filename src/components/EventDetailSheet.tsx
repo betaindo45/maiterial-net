@@ -77,6 +77,7 @@ export function EventDetailSheet({ map, onClose }: EventDetailSheetProps) {
         id: map.id,
         type: map.type,
         idx: map.idx,
+        detailIdx: map.detailIdx,
         name: map.name,
         currentKm: map.currentKm,
         totalKm: map.totalKm,

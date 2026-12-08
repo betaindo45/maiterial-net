@@ -264,6 +264,7 @@ export interface EventMapMilestone {
 export interface EventMapItem {
   id: string;
   idx?: string;
+  detailIdx?: string;
   detailPath?: string;
   name: string;
   type: 'Event' | 'Chiho';
@@ -287,6 +288,7 @@ export interface EventMapDetail {
   remainingKm: number;
   completed: boolean;
   hasCompleteBadge?: boolean;
+  hasLockedMilestones?: boolean;
   bannerUrl?: string;
   description?: string;
   upstreamUrl: string;

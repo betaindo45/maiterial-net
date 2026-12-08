@@ -1266,10 +1266,12 @@ export function parseTourMembersPage(html: string): {
 
 // Helper: verify a genuine visible COMPLETE stamp image on SEGA's map / mapDetail DOM
 function hasVisibleCompleteStamp($root: cheerio.CheerioAPI | cheerio.Cheerio<any>): boolean {
+  const selector =
+    '.event_map_comp_img, .map_comp_img, img[src*="map_complete"], img[src*="event_map_comp"], img[src*="/Comp/"]';
   const nodes =
     typeof ($root as cheerio.CheerioAPI) === 'function'
-      ? ($root as cheerio.CheerioAPI)('.event_map_comp_img, .map_comp_img, img[src*="map_comp"], img[src*="event_map_comp"]')
-      : ($root as cheerio.Cheerio<any>).find('.event_map_comp_img, .map_comp_img, img[src*="map_comp"], img[src*="event_map_comp"]');
+      ? ($root as cheerio.CheerioAPI)(selector)
+      : ($root as cheerio.Cheerio<any>).find(selector);
   let found = false;
   nodes.each((_, el) => {
     const attribs = (el as { attribs?: Record<string, string> }).attribs || {};
@@ -1278,7 +1280,13 @@ function hasVisibleCompleteStamp($root: cheerio.CheerioAPI | cheerio.Cheerio<any
     const cls = (attribs.class || '').toLowerCase();
     if (style.includes('display:none') || style.includes('visibility:hidden')) return;
     if (src.includes('uncomp') || src.includes('incomplete') || src.includes('off') || src.includes('none')) return;
-    if (cls.includes('comp_img') || src.includes('comp')) {
+    if (
+      cls.includes('event_map_comp_img') ||
+      cls.includes('map_comp_img') ||
+      src.includes('map_complete') ||
+      src.includes('event_map_comp') ||
+      src.includes('/comp/')
+    ) {
       found = true;
     }
   });
@@ -1448,24 +1456,41 @@ export function parseEventsData(params: {
 
       const endsAt = $el.find('.t_r.f_11.white').first().text().replace(/\s+/g, ' ').trim() || undefined;
       const kmText = $el.find('.basic_block').first().text();
+      const rawRewardNote = $el.find('.t_r.p_5.p_r_10.f_11').first().text().replace(/\s+/g, ' ').trim();
+      const hasNextRewardText = /(?:next\s*reward|first\s*time\s*play|あと|次の報酬)/i.test(rawRewardNote);
       const wikiHit = getCachedChihoSync(name);
       const wikiTotal = wikiHit && wikiHit.totalKm > 0 ? wikiHit.totalKm : 0;
       const dist = parseMapDistanceText(kmText, wikiTotal);
-      const hasCompBadge = hasVisibleCompleteStamp($el);
-      // Never mark an unstarted (0 km) event complete unless SEGA's visible COMPLETE badge is present
-      const completed = hasCompBadge || dist.pairCompleted;
+      const hasCompBadge = hasVisibleCompleteStamp($el) && !hasNextRewardText;
+      const underWikiTotal = wikiTotal > 0 && dist.currentKm > 0 && dist.currentKm < wikiTotal;
+      // Never mark complete if a "NEXT REWARD" hint is shown or traveled km is strictly below totalKm
+      const completed = !hasNextRewardText && !underWikiTotal && (hasCompBadge || dist.pairCompleted);
       const currentKm = completed && dist.currentKm === 0 && wikiTotal > 0 ? wikiTotal : dist.currentKm;
       const totalKm = dist.totalKm > 0 ? dist.totalKm : completed && currentKm > 0 ? currentKm : 0;
       const rewardSummary =
-        $el.find('.t_r.p_5.p_r_10.f_11').first().text().replace(/\s+/g, ' ').trim() ||
+        rawRewardNote ||
         (completed ? 'Event Area Completed' : currentKm === 0 ? 'Not started yet (0 km)' : 'Limited Event Area');
-      const bannerSrc = $el.find('img').first().attr('src');
-      const idx = $el.find('form[action*="eventMapDetail"] input[name="idx"], input[name="idx"]').first().attr('value');
+      const bannerSrc =
+        $el
+          .find('img')
+          .filter((_, im) => {
+            const s = ($(im).attr('src') || '').toLowerCase();
+            return Boolean(s) && !s.includes('map_complete') && !s.includes('map_total_length') && !s.includes('btn_');
+          })
+          .first()
+          .attr('src') || $el.find('img').first().attr('src');
+      const $detailForm = $el.find('form[action*="eventMapDetail"]').first();
+      const idx = $detailForm.find('input[name="idx"]').first().attr('value') || $el.find('input[name="idx"]').first().attr('value');
+      const detailIdx = $detailForm.find('input[name="detailIdx"]').first().attr('value') || undefined;
+      const detailQs = idx
+        ? `idx=${encodeURIComponent(idx)}${detailIdx ? `&detailIdx=${encodeURIComponent(detailIdx)}` : ''}`
+        : '';
 
       maps.push({
-        id: `event-map-${idx || i}`,
+        id: `event-map-${detailIdx || idx || i}`,
         idx,
-        detailPath: idx ? `/maimai-mobile/map/eventMapDetail/?idx=${encodeURIComponent(idx)}` : undefined,
+        detailIdx,
+        detailPath: detailQs ? `/maimai-mobile/map/eventMapDetail/?${detailQs}` : undefined,
         name,
         type: 'Event',
         currentKm,
@@ -1851,9 +1876,59 @@ export function parseEventMapDetail(
   }
 
   const hasDetailCompBadge = hasVisibleCompleteStamp($);
+  // SEGA renders map_bonus_next.png for the next locked reward and .gray_img for future locked rewards
+  let hasAnyLockedMilestone =
+    $('img[src*="map_bonus_next"], img.gray_img, .collection_lock_img').length > 0;
   const milestones: EventMapMilestone[] = [];
   const seen = new Set<string>();
-  let hasAnyLockedMilestone = false;
+
+  // Parse SEGA's ordered milestone reward cells (.see_through_area table td .basic_block)
+  const rewardTableCells = $('.see_through_area table td .basic_block');
+  if (rewardTableCells.length > 0) {
+    rewardTableCells.each((i, el) => {
+      const $cell = $(el);
+      const imgSrc = $cell
+        .find('img')
+        .filter((_, im) => {
+          const s = ($(im).attr('src') || '').toLowerCase();
+          return (
+            Boolean(s) &&
+            !s.includes('map_bonus_get') &&
+            !s.includes('map_bonus_next') &&
+            !s.includes('map_complete') &&
+            !s.includes('btn_') &&
+            !s.includes('line_')
+          );
+        })
+        .first()
+        .attr('src');
+      if (!imgSrc) return;
+      const lowerImg = imgSrc.toLowerCase();
+      let rewardType: EventMapMilestone['rewardType'] = 'Item';
+      if (lowerImg.includes('trophy')) rewardType = 'Title';
+      else if (lowerImg.includes('/plate/')) rewardType = 'Nameplate';
+      else if (lowerImg.includes('/frame/')) rewardType = 'Frame';
+      else if (lowerImg.includes('/music/') || lowerImg.includes('jacket')) rewardType = 'Song';
+      else if (lowerImg.includes('/chara/')) rewardType = 'Tour Member';
+      else if (lowerImg.includes('/partner/')) rewardType = 'Partner';
+      else if (lowerImg.includes('/icon/')) rewardType = 'Icon';
+
+      const isGot = $cell.find('img[src*="map_bonus_get"]').length > 0;
+      const isLocked =
+        $cell.find('img[src*="map_bonus_next"], img.gray_img').length > 0 || !isGot;
+      if (isLocked) hasAnyLockedMilestone = true;
+
+      milestones.push({
+        id: `sega-ms-${i}`,
+        distanceKm: 0,
+        rewardName: `${rewardType} Reward #${i + 1}`,
+        rewardType,
+        unlocked: isGot && !isLocked,
+        remainingToUnlockKm: 0,
+        imageUrl: proxyImage(imgSrc),
+      });
+    });
+  }
 
   $(
     '.mapdetail_bonus_trophy_block, .mapdetail_bonus_nameplate_block, .mapdetail_bonus_frame_block, .mapdetail_bonus_icon_block, .see_through_block, .basic_block'
@@ -1940,10 +2015,10 @@ export function parseEventMapDetail(
   const sortedMilestones = milestones.sort((a, b) => a.distanceKm - b.distanceKm);
   const maxMilestoneKm = sortedMilestones.reduce((mx, m) => (m.distanceKm > mx ? m.distanceKm : mx), 0);
 
-  // Only treat as explicitly completed if SEGA rendered a visible COMPLETE badge (never override locked milestones or 0 km unstarted maps)
+  // Only treat as explicitly completed if SEGA rendered a real COMPLETE stamp with no locked rewards
   const hasVerifiedCompleteBadge =
     !hasAnyLockedMilestone &&
-    (hasDetailCompBadge || (Boolean(params.hintCompleted) && currentKm > 0));
+    (hasDetailCompBadge || (Boolean(params.hintCompleted) && currentKm > 0 && (explicitTotalKm === 0 || currentKm >= explicitTotalKm)));
 
   const resolvedTotal = Math.max(
     explicitTotalKm,
@@ -1951,9 +2026,11 @@ export function parseEventMapDetail(
     currentKm > 0 && hasVerifiedCompleteBadge ? currentKm : 0
   );
 
-  // Never mark completed if any milestone is locked, or if player has 0 km without a real SEGA COMPLETE stamp
+  // Never mark completed if any milestone is locked, or if traveled distance is strictly below resolvedTotal
+  const belowTotal = resolvedTotal > 0 && currentKm > 0 && currentKm < resolvedTotal;
   const completed =
     !hasAnyLockedMilestone &&
+    !belowTotal &&
     (hasVerifiedCompleteBadge ||
       headerDist.pairCompleted ||
       (currentKm > 0 && maxMilestoneKm > 0 && resolvedTotal > 0 && currentKm >= resolvedTotal));
@@ -1966,6 +2043,9 @@ export function parseEventMapDetail(
     } else if (ms.distanceKm > 0) {
       ms.unlocked = currentKm >= ms.distanceKm;
       ms.remainingToUnlockKm = ms.unlocked ? 0 : Math.max(0, ms.distanceKm - currentKm);
+    } else if (ms.id.startsWith('sega-ms-')) {
+      // Preserve explicit map_bonus_get / gray_img state from SEGA reward cells
+      ms.remainingToUnlockKm = 0;
     } else {
       ms.unlocked = currentKm > 0 && ms.unlocked;
       ms.remainingToUnlockKm = 0;
@@ -1982,6 +2062,7 @@ export function parseEventMapDetail(
     remainingKm: completed ? 0 : resolvedTotal > 0 ? Math.max(0, resolvedTotal - currentKm) : 0,
     completed,
     hasCompleteBadge: hasVerifiedCompleteBadge,
+    hasLockedMilestones: hasAnyLockedMilestone,
     bannerUrl: proxyImage(bannerSrc),
     description:
       $('.town_block .f_12, .see_through_block .f_12').first().text().replace(/\s+/g, ' ').trim() ||
@@ -2000,22 +2081,29 @@ export function enrichEventMapDetailWithGamerch(
   if (!wiki || wiki.milestones.length === 0) return detail;
 
   const segaImageByKm = new Map<number, string>();
+  const orderedSegaImages: string[] = [];
   for (const m of detail.milestones) {
-    if (m.imageUrl && !segaImageByKm.has(m.distanceKm)) {
-      segaImageByKm.set(m.distanceKm, m.imageUrl);
+    if (m.imageUrl) {
+      orderedSegaImages.push(m.imageUrl);
+      if (m.distanceKm > 0 && !segaImageByKm.has(m.distanceKm)) {
+        segaImageByKm.set(m.distanceKm, m.imageUrl);
+      }
     }
   }
 
   const totalKm = Math.max(wiki.totalKm, detail.totalKm > detail.currentKm ? detail.totalKm : 0) || wiki.totalKm;
-  // Strictly recompute completion against the real wiki totalKm!
-  // Only honor a prior completed flag if SEGA explicitly showed a COMPLETE badge (hasCompleteBadge === true)
-  // OR the player's traveled currentKm actually reaches totalKm (and > 0).
+  // Strictly recompute completion against real wiki totalKm & SEGA locked-milestone flags:
+  // Never mark completed when currentKm is strictly below totalKm or SEGA showed locked reward cells!
+  const underTotal = totalKm > 0 && detail.currentKm > 0 && detail.currentKm < totalKm;
   const completed =
-    detail.hasCompleteBadge === true ||
-    (totalKm > 0 && detail.currentKm > 0 && detail.currentKm >= totalKm);
+    !detail.hasLockedMilestones &&
+    !underTotal &&
+    ((totalKm > 0 && detail.currentKm > 0 && detail.currentKm >= totalKm) ||
+      (detail.hasCompleteBadge === true && (detail.currentKm === 0 || totalKm === 0 || detail.currentKm >= totalKm)));
   const currentKm = completed && detail.currentKm === 0 && totalKm > 0 ? totalKm : detail.currentKm;
   const remainingKm = completed ? 0 : Math.max(0, totalKm - currentKm);
 
+  const canMatchByIndex = orderedSegaImages.length === wiki.milestones.length;
   const enrichedMilestones: EventMapMilestone[] = wiki.milestones.map((wm, idx) => {
     const unlocked = completed
       ? true
@@ -2029,7 +2117,7 @@ export function enrichEventMapDetailWithGamerch(
       rewardType: wm.rewardType,
       unlocked,
       remainingToUnlockKm: unlocked ? 0 : Math.max(0, wm.distanceKm - currentKm),
-      imageUrl: segaImageByKm.get(wm.distanceKm),
+      imageUrl: segaImageByKm.get(wm.distanceKm) || (canMatchByIndex ? orderedSegaImages[idx] : undefined),
     };
   });
 
