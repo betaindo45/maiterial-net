@@ -260,13 +260,6 @@ export function StartupSplash({
       >
         Maiterial Net
       </Typography>
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ mt: 0.4, fontWeight: 600, letterSpacing: '0.06em' }}
-      >
-        MATERIAL YOU SCORE COMPANION
-      </Typography>
 
       {/* Seamless transition into live NET login scene when startup auth is active */}
       {isConnecting && authProgress ? (
