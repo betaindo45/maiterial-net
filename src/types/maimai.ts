@@ -114,6 +114,7 @@ export interface SongScore extends SongCatalogMetadata {
   difficulty: Difficulty;
   diffIndex: DifficultyIndex;
   chartType: ChartType;
+  chartTypeInferred?: boolean;
   level: string;
   levelValue: number;
   achievement: number;
@@ -147,6 +148,7 @@ export interface PlayRecord extends SongCatalogMetadata {
   difficulty: Difficulty;
   diffIndex: DifficultyIndex;
   chartType: ChartType;
+  chartTypeInferred?: boolean;
   level: string;
   levelValue: number;
   achievement: number;

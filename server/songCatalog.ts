@@ -353,9 +353,11 @@ function buildMetadataForChart(
   const zDiff = DIFF_TO_ZETARAKU[difficulty];
 
   const sheets = Array.isArray(entry.sheets) ? entry.sheets.filter((s) => s && typeof s === 'object') : [];
+  const playableSheets = sheets.filter((s) => s.type === 'dx' || s.type === 'std');
   const matchedSheet =
-    sheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
-    sheets.find((s) => s.difficulty === zDiff) ||
+    playableSheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
+    playableSheets.find((s) => s.difficulty === zDiff) ||
+    playableSheets[0] ||
     sheets[0];
 
   const otherCharts: CatalogSheetSummary[] = sheets
@@ -447,17 +449,26 @@ export function enrichSongScore(song: SongScore): SongScore {
       ? Math.round((song.dxScore / song.dxScoreMax) * dxScoreMax)
       : song.dxScore;
 
+  const { chartTypeInferred, ...baseSong } = song;
+  const resolvedChartType: ChartType =
+    chartTypeInferred && matchedSheet?.type === 'std'
+      ? 'STD'
+      : chartTypeInferred && matchedSheet?.type === 'dx'
+        ? 'DX'
+        : baseSong.chartType;
+
   return {
-    ...song,
+    ...baseSong,
     ...meta,
-    genre: genreEn || song.genre,
+    chartType: resolvedChartType,
+    genre: genreEn || baseSong.genre,
     level,
     levelValue,
     dxScore: adjustedDxScore,
     dxScoreMax,
-    rating: calcRating(levelValue, song.achievement),
-    jacketUrl: meta.jacketUrl || song.jacketUrl,
-    jacketFullUrl: meta.jacketFullUrl || song.jacketFullUrl,
+    rating: calcRating(levelValue, baseSong.achievement),
+    jacketUrl: meta.jacketUrl || baseSong.jacketUrl,
+    jacketFullUrl: meta.jacketFullUrl || baseSong.jacketFullUrl,
   };
 }
 
@@ -479,15 +490,24 @@ export function enrichPlayRecord(record: PlayRecord): PlayRecord {
       ? matchedSheet.noteCounts.total * 3
       : record.dxScoreMax;
 
+  const { chartTypeInferred, ...baseRecord } = record;
+  const resolvedChartType: ChartType =
+    chartTypeInferred && matchedSheet?.type === 'std'
+      ? 'STD'
+      : chartTypeInferred && matchedSheet?.type === 'dx'
+        ? 'DX'
+        : baseRecord.chartType;
+
   return {
-    ...record,
+    ...baseRecord,
     ...meta,
+    chartType: resolvedChartType,
     level,
     levelValue,
     dxScoreMax,
-    rating: calcRating(levelValue, record.achievement),
-    notesDesigner: meta.noteDesigner || record.notesDesigner,
-    jacketUrl: meta.jacketUrl || record.jacketUrl,
+    rating: calcRating(levelValue, baseRecord.achievement),
+    notesDesigner: meta.noteDesigner || baseRecord.notesDesigner,
+    jacketUrl: meta.jacketUrl || baseRecord.jacketUrl,
     jacketFullUrl: meta.jacketFullUrl || record.jacketFullUrl,
   };
 }

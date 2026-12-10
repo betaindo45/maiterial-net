@@ -219,6 +219,82 @@ function detectFsFromImgs(srcs: string[]): FsStatus {
   return '';
 }
 
+function detectChartTypeFromNode(
+  $: cheerio.CheerioAPI,
+  $card: cheerio.Cheerio<any>,
+  $wrapper?: cheerio.Cheerio<any>
+): ChartType | undefined {
+  // SEGA renders img.music_kind_icon (music_standard.png / music_dx.png) as a sibling of
+  // .music_*_score_back.pointer inside the single-card .w_450.p_r wrapper, not inside .pointer.
+  const candidates: cheerio.Cheerio<any>[] = [$card];
+  const cardHasSingleSong = $card.find('.music_name_block').length === 1;
+  const $parent = $card.parent();
+  if (cardHasSingleSong && $parent.length && $parent.find('.music_name_block').length === 1) {
+    candidates.push($parent);
+  }
+  if (
+    cardHasSingleSong &&
+    $wrapper &&
+    $wrapper.length &&
+    $wrapper.get(0) !== $card.get(0) &&
+    $wrapper.get(0) !== $parent.get(0) &&
+    $wrapper.find('.music_name_block').length === 1
+  ) {
+    candidates.push($wrapper);
+  }
+
+  const classifyIcon = (src: string, cls: string): ChartType | undefined => {
+    if (
+      src.includes('music_standard') ||
+      /(?:^|[/_-])standard\.png(?:$|[?#])/.test(src) ||
+      cls.includes('music_kind_icon_standard')
+    ) {
+      return 'STD';
+    }
+    if (
+      src.includes('music_dx') ||
+      /(?:^|[/_-])dx\.png(?:$|[?#])/.test(src) ||
+      cls.includes('music_kind_icon_dx')
+    ) {
+      return 'DX';
+    }
+    return undefined;
+  };
+
+  for (const $scope of candidates) {
+    const $icons = $scope.find(
+      'img.music_kind_icon, img.playlog_music_kind_icon, img[class*="music_kind_icon"]'
+    );
+    for (const node of $icons.toArray()) {
+      const $node = $(node);
+      const hit = classifyIcon(
+        ($node.attr('src') || '').toLowerCase(),
+        ($node.attr('class') || '').toLowerCase()
+      );
+      if (hit) return hit;
+    }
+  }
+
+  for (const $scope of candidates) {
+    for (const img of $scope.find('img').toArray()) {
+      const src = ($(img).attr('src') || '').toLowerCase();
+      if (src.includes('music_standard')) return 'STD';
+      if (src.includes('music_dx')) return 'DX';
+    }
+  }
+
+  for (const $sib of [$card.prev('img'), $card.next('img')]) {
+    if (!$sib.length) continue;
+    const hit = classifyIcon(
+      ($sib.attr('src') || '').toLowerCase(),
+      ($sib.attr('class') || '').toLowerCase()
+    );
+    if (hit) return hit;
+  }
+
+  return undefined;
+}
+
 function detectDxStarsFromImgs(srcs: string[]): number {
   let maxStars = 0;
   for (const raw of srcs) {
@@ -563,7 +639,8 @@ export function parseRatingTargetMusic(html: string): RatingBreakdown {
         .find('img')
         .map((_, img) => $(img).attr('src') || '')
         .get();
-      const chartType: ChartType = imgs.some((s) => s.includes('music_standard')) ? 'STD' : 'DX';
+      const detectedChartType = detectChartTypeFromNode($, $card, $el);
+      const chartType: ChartType = detectedChartType ?? 'DX';
       const idx = $card.find('input[name="idx"]').attr('value');
 
       const isNewBucket = section === 'new' || section === 'cand_new';
@@ -576,6 +653,7 @@ export function parseRatingTargetMusic(html: string): RatingBreakdown {
         difficulty: DIFF_MAP[diffIndex],
         diffIndex,
         chartType,
+        ...(detectedChartType ? {} : { chartTypeInferred: true }),
         level,
         levelValue,
         achievement,
@@ -647,7 +725,8 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongSc
         .find('img')
         .map((_, img) => $(img).attr('src') || '')
         .get();
-      const chartType: ChartType = imgs.some((s) => s.includes('music_standard')) ? 'STD' : 'DX';
+      const detectedChartType = detectChartTypeFromNode($, $card, $el);
+      const chartType: ChartType = detectedChartType ?? 'DX';
       const idx = $card.find('input[name="idx"]').attr('value');
 
       songs.push({
@@ -657,6 +736,7 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongSc
         difficulty: DIFF_MAP[diffIndex],
         diffIndex,
         chartType,
+        ...(detectedChartType ? {} : { chartTypeInferred: true }),
         level,
         levelValue,
         achievement,
@@ -706,8 +786,11 @@ export function mergeScoreBadgesFromLibrary(
       exactMap.get(`${norm(song.title)}::${song.diffIndex}::${song.chartType}`) ||
       looseMap.get(`${norm(song.title)}::${song.diffIndex}`);
     if (!match) return song;
+    const adoptLibraryChartType = Boolean(song.chartTypeInferred && !match.chartTypeInferred);
     return {
       ...song,
+      chartType: adoptLibraryChartType ? match.chartType : song.chartType,
+      ...(adoptLibraryChartType ? { chartTypeInferred: undefined } : {}),
       fc: song.fc || match.fc,
       fs: song.fs || match.fs,
       dxScore: song.dxScore > 0 ? song.dxScore : match.dxScore,
@@ -753,8 +836,8 @@ export function parseRecentRecords(html: string): PlayRecord[] {
     else if (diffImg.includes('advanced')) diffIndex = 1;
     else if (diffImg.includes('basic')) diffIndex = 0;
 
-    const kindImg = ($el.find('.playlog_music_kind_icon').attr('src') || '').toLowerCase();
-    const chartType: ChartType = kindImg.includes('standard') ? 'STD' : 'DX';
+    const detectedChartType = detectChartTypeFromNode($, $el);
+    const chartType: ChartType = detectedChartType ?? 'DX';
 
     const achievement = parseAchievement($el.find('.playlog_achievement_txt').text());
     const isNewRecord = $el.find('img[src*="newrecord"]').length > 0;
@@ -779,6 +862,7 @@ export function parseRecentRecords(html: string): PlayRecord[] {
       difficulty: DIFF_MAP[diffIndex],
       diffIndex,
       chartType,
+      ...(detectedChartType ? {} : { chartTypeInferred: true }),
       level: embeddedLevel || '—',
       levelValue: parsedLvVal || 13.0,
       achievement,
@@ -3138,10 +3222,7 @@ export function parsePhotoAlbum(html: string, upstreamRoute = '/maimai-mobile/pl
     const trackLabel = trackMatch ? trackMatch[0].toUpperCase() : undefined;
 
     const difficulty = parseDiffFromClassOrImg($row);
-    const kindImg = ($row.find('img.music_kind_icon, img[src*="music_dx"], img[src*="music_standard"]').first().attr('src') || '').toLowerCase();
-    let chartType: ChartType | undefined;
-    if (kindImg.includes('music_dx')) chartType = 'DX';
-    else if (kindImg.includes('music_standard')) chartType = 'STD';
+    const chartType = detectChartTypeFromNode($, $row);
 
     // Extract arcade / store location shown on /maimai-mobile/playerData/photo/
     let location: string | undefined;
