@@ -21,6 +21,18 @@ import { ServerSwitcherDialog } from './components/ServerSwitcherDialog';
 import { ThemeDrawer } from './components/ThemeDrawer';
 import { ScoreDetailSheet, type InspectableItem } from './components/ScoreDetailSheet';
 import { UpdateDialog } from './components/UpdateDialog';
+import {
+  StartupSplash,
+  STARTUP_ANIM_STORAGE_KEY,
+  isStartupAnimationEnabled,
+} from './components/StartupSplash';
+import { NetAuthStatusDialog } from './components/NetAuthStatusDialog';
+import {
+  cancelActiveAuthFlow,
+  setAuthProgress,
+  subscribeAuthProgress,
+  type AuthProgressState,
+} from './services/authProgress';
 import { OverviewPage } from './pages/OverviewPage';
 import { NewsPage } from './pages/NewsPage';
 import { RatingPage } from './pages/RatingPage';
@@ -215,6 +227,16 @@ export function App() {
   const [cautionOpen, setCautionOpen] = useState<boolean>(
     () => localStorage.getItem(CAUTION_STORAGE_KEY) !== '1'
   );
+  const [startupAnimEnabled, setStartupAnimEnabled] = useState<boolean>(() =>
+    isStartupAnimationEnabled()
+  );
+  const [splashVisible, setSplashVisible] = useState<boolean>(() => isStartupAnimationEnabled());
+  const [authProgress, setAuthProgressState] = useState<AuthProgressState | null>(null);
+  const authCancelledRef = useRef(false);
+
+  useEffect(() => {
+    return subscribeAuthProgress(setAuthProgressState);
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [appVersion, setAppVersion] = useState<string>('1.0.0');
@@ -427,7 +449,7 @@ export function App() {
       }
       } catch (err) {
       if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
-        triggerSessionExpiredPrompt();
+        if (!authCancelledRef.current) triggerSessionExpiredPrompt();
       }
     }
   }, [triggerSessionExpiredPrompt, profile]);
@@ -442,7 +464,14 @@ export function App() {
     const ping = () => {
       if (document.visibilityState !== 'visible') return;
       lastPingAt = Date.now();
-      void maimaiApi.keepaliveSession().catch(() => {});
+      void maimaiApi
+        .keepaliveSession()
+        .then((res) => {
+          if (res?.expired && !authCancelledRef.current) {
+            triggerSessionExpiredPrompt();
+          }
+        })
+        .catch(() => {});
     };
 
     const timer = window.setInterval(ping, INTERVAL_MS);
@@ -456,7 +485,7 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [isLive]);
+  }, [isLive, triggerSessionExpiredPrompt]);
 
   // Load ONLY the core profile + active tab on startup/refresh (never blasts SEGA with 10+ simultaneous tabs)
   const loadCoreData = useCallback(
@@ -469,6 +498,7 @@ export function App() {
       }
 
       loadedSectionsRef.current.clear();
+      authCancelledRef.current = false;
 
       try {
         const [auth, srvState] = await Promise.all([
@@ -487,10 +517,26 @@ export function App() {
         }
         setIsLive(liveNow);
 
+        const activeSrv = srvState.servers.find((s) => s.id === srvState.activeServerId);
+        if (!isManualRefresh && liveNow) {
+          setAuthProgress({
+            active: true,
+            context: 'startup',
+            phase: 'checking',
+            message: 'Connecting to NET portal...',
+            serverName: activeSrv?.name,
+          });
+        }
+
         let profileRes: PlayerProfile;
         try {
           profileRes = await maimaiApi.getProfile();
         } catch (err) {
+          setAuthProgress(null);
+          if (authCancelledRef.current || (err instanceof Error && err.message === 'SESSION_REVOKED')) {
+            setIsLive(false);
+            return;
+          }
           if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
             triggerSessionExpiredPrompt();
             return;
@@ -498,6 +544,7 @@ export function App() {
             throw err;
           }
         }
+        setAuthProgress(null);
         if (!profileRes || typeof profileRes.name !== 'string') {
           throw new Error('BACKEND_NOT_CONFIGURED');
         }
@@ -620,6 +667,7 @@ export function App() {
           }
         }
       } finally {
+        setAuthProgress(null);
         setLoading(false);
         setRefreshing(false);
       }
@@ -650,6 +698,26 @@ export function App() {
     setSeedId(seed);
     localStorage.setItem('mdxm_seed', seed);
   };
+
+  const handleToggleStartupAnimation = (enabled: boolean) => {
+    setStartupAnimEnabled(enabled);
+    localStorage.setItem(STARTUP_ANIM_STORAGE_KEY, enabled ? '1' : '0');
+  };
+
+  const handleCancelAuthToDemo = useCallback(async () => {
+    authCancelledRef.current = true;
+    cancelActiveAuthFlow();
+    if (!isNativeApp()) {
+      await maimaiApi.logout().catch(() => {});
+    }
+    setSplashVisible(false);
+    sessionExpiredPromptRef.current = false;
+    setSessionExpiredPrompt(false);
+    setIsLive(false);
+    resetPrivateState();
+    await loadCoreData(false);
+    setToast({ message: 'Cancelled NET sign-in. Switched to Demo Sandbox.', severity: 'info' });
+  }, [loadCoreData, resetPrivateState]);
 
   const handleSelectServer = async (
     serverId: ServerId,
@@ -1151,7 +1219,7 @@ export function App() {
       </AppShell>
 
       <CautionDialog
-        open={cautionOpen}
+        open={cautionOpen && !splashVisible}
         onAcknowledge={(dontShowAgain) => {
           setCautionOpen(false);
           if (dontShowAgain) {
@@ -1215,6 +1283,29 @@ export function App() {
         onToggleMode={handleToggleMode}
         seedId={seedId}
         onChangeSeed={handleChangeSeed}
+        startupAnimationEnabled={startupAnimEnabled}
+        onToggleStartupAnimation={handleToggleStartupAnimation}
+      />
+
+      <StartupSplash
+        visible={splashVisible}
+        authProgress={authProgress}
+        onIntroComplete={() => setSplashVisible(false)}
+        onSkip={() => setSplashVisible(false)}
+        onCancelAuth={() => {
+          void handleCancelAuthToDemo();
+        }}
+      />
+
+      <NetAuthStatusDialog
+        open={
+          Boolean(authProgress?.active) &&
+          !(splashVisible && authProgress?.context === 'startup')
+        }
+        progress={authProgress}
+        onCancelToDemo={() => {
+          void handleCancelAuthToDemo();
+        }}
       />
 
       <ScoreDetailSheet

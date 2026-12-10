@@ -121,7 +121,8 @@ function rankFromAchievement(ach: number): ClearRank {
   return 'None';
 }
 
-function calcRating(levelValue: number, ach: number): number {
+function calcRating(levelValue: number, ach: number, fc?: FcStatus): number {
+  if (levelValue <= 0 || ach <= 0) return 0;
   const capped = Math.min(ach, 100.5);
   let factor = 5.0;
   if (ach >= 100.5) factor = 22.4;
@@ -137,7 +138,9 @@ function calcRating(levelValue: number, ach: number): number {
   else if (ach >= 70.0) factor = 11.2;
   else if (ach >= 60.0) factor = 9.6;
   else if (ach >= 50.0) factor = 8.0;
-  return Math.floor((levelValue * factor * capped) / 100);
+  const base = Math.floor((levelValue * factor * capped) / 100);
+  const apBonus = fc === 'AP' || fc === 'AP+' ? 1 : 0;
+  return base > 0 ? base + apBonus : 0;
 }
 
 function detectTitleRarity(classAttr = ''): TitleRarity {
@@ -680,6 +683,7 @@ export function parseRatingTargetMusic(html: string): RatingBreakdown {
       const isNewBucket = section === 'new' || section === 'cand_new';
       const isCandidate = section === 'cand_new' || section === 'cand_old';
 
+      const fc = detectFcFromImgs(imgs);
       const item: SongScore = {
         id: `${section}-${i}-${j}-${title}`,
         title,
@@ -692,12 +696,12 @@ export function parseRatingTargetMusic(html: string): RatingBreakdown {
         levelValue,
         achievement,
         rank: rankFromAchievement(achievement),
-        fc: detectFcFromImgs(imgs),
+        fc,
         fs: detectFsFromImgs(imgs),
         dxScore: dxPair.dxScore,
         dxScoreMax: dxPair.dxScoreMax,
         dxStars: dxPair.dxStars || detectDxStarsFromImgs(imgs),
-        rating: calcRating(levelValue, achievement),
+        rating: calcRating(levelValue, achievement, fc),
         isNew: isNewBucket,
         isCandidate,
         idx,
@@ -769,6 +773,7 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex | 10): S
       const utageType = isUtage ? extractUtageType($el, title) : undefined;
       const idx = $card.find('input[name="idx"]').attr('value');
 
+      const fc = detectFcFromImgs(imgs);
       songs.push({
         id: `${diffIndex}-${i}-${title}`,
         title,
@@ -782,12 +787,12 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex | 10): S
         levelValue,
         achievement,
         rank: rankFromAchievement(achievement),
-        fc: detectFcFromImgs(imgs),
+        fc,
         fs: detectFsFromImgs(imgs),
         dxScore: dxPair.dxScore,
         dxScoreMax: dxPair.dxScoreMax,
         dxStars: dxPair.dxStars || detectDxStarsFromImgs(imgs),
-        rating: isUtage ? 0 : calcRating(levelValue, achievement),
+        rating: isUtage ? 0 : calcRating(levelValue, achievement, fc),
         idx,
       });
     });
@@ -828,15 +833,20 @@ export function mergeScoreBadgesFromLibrary(
       looseMap.get(`${norm(song.title)}::${song.diffIndex}`);
     if (!match) return song;
     const adoptLibraryChartType = Boolean(song.chartTypeInferred && !match.chartTypeInferred);
+    const mergedFc = song.fc || match.fc;
     return {
       ...song,
       chartType: adoptLibraryChartType ? match.chartType : song.chartType,
       ...(adoptLibraryChartType ? { chartTypeInferred: undefined } : {}),
-      fc: song.fc || match.fc,
+      fc: mergedFc,
       fs: song.fs || match.fs,
       dxScore: song.dxScore > 0 ? song.dxScore : match.dxScore,
       dxScoreMax: song.dxScoreMax > 0 ? song.dxScoreMax : match.dxScoreMax,
       dxStars: Math.max(song.dxStars || 0, match.dxStars || 0),
+      rating:
+        song.chartType === 'UTAGE'
+          ? 0
+          : calcRating(song.levelValue, song.achievement, mergedFc),
     };
   });
 }
@@ -899,6 +909,7 @@ export function parseRecentRecords(html: string): PlayRecord[] {
     const parsedLvVal = embeddedLevel ? parseLevelValue(embeddedLevel) : 0;
     const dxStars = dxPair.dxStars || detectDxStarsFromImgs(imgs);
 
+    const fc = detectFcFromImgs(imgs);
     records.push({
       id: `rec-${i}-${idx || title}`,
       idx,
@@ -915,12 +926,12 @@ export function parseRecentRecords(html: string): PlayRecord[] {
       achievement,
       isNewRecord,
       rank: rankFromAchievement(achievement),
-      fc: detectFcFromImgs(imgs),
+      fc,
       fs: detectFsFromImgs(imgs),
       dxScore: dxPair.dxScore,
       dxScoreMax: dxPair.dxScoreMax,
       dxStars,
-      rating: isUtage ? 0 : calcRating(parsedLvVal || 13.0, achievement),
+      rating: isUtage ? 0 : calcRating(parsedLvVal || 13.0, achievement, fc),
       jacketUrl: proxyImage(jacketSrc),
     });
   });

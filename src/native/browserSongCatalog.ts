@@ -417,7 +417,8 @@ function buildMetadataForChart(
   };
 }
 
-function calcRating(levelValue: number, ach: number): number {
+function calcRating(levelValue: number, ach: number, fc?: string): number {
+  if (levelValue <= 0 || ach <= 0) return 0;
   const capped = Math.min(ach, 100.5);
   let factor = 5.0;
   if (ach >= 100.5) factor = 22.4;
@@ -433,7 +434,9 @@ function calcRating(levelValue: number, ach: number): number {
   else if (ach >= 70.0) factor = 11.2;
   else if (ach >= 60.0) factor = 9.6;
   else if (ach >= 50.0) factor = 8.0;
-  return Math.floor((levelValue * factor * capped) / 100);
+  const base = Math.floor((levelValue * factor * capped) / 100);
+  const apBonus = fc === 'AP' || fc === 'AP+' ? 1 : 0;
+  return base > 0 ? base + apBonus : 0;
 }
 
 export function enrichSongScore(song: SongScore): SongScore {
@@ -488,7 +491,7 @@ export function enrichSongScore(song: SongScore): SongScore {
     levelValue,
     dxScore: adjustedDxScore,
     dxScoreMax,
-    rating: isUtage ? 0 : calcRating(levelValue, baseSong.achievement),
+    rating: isUtage ? 0 : calcRating(levelValue, baseSong.achievement, baseSong.fc),
     jacketUrl: meta.jacketUrl || baseSong.jacketUrl,
     jacketFullUrl: meta.jacketFullUrl || baseSong.jacketFullUrl,
   };
@@ -539,7 +542,7 @@ export function enrichPlayRecord(record: PlayRecord): PlayRecord {
     level,
     levelValue,
     dxScoreMax,
-    rating: isUtage ? 0 : calcRating(levelValue, baseRecord.achievement),
+    rating: isUtage ? 0 : calcRating(levelValue, baseRecord.achievement, baseRecord.fc),
     notesDesigner: meta.noteDesigner || baseRecord.notesDesigner,
     jacketUrl: meta.jacketUrl || baseRecord.jacketUrl,
     jacketFullUrl: meta.jacketFullUrl || baseRecord.jacketFullUrl,

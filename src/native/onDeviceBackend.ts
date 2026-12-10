@@ -35,6 +35,11 @@ import {
 import { MAIMAI_ROUTES } from '../../server/routesMap';
 import { fetchOfficialNewsOnDevice } from './browserNewsFeed';
 import {
+  getAuthProgress,
+  registerAuthCancelHandler,
+  setAuthProgress,
+} from '../services/authProgress';
+import {
   enrichFavoriteSong,
   enrichPlayRecord,
   enrichSongScore,
@@ -230,6 +235,15 @@ const state: OnDeviceState = {
 
 let restorePromise: Promise<void> | null = null;
 
+// Cancel handler for the visible "Connecting / Reconnecting to NET..." popup/scene:
+// aborts in-flight recovery via authEpoch and switches cleanly to Demo Mode without wiping saved credentials.
+registerAuthCancelHandler(() => {
+  state.authEpoch += 1;
+  state.authenticated = false;
+  state.mode = 'demo';
+  state.pageCache.clear();
+});
+
 function serializeCookies(): Array<[string, Array<[string, CookieRecord]>]> {
   const out: Array<[string, Array<[string, CookieRecord]>]> = [];
   const now = Date.now();
@@ -358,8 +372,21 @@ async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
   const def = getActiveServerDef();
   if (def.id === 'demo') return false;
 
+  const progressContext = getAuthProgress()?.context === 'startup' ? 'startup' : 'reconnect';
+  const emit = (phase: 'checking' | 'renewing' | 'relogging', message: string) => {
+    if (state.authEpoch !== epoch) return;
+    setAuthProgress({
+      active: true,
+      context: progressContext,
+      phase,
+      message,
+      serverName: def.name,
+    });
+  };
+
   try {
     // 1. Portal root redirect chain
+    emit('checking', 'Verifying live NET session...');
     const renew = await fetchWithJar(`${def.origin}/maimai-mobile/`, {}, 12, epoch);
     if (state.authEpoch !== epoch) return false;
     if (!renew.finalUrl.includes('am-all.net') && !isAuthErrorPage(renew.finalUrl, renew.text)) {
@@ -373,6 +400,7 @@ async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
     }
 
     // 2. Direct SEGA auth gateway call so `clal` auto-login runs even if /maimai-mobile/ returned a 200 error HTML page
+    emit('renewing', 'Renewing auto-login cookie via SEGA gateway...');
     const gwUrl = `${AUTH_ORIGIN}/common_auth/login?site_id=${encodeURIComponent(def.siteId)}&redirect_url=${encodeURIComponent(
       `${def.origin}/maimai-mobile/`
     )}&back_url=${encodeURIComponent(def.backUrl)}`;
@@ -390,6 +418,7 @@ async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
 
     // 3. Opt-in encrypted Android Keystore SEGA ID/password fallback (off by default)
     if (state.autoRelogin && state.savedSid && state.savedPassword) {
+      emit('relogging', 'Signing in to NET with saved SEGA ID...');
       const relogin = await attemptLoginOnServer(
         def.id,
         state.savedSid,
@@ -406,6 +435,10 @@ async function tryRecoverExpiredSession(epoch: number): Promise<boolean> {
     }
   } catch {
     // Recovery failed; caller handles SESSION_EXPIRED
+  } finally {
+    if (progressContext === 'reconnect') {
+      setAuthProgress(null);
+    }
   }
   return false;
 }

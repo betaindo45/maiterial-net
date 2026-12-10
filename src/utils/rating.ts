@@ -123,10 +123,17 @@ export function getRatingFactor(achievement: number): number {
   return 5.0;
 }
 
-export function computeSingleSongRating(levelConstant: number, achievement: number): number {
+export function computeSingleSongRating(
+  levelConstant: number,
+  achievement: number,
+  fcOrAp?: FcStatus | boolean
+): number {
+  if (levelConstant <= 0 || achievement <= 0) return 0;
   const capped = Math.min(achievement, 100.5);
   const factor = getRatingFactor(achievement);
-  return Math.floor((levelConstant * factor * capped) / 100);
+  const base = Math.floor((levelConstant * factor * capped) / 100);
+  const isAp = fcOrAp === true || fcOrAp === 'AP' || fcOrAp === 'AP+';
+  return base > 0 ? base + (isAp ? 1 : 0) : 0;
 }
 
 export function getRankStyle(rank: ClearRank): { bg: string; color: string } {
@@ -188,12 +195,18 @@ export function getTitleRarityColors(rarity: TitleRarity): { bg: string; border:
   }
 }
 
-export function getNextRatingTarget(levelValue: number, currentAchievement: number, floorRating: number) {
+export function getNextRatingTarget(
+  levelValue: number,
+  currentAchievement: number,
+  floorRating: number,
+  currentFc?: FcStatus
+) {
   const milestones = [97.0, 98.0, 99.0, 99.5, 100.0, 100.5];
-  const currentRating = computeSingleSongRating(levelValue, currentAchievement);
+  const hasAp = currentFc === 'AP' || currentFc === 'AP+';
+  const currentRating = computeSingleSongRating(levelValue, currentAchievement, hasAp);
   for (const target of milestones) {
     if (target > currentAchievement) {
-      const targetRating = computeSingleSongRating(levelValue, target);
+      const targetRating = computeSingleSongRating(levelValue, target, hasAp);
       const gainOverSong = targetRating - currentRating;
       const gainOverFloor = targetRating - Math.max(currentRating, floorRating);
       if (gainOverFloor > 0) {

@@ -63,12 +63,14 @@ const NOTE_TYPE_COLORS = [
 export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailSheetProps) {
   const theme = useTheme();
   const [simTarget, setSimTarget] = useState<number>(100.5);
+  const [simAp, setSimAp] = useState<boolean>(false);
   const [liveDetail, setLiveDetail] = useState<Partial<PlayRecord> | null>(null);
 
   useEffect(() => {
     if (!item) return;
     const baseAch = item.data.achievement;
     setSimTarget(Math.min(100.5, Math.max(97.0, Number((baseAch + 0.3).toFixed(2)))));
+    setSimAp(item.data.fc === 'AP' || item.data.fc === 'AP+');
     setLiveDetail(null);
 
     if (item.kind === 'record' && item.data.idx && !item.data.judgements) {
@@ -86,7 +88,7 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
     item.kind === 'record' ? { ...item.data, ...(liveDetail || {}) } : null;
 
   const dxPct = getDxStarRatio(data.dxScore, data.dxScoreMax);
-  const simulatedRating = computeSingleSongRating(data.levelValue, simTarget);
+  const simulatedRating = computeSingleSongRating(data.levelValue, simTarget, simAp);
   const ratingGainOverCurrent = simulatedRating - data.rating;
   const ratingGainOverFloor = Math.max(0, simulatedRating - Math.max(data.rating, b50Floor));
 
@@ -598,11 +600,26 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
             color: theme.m3.onPrimaryContainer,
           }}
         >
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-            <AutoAwesomeRoundedIcon fontSize="small" />
-            <Typography variant="subtitle2" fontWeight={800}>
-              Rating Gain Simulator
-            </Typography>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1 }}>
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <AutoAwesomeRoundedIcon fontSize="small" />
+              <Typography variant="subtitle2" fontWeight={800}>
+                Rating Gain Simulator
+              </Typography>
+            </Stack>
+            <Chip
+              size="small"
+              clickable
+              label={simAp ? 'AP (+1) ✓' : 'AP (+1)'}
+              onClick={() => setSimAp((v) => !v)}
+              sx={{
+                height: 22,
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                bgcolor: simAp ? '#f59e0b' : theme.m3.surfaceContainerLowest,
+                color: simAp ? '#fff' : theme.m3.onSurface,
+              }}
+            />
           </Stack>
 
           <Stack direction="row" justifyContent="space-between" alignItems="baseline">

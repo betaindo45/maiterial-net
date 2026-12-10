@@ -32,7 +32,8 @@ function rankFrom(ach: number): ClearRank {
   return 'A';
 }
 
-function calcRating(lv: number, ach: number): number {
+function calcRating(lv: number, ach: number, fc?: FcStatus): number {
+  if (lv <= 0 || ach <= 0) return 0;
   const capped = Math.min(ach, 100.5);
   let factor = 13.6;
   if (ach >= 100.5) factor = 22.4;
@@ -43,7 +44,9 @@ function calcRating(lv: number, ach: number): number {
   else if (ach >= 97.0) factor = 20.0;
   else if (ach >= 94.0) factor = 16.8;
   else if (ach >= 90.0) factor = 15.2;
-  return Math.floor((lv * factor * capped) / 100);
+  const base = Math.floor((lv * factor * capped) / 100);
+  const apBonus = fc === 'AP' || fc === 'AP+' ? 1 : 0;
+  return base > 0 ? base + apBonus : 0;
 }
 
 interface RawSeedSong {
@@ -170,7 +173,7 @@ function hydrateSong(seed: RawSeedSong, idx: number): SongScore {
     dxScore: Math.round(seed.dxMax * seed.dxRatio),
     dxScoreMax: seed.dxMax,
     dxStars,
-    rating: seed.chartType === 'UTAGE' ? 0 : calcRating(seed.levelValue, seed.achievement),
+    rating: seed.chartType === 'UTAGE' ? 0 : calcRating(seed.levelValue, seed.achievement, seed.fc),
     isNew: seed.isNew,
   };
   const enriched = enrichSongScore(base);

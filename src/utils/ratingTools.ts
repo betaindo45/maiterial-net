@@ -92,15 +92,16 @@ export function buildRatingRecommendations(
 
     const inCurrentB50 = isNew ? b15Keys.has(key) : b35Keys.has(key);
     const floor = isNew ? b15Floor : b35Floor;
+    const hasAp = song.fc === 'AP' || song.fc === 'AP+';
     const currentRating =
-      song.rating > 0 ? song.rating : computeSingleSongRating(song.levelValue, song.achievement);
+      song.rating > 0 ? song.rating : computeSingleSongRating(song.levelValue, song.achievement, hasAp);
     const baseline = inCurrentB50 ? currentRating : floor;
 
     let chosenTarget: number | null = null;
     if (targetMode === 'auto') {
       for (const milestone of AUTO_MILESTONES) {
         if (milestone <= song.achievement) continue;
-        const candidateRt = computeSingleSongRating(song.levelValue, milestone);
+        const candidateRt = computeSingleSongRating(song.levelValue, milestone, hasAp);
         if (candidateRt > baseline) {
           chosenTarget = milestone;
           break;
@@ -117,7 +118,7 @@ export function buildRatingRecommendations(
     const deltaAchievement = Number((chosenTarget - song.achievement).toFixed(4));
     if (maxGapPct !== null && deltaAchievement > maxGapPct) continue;
 
-    const targetRating = computeSingleSongRating(song.levelValue, chosenTarget);
+    const targetRating = computeSingleSongRating(song.levelValue, chosenTarget, hasAp);
     const netGain = targetRating - baseline;
     if (netGain <= 0) continue;
 
@@ -156,6 +157,7 @@ export interface SimulatedPlayInput {
   bucket: 'new' | 'old';
   levelConstant: number;
   achievement: number;
+  isAp?: boolean;
 }
 
 export interface RatingSimulationResult {
@@ -209,7 +211,7 @@ export function simulateWhatIfPlays(
     const play = plays[i];
     const clampedConst = Math.max(1, Math.min(15.5, play.levelConstant));
     const clampedAch = Math.max(0, Math.min(101.0, play.achievement));
-    const singleRating = computeSingleSongRating(clampedConst, clampedAch);
+    const singleRating = computeSingleSongRating(clampedConst, clampedAch, play.isAp);
     const rank = getRankFromAchievement(clampedAch);
 
     const targetMap = play.bucket === 'new' ? newMap : oldMap;

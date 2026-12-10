@@ -73,6 +73,7 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
   const [bucket, setBucket] = useState<'new' | 'old'>('new');
   const [levelConstant, setLevelConstant] = useState<number>(13.8);
   const [achievement, setAchievement] = useState<number>(100.5);
+  const [isAp, setIsAp] = useState<boolean>(false);
   const [queuedPlays, setQueuedPlays] = useState<SimulatedPlayInput[]>([]);
 
   const activeDraftPlay: SimulatedPlayInput = useMemo(
@@ -85,11 +86,12 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
       bucket,
       levelConstant,
       achievement,
+      isAp,
     }),
-    [selectedSong, bucket, levelConstant, achievement]
+    [selectedSong, bucket, levelConstant, achievement, isAp]
   );
 
-  const singlePreviewRt = computeSingleSongRating(levelConstant, achievement);
+  const singlePreviewRt = computeSingleSongRating(levelConstant, achievement, isAp);
   const singlePreviewRank = getRankFromAchievement(achievement);
 
   const combinedSim = useMemo(
@@ -109,6 +111,7 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
     setBucket(song.isNew ? 'new' : 'old');
     const suggested = Math.min(100.5, Math.max(97.0, Number((song.achievement + 0.5).toFixed(2))));
     setAchievement(song.achievement >= 100.5 ? 100.5 : suggested);
+    setIsAp(song.fc === 'AP' || song.fc === 'AP+');
   };
 
   const handleQueueCurrent = () => {
@@ -218,6 +221,23 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
                         sx={{ fontWeight: 700 }}
                       />
                     ))}
+                    <Chip
+                      label={isAp ? 'AP / AP+ (+1 RT) ✓' : 'AP / AP+ (+1 RT)'}
+                      size="small"
+                      clickable
+                      onClick={() => setIsAp((v) => !v)}
+                      variant={isAp ? 'filled' : 'outlined'}
+                      sx={{
+                        fontWeight: 800,
+                        ...(isAp
+                          ? {
+                              background: 'linear-gradient(135deg, #f59e0b, #f43f5e)',
+                              color: '#fff',
+                              borderColor: 'transparent',
+                            }
+                          : {}),
+                      }}
+                    />
                   </Stack>
                 </Box>
 
@@ -336,7 +356,7 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
                   </Typography>
                   <Stack spacing={0.8} sx={{ mt: 1 }}>
                     {queuedPlays.map((p) => {
-                      const rt = computeSingleSongRating(p.levelConstant, p.achievement);
+                      const rt = computeSingleSongRating(p.levelConstant, p.achievement, p.isAp);
                       return (
                         <Stack
                           key={p.id}
@@ -356,7 +376,7 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
                               {p.label}
                             </Typography>
                             <Typography variant="caption" className="mono-num" color="text.secondary">
-                              {p.bucket === 'new' ? 'B15' : 'B35'} • {p.achievement.toFixed(2)}% • {rt} RT
+                              {p.bucket === 'new' ? 'B15' : 'B35'} • {p.achievement.toFixed(2)}%{p.isAp ? ' • AP' : ''} • {rt} RT
                             </Typography>
                           </Box>
                           <IconButton

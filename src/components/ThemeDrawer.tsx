@@ -11,6 +11,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
 import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
+import MotionPhotosAutoRoundedIcon from '@mui/icons-material/MotionPhotosAutoRounded';
 import { M3_SEEDS, type M3SeedId } from '../theme/m3Theme';
 
 interface ThemeDrawerProps {
@@ -20,6 +21,8 @@ interface ThemeDrawerProps {
   onToggleMode: () => void;
   seedId: M3SeedId;
   onChangeSeed: (seed: M3SeedId) => void;
+  startupAnimationEnabled: boolean;
+  onToggleStartupAnimation: (enabled: boolean) => void;
 }
 
 export function ThemeDrawer({
@@ -29,6 +32,8 @@ export function ThemeDrawer({
   onToggleMode,
   seedId,
   onChangeSeed,
+  startupAnimationEnabled,
+  onToggleStartupAnimation,
 }: ThemeDrawerProps) {
   const theme = useTheme();
 
@@ -87,6 +92,35 @@ export function ThemeDrawer({
             </Box>
           </Stack>
           <Switch checked={mode === 'dark'} onChange={onToggleMode} />
+        </Box>
+
+        {/* Startup Animation Toggle */}
+        <Box
+          sx={{
+            p: 2,
+            borderRadius: 4,
+            bgcolor: theme.m3.surfaceContainerHigh,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <Stack direction="row" spacing={1.2} alignItems="center">
+            <MotionPhotosAutoRoundedIcon />
+            <Box>
+              <Typography variant="subtitle2" fontWeight={700}>
+                Startup Animation
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Arcade ring intro on app launch
+              </Typography>
+            </Box>
+          </Stack>
+          <Switch
+            checked={startupAnimationEnabled}
+            onChange={(_, checked) => onToggleStartupAnimation(checked)}
+            inputProps={{ 'aria-label': 'Toggle startup animation' }}
+          />
         </Box>
 
         {/* Color Seeds */}
