@@ -2,7 +2,8 @@ name: Sync International Facebook News
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    # Runs once daily at 03:00 UTC (10:00 WIB / 12:00 JST)
+    - cron: '0 3 * * *'
   workflow_dispatch:
 
 permissions:
