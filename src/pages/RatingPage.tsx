@@ -124,9 +124,6 @@ export function RatingPage({
               <Typography variant="h5" fontWeight={800}>
                 B50 Rating
               </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Best 15 (New Version) + Best 35 (Old Versions) rating breakdown
-              </Typography>
             </Box>
             <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
               <RatingPlate rating={rating.totalRating} size="medium" />
