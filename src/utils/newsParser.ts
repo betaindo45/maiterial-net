@@ -638,6 +638,56 @@ export function parsePortalMaintenanceHtml(
   ];
 }
 
+export type NewsSortKey = 'newest' | 'oldest' | 'title' | 'source';
+
+function newsTimestampMs(item: Pick<NewsArticleItem, 'publishedAt' | 'dateLabel'>): number {
+  const raw = item.publishedAt || item.dateLabel || '';
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function sortNewsItems(
+  items: NewsArticleItem[],
+  sortBy: NewsSortKey = 'newest'
+): NewsArticleItem[] {
+  const tieSourceOrder = (kind?: NewsSourceKind): number => {
+    if (kind === 'facebook') return 3;
+    if (kind === 'maintenance') return 2;
+    if (kind === 'portal') return 1;
+    return 0;
+  };
+  const groupRank = (item: NewsArticleItem): number => {
+    if (item.sourceKind === 'facebook') return 0;
+    if (item.sourceKind === 'maintenance' || item.isMaintenance) return 1;
+    if (item.sourceKind === 'notice') return 2;
+    return 3;
+  };
+
+  return [...items].sort((a, b) => {
+    if (sortBy === 'oldest') {
+      const diff = newsTimestampMs(a) - newsTimestampMs(b);
+      if (diff !== 0) return diff;
+      return a.title.localeCompare(b.title);
+    }
+    if (sortBy === 'title') {
+      const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      return newsTimestampMs(b) - newsTimestampMs(a);
+    }
+    if (sortBy === 'source') {
+      const gDiff = groupRank(a) - groupRank(b);
+      if (gDiff !== 0) return gDiff;
+      const catDiff = (a.category || '').localeCompare(b.category || '');
+      if (catDiff !== 0) return catDiff;
+      return newsTimestampMs(b) - newsTimestampMs(a);
+    }
+    // Default: strictly newest date first regardless of news type (including maintenance notices)
+    const tDiff = newsTimestampMs(b) - newsTimestampMs(a);
+    if (tDiff !== 0) return tDiff;
+    return tieSourceOrder(b.sourceKind) - tieSourceOrder(a.sourceKind);
+  });
+}
+
 export function mergeIntlNewsItems(sources: {
   facebook: NewsArticleItem[];
   maintenance: NewsArticleItem[];
@@ -657,33 +707,5 @@ export function mergeIntlNewsItems(sources: {
     deduped.push(item);
   }
 
-  const nowMs = Date.now();
-  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60_000;
-  const toTime = (iso: string): number => {
-    const parsed = Date.parse(iso);
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
-  const priority = (item: NewsArticleItem): number => {
-    if (item.sourceKind === 'maintenance' || item.isMaintenance) {
-      const t = toTime(item.publishedAt);
-      if (t > 0 && nowMs - t <= SEVEN_DAYS_MS) return 3;
-    }
-    return 0;
-  };
-  const tieOrder = (kind?: NewsSourceKind): number => {
-    if (kind === 'maintenance') return 3;
-    if (kind === 'facebook') return 2;
-    if (kind === 'portal') return 1;
-    return 0;
-  };
-
-  return deduped
-    .sort((a, b) => {
-      const pDiff = priority(b) - priority(a);
-      if (pDiff !== 0) return pDiff;
-      const tDiff = toTime(b.publishedAt) - toTime(a.publishedAt);
-      if (tDiff !== 0) return tDiff;
-      return tieOrder(b.sourceKind) - tieOrder(a.sourceKind);
-    })
-    .slice(0, MAX_ITEMS * 2);
+  return sortNewsItems(deduped, 'newest').slice(0, MAX_ITEMS * 2);
 }

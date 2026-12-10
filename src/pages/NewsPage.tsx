@@ -10,9 +10,13 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
   Grid2 as Grid,
   IconButton,
   InputAdornment,
+  InputLabel,
+  MenuItem,
+  Select,
   Skeleton,
   Stack,
   TextField,
@@ -35,7 +39,11 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import type { NewsArticleItem, NewsFeedResponse, NewsRegion, ServerId } from '../types/maimai';
 import { maimaiApi } from '../services/api';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
-import { isSafeCustomBridgeUrl } from '../utils/newsParser';
+import {
+  isSafeCustomBridgeUrl,
+  sortNewsItems,
+  type NewsSortKey,
+} from '../utils/newsParser';
 import { useBackHandler } from '../native/backNavigation';
 
 const CLIENT_CACHE_PREFIX = 'mdxm_news_client_v3_';
@@ -78,6 +86,7 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<NewsSortKey>('newest');
   const [sourceFilter, setSourceFilter] = useState<IntlSourceFilter>('all');
   const [selected, setSelected] = useState<NewsArticleItem | null>(null);
   const [bridgeDialogOpen, setBridgeDialogOpen] = useState(false);
@@ -143,18 +152,14 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
 
   const activeMaintenanceItems = useMemo(() => {
     const items = feed?.items || [];
-    const cutoff = Date.now() - 7 * 24 * 60 * 60_000;
-    return items.filter((item) => {
-      if (!item.isMaintenance && item.sourceKind !== 'maintenance') return false;
-      const ts = Date.parse(item.publishedAt);
-      return !Number.isFinite(ts) || ts >= cutoff;
-    });
+    // Only show the top banner for live maintenance detected directly on maimaidx-eng.com.
+    return items.filter((item) => item.id.startsWith('maint-'));
   }, [feed]);
 
   const filteredItems = useMemo(() => {
     const items = feed?.items || [];
     const q = query.trim().toLowerCase();
-    return items.filter((item) => {
+    const matched = items.filter((item) => {
       if (region === 'intl' && sourceFilter !== 'all') {
         if (sourceFilter === 'maintenance' && !(item.isMaintenance || item.sourceKind === 'maintenance')) {
           return false;
@@ -174,7 +179,8 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
         (item.summary || '').toLowerCase().includes(q)
       );
     });
-  }, [feed, query, region, sourceFilter]);
+    return sortNewsItems(matched, sortBy);
+  }, [feed, query, region, sourceFilter, sortBy]);
 
   const NEWS_HOSTS = [
     'maimai.sega.com',
@@ -299,26 +305,42 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
             justifyContent="space-between"
             sx={{ mt: 2 }}
           >
-            <TextField
-              size="small"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                region === 'jp'
-                  ? 'Filter announcements by keyword or date...'
-                  : 'Filter Facebook posts, maintenance, or notices...'
-              }
-              sx={{ minWidth: { sm: 280 }, maxWidth: { sm: 400 }, flexGrow: 1 }}
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchRoundedIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} sx={{ flexGrow: 1, maxWidth: { sm: 580 } }}>
+              <TextField
+                size="small"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={
+                  region === 'jp'
+                    ? 'Filter announcements by keyword or date...'
+                    : 'Filter Facebook posts, maintenance, or notices...'
+                }
+                sx={{ minWidth: { sm: 240 }, flexGrow: 1 }}
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchRoundedIcon fontSize="small" />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+              />
+              <FormControl size="small" sx={{ minWidth: 165 }}>
+                <InputLabel id="news-sort-label">Sort By</InputLabel>
+                <Select
+                  labelId="news-sort-label"
+                  label="Sort By"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as NewsSortKey)}
+                >
+                  <MenuItem value="newest">Newest First</MenuItem>
+                  <MenuItem value="oldest">Oldest First</MenuItem>
+                  <MenuItem value="title">Title (A–Z)</MenuItem>
+                  <MenuItem value="source">Source / Category</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
 
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               {socialHref && (
