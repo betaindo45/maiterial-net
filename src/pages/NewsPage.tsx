@@ -38,7 +38,7 @@ import { toSafeExternalHttpUrl } from '../utils/safeUrl';
 import { isSafeCustomBridgeUrl } from '../utils/newsParser';
 import { useBackHandler } from '../native/backNavigation';
 
-const CLIENT_CACHE_PREFIX = 'mdxm_news_client_v2_';
+const CLIENT_CACHE_PREFIX = 'mdxm_news_client_v3_';
 const INTL_FB_BRIDGE_STORAGE_KEY = 'mdxm_intl_fb_bridge_url';
 
 type IntlSourceFilter = 'all' | 'facebook' | 'maintenance' | 'notice';

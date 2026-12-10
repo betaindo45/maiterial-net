@@ -242,12 +242,30 @@ export function parseIntlNoticesJson(rawJson: string): NewsArticleItem[] {
   return items;
 }
 
+function decodeHtmlEntitiesDeep(input: string): string {
+  const once = decodeHtmlEntities(input);
+  return once.includes('&') ? decodeHtmlEntities(once) : once;
+}
+
+function stripHtmlToPlainText(raw: string): string {
+  return decodeHtmlEntitiesDeep(raw)
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+}
+
+const BOILERPLATE_PREAMBLE_RE =
+  /^[(\[（【]?\s*(?:請注意|请注意|please\s+note|note)\s*[:：]?\s*(?:中文|繁體|简体|english|日本語)[^)\]）】]{0,36}(?:下方|below|follow|如下)[^)\]）】]*[)\]）】]?$/i;
+
 function extractSafeImagesFromHtml(html: string): string[] {
+  const decodedHtml = decodeHtmlEntitiesDeep(html);
   const seen = new Set<string>();
   const images: string[] = [];
   const imgRegex = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
   let match: RegExpExecArray | null;
-  while ((match = imgRegex.exec(html)) !== null && images.length < MAX_IMAGES) {
+  while ((match = imgRegex.exec(decodedHtml)) !== null && images.length < MAX_IMAGES) {
     const rawSrc = decodeHtmlEntities((match[1] || match[2] || '').trim());
     if (!rawSrc) continue;
     const normalized = rawSrc.startsWith('//') ? `https:${rawSrc}` : rawSrc;
@@ -261,15 +279,7 @@ function extractSafeImagesFromHtml(html: string): string[] {
 }
 
 function extractPlainParagraphsFromHtml(html: string): string[] {
-  const cleaned = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, '');
-
-  const decoded = decodeHtmlEntities(cleaned);
-  const lines = decoded
+  const lines = stripHtmlToPlainText(html)
     .split(/\r?\n/)
     .map((line) => line.replace(/[ \t]+/g, ' ').trim())
     .filter((line) => line.length > 0);
@@ -334,6 +344,7 @@ export function parseJpNewsRss(rawXml: string): NewsArticleItem[] {
 }
 
 function extractPublicImagesFromHtml(html: string): string[] {
+  const decodedHtml = decodeHtmlEntitiesDeep(html);
   const seen = new Set<string>();
   const images: string[] = [];
   const patterns = [
@@ -342,7 +353,7 @@ function extractPublicImagesFromHtml(html: string): string[] {
   ];
   for (const regex of patterns) {
     let match: RegExpExecArray | null;
-    while ((match = regex.exec(html)) !== null && images.length < MAX_IMAGES) {
+    while ((match = regex.exec(decodedHtml)) !== null && images.length < MAX_IMAGES) {
       const rawSrc = decodeHtmlEntities((match[1] || match[2] || '').trim());
       const safe = isSafeHttpsPublicUrl(rawSrc);
       if (safe && !seen.has(safe)) {
@@ -385,13 +396,24 @@ function buildBridgeItem(raw: {
   category?: string;
   sourceLabel: string;
 }): NewsArticleItem | null {
-  const cleanTitle = raw.title.replace(/\s+/g, ' ').trim();
-  const cleanParagraphs = raw.paragraphs.filter((p) => p.trim().length > 0).slice(0, MAX_PARAGRAPHS);
-  const title = cleanTitle || cleanParagraphs[0]?.slice(0, 96) || '';
+  const cleanParagraphs = raw.paragraphs
+    .flatMap((p) => extractPlainParagraphsFromHtml(p))
+    .slice(0, MAX_PARAGRAPHS);
+  const rawCleanTitle = stripHtmlToPlainText(raw.title).replace(/\s+/g, ' ').trim();
+  const substantiveParagraphs = cleanParagraphs.filter((p) => !BOILERPLATE_PREAMBLE_RE.test(p));
+  const title =
+    rawCleanTitle && !BOILERPLATE_PREAMBLE_RE.test(rawCleanTitle)
+      ? rawCleanTitle
+      : (substantiveParagraphs[0] || cleanParagraphs[0] || rawCleanTitle).slice(0, 110);
   if (!title) return null;
 
   const { publishedAt, dateLabel } = normalizeBridgeDate(raw.publishedAtRaw);
-  const bodyText = `${title} ${raw.summary || ''} ${cleanParagraphs.join(' ')}`;
+  const cleanSummaryInput = raw.summary
+    ? extractPlainParagraphsFromHtml(raw.summary)
+        .filter((p) => !BOILERPLATE_PREAMBLE_RE.test(p))
+        .join(' ')
+    : '';
+  const bodyText = `${title} ${cleanSummaryInput} ${cleanParagraphs.join(' ')}`;
   const isMaint = isMaintenanceAnnouncement(bodyText);
   const sourceKind: NewsSourceKind = isMaint ? 'maintenance' : 'facebook';
   const category =
@@ -401,7 +423,15 @@ function buildBridgeItem(raw: {
         ? 'Maintenance'
         : 'Facebook';
 
-  const summaryBase = (raw.summary || cleanParagraphs[0] || '').replace(/\s+/g, ' ').trim();
+  const summaryCandidates = substantiveParagraphs.filter((p) => p !== title);
+  const summaryBase = (
+    (cleanSummaryInput && cleanSummaryInput !== title ? cleanSummaryInput : '') ||
+    summaryCandidates.slice(0, 2).join(' ') ||
+    substantiveParagraphs[0] ||
+    ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
   const summary =
     summaryBase && summaryBase !== title
       ? summaryBase.length > 220
@@ -460,10 +490,7 @@ export function parseIntlFacebookBridgeFeed(
         const rawParagraphs = Array.isArray(entry.paragraphs)
           ? entry.paragraphs.filter((p): p is string => typeof p === 'string')
           : textBody
-            ? textBody
-                .split(/\r?\n/)
-                .map((l) => l.trim())
-                .filter(Boolean)
+            ? extractPlainParagraphsFromHtml(textBody)
             : htmlBody
               ? extractPlainParagraphsFromHtml(htmlBody)
               : [];

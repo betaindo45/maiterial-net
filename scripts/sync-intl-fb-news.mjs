@@ -61,15 +61,25 @@ function toSafeHttpsUrl(raw) {
   }
 }
 
+function decodeEntitiesDeep(input) {
+  const once = decodeEntities(input);
+  return once.includes('&') ? decodeEntities(once) : once;
+}
+
+const BOILERPLATE_PREAMBLE_RE =
+  /^[(\[（【]?\s*(?:請注意|请注意|please\s+note|note)\s*[:：]?\s*(?:中文|繁體|简体|english|日本語)[^)\]）】]{0,36}(?:下方|below|follow|如下)[^)\]）】]*[)\]）】]?$/i;
+
+function stripHtml(raw) {
+  return decodeEntitiesDeep(raw)
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+}
+
 function extractParagraphs(html) {
-  return decodeEntities(
-    String(html || '')
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote)>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
-  )
+  return stripHtml(html)
     .split(/\r?\n/)
     .map((l) => l.replace(/[ \t]+/g, ' ').trim())
     .filter(Boolean)
@@ -77,6 +87,7 @@ function extractParagraphs(html) {
 }
 
 function extractImages(html) {
+  const decoded = decodeEntitiesDeep(html);
   const seen = new Set();
   const patterns = [
     /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi,
@@ -84,7 +95,7 @@ function extractImages(html) {
   ];
   for (const re of patterns) {
     let m;
-    while ((m = re.exec(html)) !== null && seen.size < 10) {
+    while ((m = re.exec(decoded)) !== null && seen.size < 10) {
       const safe = toSafeHttpsUrl(decodeEntities(m[1] || m[2] || ''));
       if (safe) seen.add(safe);
     }
@@ -104,14 +115,30 @@ function normalizeDate(raw) {
 }
 
 function normalizeItem({ idSeed, title, publishedAtRaw, paragraphs, summary, images, articleUrl }) {
-  const cleanParagraphs = paragraphs.filter(Boolean).slice(0, 40);
-  const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim() || cleanParagraphs[0]?.slice(0, 96) || '';
+  const cleanParagraphs = paragraphs.flatMap((p) => extractParagraphs(p)).slice(0, 40);
+  const rawTitle = stripHtml(title || '').replace(/\s+/g, ' ').trim();
+  const substantive = cleanParagraphs.filter((p) => !BOILERPLATE_PREAMBLE_RE.test(p));
+  const cleanTitle =
+    rawTitle && !BOILERPLATE_PREAMBLE_RE.test(rawTitle)
+      ? rawTitle
+      : (substantive[0] || cleanParagraphs[0] || rawTitle).slice(0, 110);
   if (!cleanTitle) return null;
 
   const { publishedAt, dateLabel } = normalizeDate(publishedAtRaw);
-  const combinedText = `${cleanTitle} ${summary || ''} ${cleanParagraphs.join(' ')}`;
+  const cleanSummaryInput = summary
+    ? extractParagraphs(summary).filter((p) => !BOILERPLATE_PREAMBLE_RE.test(p)).join(' ')
+    : '';
+  const combinedText = `${cleanTitle} ${cleanSummaryInput} ${cleanParagraphs.join(' ')}`;
   const isMaintenance = MAINTENANCE_RE.test(combinedText);
-  const summaryText = String(summary || cleanParagraphs[0] || '').replace(/\s+/g, ' ').trim();
+  const summaryCandidates = substantive.filter((p) => p !== cleanTitle);
+  const summaryText = String(
+    (cleanSummaryInput && cleanSummaryInput !== cleanTitle ? cleanSummaryInput : '') ||
+      summaryCandidates.slice(0, 2).join(' ') ||
+      substantive[0] ||
+      ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
   const trimmedSummary =
     summaryText && summaryText !== cleanTitle
       ? summaryText.length > 220

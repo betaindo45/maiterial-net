@@ -17,7 +17,7 @@ import {
 import { nativeHttpText } from './nativeHttp';
 
 const CACHE_TTL_MS = 15 * 60_000;
-const STORAGE_PREFIX = 'mdxm_news_cache_v2_';
+const STORAGE_PREFIX = 'mdxm_news_cache_v3_';
 
 interface StoredNewsCache {
   expiresAt: number;
