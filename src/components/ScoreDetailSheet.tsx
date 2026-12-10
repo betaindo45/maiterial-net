@@ -227,6 +227,106 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
           )}
         </Box>
 
+                {/* Note Judgements & Timing (Playlog Detail) */}
+        {record?.judgements && record.judgements.length > 0 && (
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: 5,
+              bgcolor: theme.m3.surfaceContainerLowest,
+              border: `1px solid ${theme.m3.outlineVariant}66`,
+            }}
+          >
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.2 }}>
+              <Typography variant="subtitle2" fontWeight={800}>
+                Note Judgement Breakdown
+              </Typography>
+              {record.maxCombo && (
+                <Chip
+                  size="small"
+                  label={`Combo ${record.maxCombo}`}
+                  className="mono-num"
+                  sx={{ bgcolor: theme.m3.secondaryContainer, color: theme.m3.onSecondaryContainer }}
+                />
+              )}
+            </Stack>
+
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ px: 0.8, fontWeight: 700, fontSize: '0.72rem' }}>Type</TableCell>
+                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#f59e0b' }}>
+                    CRIT
+                  </TableCell>
+                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#fb923c' }}>
+                    PERF
+                  </TableCell>
+                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#ec4899' }}>
+                    GRT
+                  </TableCell>
+                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#22c55e' }}>
+                    GOOD
+                  </TableCell>
+                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#94a3b8' }}>
+                    MISS
+                  </TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {record.judgements.map((row) => (
+                  <TableRow key={row.type}>
+                    <TableCell sx={{ px: 0.8, fontWeight: 600, fontSize: '0.78rem' }}>{row.type}</TableCell>
+                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
+                      {row.critical}
+                    </TableCell>
+                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
+                      {row.perfect}
+                    </TableCell>
+                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
+                      {row.great}
+                    </TableCell>
+                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
+                      {row.good}
+                    </TableCell>
+                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
+                      {row.miss}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+
+            {/* Fast / Late Balance */}
+            {(record.fastCount !== undefined || record.lateCount !== undefined) && (
+              <Box sx={{ mt: 2 }}>
+                <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" fontWeight={700} sx={{ color: '#0ea5e9' }}>
+                    FAST {fast}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Timing Balance
+                  </Typography>
+                  <Typography variant="caption" fontWeight={700} sx={{ color: '#f43f5e' }}>
+                    LATE {late}
+                  </Typography>
+                </Stack>
+                <Box
+                  sx={{
+                    height: 8,
+                    borderRadius: 999,
+                    overflow: 'hidden',
+                    display: 'flex',
+                    bgcolor: theme.m3.surfaceContainer,
+                  }}
+                >
+                  <Box sx={{ width: `${fastRatio}%`, bgcolor: '#0ea5e9' }} />
+                  <Box sx={{ width: `${100 - fastRatio}%`, bgcolor: '#f43f5e' }} />
+                </Box>
+              </Box>
+            )}
+          </Box>
+        )}
+
         {/* Song & Chart Details from arcade-songs.zetaraku.dev */}
         {(data.bpm || data.version || data.releaseDate || designer || noteCounts || regions) && (
           <Box
@@ -421,106 +521,6 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                     );
                   })}
                 </Stack>
-              </Box>
-            )}
-          </Box>
-        )}
-
-        {/* Note Judgements & Timing (Playlog Detail) */}
-        {record?.judgements && record.judgements.length > 0 && (
-          <Box
-            sx={{
-              p: 2,
-              borderRadius: 5,
-              bgcolor: theme.m3.surfaceContainerLowest,
-              border: `1px solid ${theme.m3.outlineVariant}66`,
-            }}
-          >
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.2 }}>
-              <Typography variant="subtitle2" fontWeight={800}>
-                Note Judgement Breakdown
-              </Typography>
-              {record.maxCombo && (
-                <Chip
-                  size="small"
-                  label={`Combo ${record.maxCombo}`}
-                  className="mono-num"
-                  sx={{ bgcolor: theme.m3.secondaryContainer, color: theme.m3.onSecondaryContainer }}
-                />
-              )}
-            </Stack>
-
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ px: 0.8, fontWeight: 700, fontSize: '0.72rem' }}>Type</TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#f59e0b' }}>
-                    CRIT
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#fb923c' }}>
-                    PERF
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#ec4899' }}>
-                    GRT
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#22c55e' }}>
-                    GOOD
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#94a3b8' }}>
-                    MISS
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {record.judgements.map((row) => (
-                  <TableRow key={row.type}>
-                    <TableCell sx={{ px: 0.8, fontWeight: 600, fontSize: '0.78rem' }}>{row.type}</TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.critical}
-                    </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.perfect}
-                    </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.great}
-                    </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.good}
-                    </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.miss}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-
-            {/* Fast / Late Balance */}
-            {(record.fastCount !== undefined || record.lateCount !== undefined) && (
-              <Box sx={{ mt: 2 }}>
-                <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                  <Typography variant="caption" fontWeight={700} sx={{ color: '#0ea5e9' }}>
-                    FAST {fast}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Timing Balance
-                  </Typography>
-                  <Typography variant="caption" fontWeight={700} sx={{ color: '#f43f5e' }}>
-                    LATE {late}
-                  </Typography>
-                </Stack>
-                <Box
-                  sx={{
-                    height: 8,
-                    borderRadius: 999,
-                    overflow: 'hidden',
-                    display: 'flex',
-                    bgcolor: theme.m3.surfaceContainer,
-                  }}
-                >
-                  <Box sx={{ width: `${fastRatio}%`, bgcolor: '#0ea5e9' }} />
-                  <Box sx={{ width: `${100 - fastRatio}%`, bgcolor: '#f43f5e' }} />
-                </Box>
               </Box>
             )}
           </Box>
