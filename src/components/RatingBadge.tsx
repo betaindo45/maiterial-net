@@ -66,15 +66,24 @@ export function RatingPlate({
   );
 }
 
+const UTAGE_PILL_META = {
+  color: '#EC4899',
+  bg: '#FCE7F3',
+  darkBg: '#4A1230',
+  short: 'UTAGE',
+};
+
 export function DifficultyPill({
   difficulty,
   level,
 }: {
-  difficulty: Difficulty;
+  difficulty: Difficulty | 'Utage';
   level?: string;
 }) {
   const theme = useTheme();
-  const meta = DIFFICULTY_META[difficulty];
+  const isUtage = difficulty === 'Utage';
+  const meta = isUtage ? UTAGE_PILL_META : DIFFICULTY_META[difficulty];
+  const labelText = isUtage && level ? 'LV' : meta.short;
   return (
     <Box
       sx={{
@@ -90,7 +99,7 @@ export function DifficultyPill({
       }}
     >
       <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.04em' }}>
-        {meta.short}
+        {labelText}
       </Typography>
       {level && (
         <Typography className="mono-num" sx={{ fontSize: '0.74rem', fontWeight: 800 }}>
@@ -101,7 +110,14 @@ export function DifficultyPill({
   );
 }
 
-export function ChartTypeBadge({ chartType }: { chartType: ChartType }) {
+export function ChartTypeBadge({
+  chartType,
+  utageType,
+}: {
+  chartType: ChartType;
+  utageType?: string;
+}) {
+  const label = chartType === 'UTAGE' && utageType ? `UTAGE ${utageType}` : chartType;
   return (
     <Box
       component="span"
@@ -118,10 +134,12 @@ export function ChartTypeBadge({ chartType }: { chartType: ChartType }) {
         background:
           chartType === 'DX'
             ? 'linear-gradient(110deg, #f43f5e 0%, #f59e0b 50%, #0ea5e9 100%)'
-            : '#0284c7',
+            : chartType === 'UTAGE'
+              ? 'linear-gradient(110deg, #ec4899 0%, #a855f7 100%)'
+              : '#0284c7',
       }}
     >
-      {chartType}
+      {label}
     </Box>
   );
 }
@@ -212,11 +230,11 @@ export function SongArtThumb({
   size = 52,
 }: {
   title: string;
-  difficulty: Difficulty;
+  difficulty: Difficulty | 'Utage';
   jacketUrl?: string;
   size?: number;
 }) {
-  const meta = DIFFICULTY_META[difficulty];
+  const meta = difficulty === 'Utage' ? UTAGE_PILL_META : DIFFICULTY_META[difficulty];
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {

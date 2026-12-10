@@ -53,6 +53,7 @@ interface RawSeedSong {
   difficulty: Difficulty;
   diffIndex: DifficultyIndex;
   chartType: ChartType;
+  utageType?: string;
   level: string;
   levelValue: number;
   achievement: number;
@@ -144,6 +145,8 @@ const EXTRA_LIBRARY_SONGS: RawSeedSong[] = [
   { title: 'メズマライザー', artist: 'サツキ', genre: 'niconico & VOCALOID', difficulty: 'Expert', diffIndex: 2, chartType: 'DX', level: '11+', levelValue: 11.7, achievement: 100.8410, fc: 'AP', fs: 'FS+', dxRatio: 0.971, dxMax: 1545, isNew: false },
   { title: 'Bad Apple!! feat.nomico', artist: 'Alstroemeria Records', genre: 'Touhou Project', difficulty: 'Advanced', diffIndex: 1, chartType: 'STD', level: '7', levelValue: 7.0, achievement: 100.9410, fc: 'AP+', fs: '', dxRatio: 0.988, dxMax: 990, isNew: false },
   { title: 'アイドル', artist: 'YOASOBI', genre: 'POPS & ANIME', difficulty: 'Basic', diffIndex: 0, chartType: 'DX', level: '4', levelValue: 4.0, achievement: 100.9920, fc: 'AP+', fs: '', dxRatio: 0.995, dxMax: 690, isNew: false },
+  { title: '[音]にっこり^^調査隊のテーマ', artist: 'ワンダフル☆オポチュニティ！', genre: 'UTAGE', difficulty: 'Master', diffIndex: 3, chartType: 'UTAGE', utageType: '音', level: '14?', levelValue: 14.0, achievement: 100.4120, fc: 'FC', fs: '', dxRatio: 0.918, dxMax: 2400, isNew: false },
+  { title: '[奏]give it up to you', artist: 'bitter flavor', genre: 'UTAGE', difficulty: 'Master', diffIndex: 3, chartType: 'UTAGE', utageType: '奏', level: '13?', levelValue: 13.0, achievement: 199.8450, fc: 'FC+', fs: 'FDX', dxRatio: 0.944, dxMax: 2100, isNew: false },
 ];
 
 function hydrateSong(seed: RawSeedSong, idx: number): SongScore {
@@ -157,6 +160,7 @@ function hydrateSong(seed: RawSeedSong, idx: number): SongScore {
     difficulty: seed.difficulty,
     diffIndex: seed.diffIndex,
     chartType: seed.chartType,
+    ...(seed.utageType ? { utageType: seed.utageType } : {}),
     level: seed.level,
     levelValue: seed.levelValue,
     achievement: seed.achievement,
@@ -166,7 +170,7 @@ function hydrateSong(seed: RawSeedSong, idx: number): SongScore {
     dxScore: Math.round(seed.dxMax * seed.dxRatio),
     dxScoreMax: seed.dxMax,
     dxStars,
-    rating: calcRating(seed.levelValue, seed.achievement),
+    rating: seed.chartType === 'UTAGE' ? 0 : calcRating(seed.levelValue, seed.achievement),
     isNew: seed.isNew,
   };
   const enriched = enrichSongScore(base);

@@ -94,7 +94,7 @@ const SongTableRow = memo(function SongTableRow({
         <Stack direction="row" spacing={1.2} alignItems="center" sx={{ minWidth: 0 }}>
           <SongArtThumb
             title={song.title}
-            difficulty={song.difficulty}
+            difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
             jacketUrl={song.jacketUrl}
             size={38}
           />
@@ -111,8 +111,11 @@ const SongTableRow = memo(function SongTableRow({
       </TableCell>
       <TableCell sx={{ px: 1 }}>
         <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
-          <DifficultyPill difficulty={song.difficulty} level={song.level} />
-          <ChartTypeBadge chartType={song.chartType} />
+          <DifficultyPill
+            difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
+            level={song.level}
+          />
+          <ChartTypeBadge chartType={song.chartType} utageType={song.utageType} />
         </Stack>
       </TableCell>
       <TableCell align="right" sx={{ px: 1, whiteSpace: 'nowrap' }}>
@@ -134,7 +137,7 @@ const SongTableRow = memo(function SongTableRow({
       <TableCell align="right" sx={{ px: 1.5, whiteSpace: 'nowrap' }}>
         <Chip
           size="small"
-          label={song.rating}
+          label={song.chartType === 'UTAGE' ? '—' : song.rating}
           className="mono-num"
           sx={{
             fontWeight: 800,
@@ -183,7 +186,7 @@ const SongGridCard = memo(function SongGridCard({
           <Stack direction="row" spacing={1.5} alignItems="center">
             <SongArtThumb
               title={song.title}
-              difficulty={song.difficulty}
+              difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
               jacketUrl={song.jacketUrl}
               size={50}
             />
@@ -196,14 +199,17 @@ const SongGridCard = memo(function SongGridCard({
                 {song.bpm ? ` • ${song.bpm} BPM` : ''}
               </Typography>
               <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6 }}>
-                <DifficultyPill difficulty={song.difficulty} level={song.level} />
-                <ChartTypeBadge chartType={song.chartType} />
+                <DifficultyPill
+                  difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
+                  level={song.level}
+                />
+                <ChartTypeBadge chartType={song.chartType} utageType={song.utageType} />
               </Stack>
             </Box>
             <IconButton size="small" sx={{ pointerEvents: 'none' }}>
               <Chip
                 size="small"
-                label={song.rating}
+                label={song.chartType === 'UTAGE' ? '—' : song.rating}
                 className="mono-num"
                 sx={{
                   fontWeight: 800,
@@ -248,7 +254,8 @@ const SongMobileListRow = memo(function SongMobileListRow({
   hoverBg: string;
   isLast: boolean;
 }) {
-  const diffColor = DIFFICULTY_META[song.difficulty]?.color || '#9333EA';
+  const diffColor =
+    song.chartType === 'UTAGE' ? '#EC4899' : DIFFICULTY_META[song.difficulty]?.color || '#9333EA';
   const dxPct = song.dxScoreMax ? `${((song.dxScore / song.dxScoreMax) * 100).toFixed(1)}%` : null;
 
   return (
@@ -294,7 +301,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
       <Box sx={{ pt: 0.25, flexShrink: 0 }}>
         <SongArtThumb
           title={song.title}
-          difficulty={song.difficulty}
+          difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
           jacketUrl={song.jacketUrl}
           size={46}
         />
@@ -313,7 +320,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
           </Typography>
           <Chip
             size="small"
-            label={`${song.rating} RT`}
+            label={song.chartType === 'UTAGE' ? 'UTAGE' : `${song.rating} RT`}
             className="mono-num"
             sx={{
               height: 21,
@@ -348,8 +355,11 @@ const SongMobileListRow = memo(function SongMobileListRow({
           sx={{ mt: 0.7 }}
         >
           <Stack direction="row" spacing={0.55} alignItems="center" sx={{ minWidth: 0 }}>
-            <DifficultyPill difficulty={song.difficulty} level={song.level} />
-            <ChartTypeBadge chartType={song.chartType} />
+            <DifficultyPill
+              difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
+              level={song.level}
+            />
+            <ChartTypeBadge chartType={song.chartType} utageType={song.utageType} />
           </Stack>
           <Typography
             variant="subtitle2"
@@ -397,7 +407,7 @@ export function SongsPage({
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [subMode, setSubMode] = useState<'library' | 'plates' | 'random'>('library');
   const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
-  const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD'>('ALL');
+  const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
   const [medalFilter, setMedalFilter] = useState<string>('all');
   const [minLevel, setMinLevel] = useState<number>(0);
   const [genreFilter, setGenreFilter] = useState<string>('all');
@@ -428,7 +438,7 @@ export function SongsPage({
     () =>
       songs.map((s) => ({
         song: s,
-        hay: `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.difficulty}`.toLowerCase(),
+        hay: `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.chartType === 'UTAGE' ? `utage ${s.utageType || ''}` : s.difficulty}`.toLowerCase(),
       })),
     [songs]
   );
@@ -443,7 +453,7 @@ export function SongsPage({
     const out: SongScore[] = [];
     for (let i = 0; i < indexedSongs.length; i++) {
       const { song: s, hay } = indexedSongs[i];
-      if (diffFilter !== 'All' && s.difficulty !== diffFilter) continue;
+      if (diffFilter !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== diffFilter)) continue;
       if (chartType !== 'ALL' && s.chartType !== chartType) continue;
       if (minLevel > 0 && s.levelValue < minLevel) continue;
       if (genreFilter !== 'all' && s.genre !== genreFilter) continue;
@@ -683,7 +693,10 @@ export function SongsPage({
                 <Chip
                   key={d}
                   label={d}
-                  onClick={() => setDiffFilter(d)}
+                  onClick={() => {
+                    setDiffFilter(d);
+                    if (d !== 'All' && chartType === 'UTAGE') setChartType('ALL');
+                  }}
                   sx={{
                     borderRadius: 999,
                     fontWeight: 700,
@@ -744,11 +757,16 @@ export function SongsPage({
                   <Select
                     label="Chart Type"
                     value={chartType}
-                    onChange={(e) => setChartType(e.target.value as 'ALL' | 'DX' | 'STD')}
+                    onChange={(e) => {
+                      const next = e.target.value as 'ALL' | 'DX' | 'STD' | 'UTAGE';
+                      setChartType(next);
+                      if (next === 'UTAGE') setDiffFilter('All');
+                    }}
                   >
-                    <MenuItem value="ALL">All (DX + STD)</MenuItem>
+                    <MenuItem value="ALL">All (DX + STD + UTAGE)</MenuItem>
                     <MenuItem value="DX">DX Charts</MenuItem>
                     <MenuItem value="STD">Standard Charts</MenuItem>
+                    <MenuItem value="UTAGE">Utage Charts</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>

@@ -46,7 +46,7 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
   const theme = useTheme();
   const [levelRange, setLevelRange] = useState<[number, number]>([12.0, 14.5]);
   const [difficulty, setDifficulty] = useState<'All' | Difficulty>('All');
-  const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD'>('ALL');
+  const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
   const [versionFilter, setVersionFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<PracticeStatus>('any');
   const [pickCount, setPickCount] = useState<1 | 3 | 4>(3);
@@ -65,7 +65,7 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
     const [minLv, maxLv] = levelRange;
     return songs.filter((s) => {
       if (s.levelValue < minLv || s.levelValue > maxLv) return false;
-      if (difficulty !== 'All' && s.difficulty !== difficulty) return false;
+      if (difficulty !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== difficulty)) return false;
       if (chartType !== 'ALL' && s.chartType !== chartType) return false;
       if (versionFilter !== 'all' && (s.version || '').trim() !== versionFilter) return false;
       if (statusFilter === 'under-sss' && s.achievement >= 100.0) return false;
@@ -206,11 +206,16 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
                 size="small"
                 exclusive
                 value={chartType}
-                onChange={(_, v: 'ALL' | 'DX' | 'STD' | null) => v && setChartType(v)}
+                onChange={(_, v: 'ALL' | 'DX' | 'STD' | 'UTAGE' | null) => {
+                  if (!v) return;
+                  setChartType(v);
+                  if (v === 'UTAGE') setDifficulty('All');
+                }}
               >
                 <ToggleButton value="ALL" sx={{ fontWeight: 700, px: 1.4 }}>ALL</ToggleButton>
                 <ToggleButton value="DX" sx={{ fontWeight: 700, px: 1.4 }}>DX</ToggleButton>
                 <ToggleButton value="STD" sx={{ fontWeight: 700, px: 1.4 }}>STD</ToggleButton>
+                <ToggleButton value="UTAGE" sx={{ fontWeight: 700, px: 1.4 }}>UTAGE</ToggleButton>
               </ToggleButtonGroup>
 
               <ToggleButtonGroup
@@ -310,7 +315,7 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
                     <Stack direction="row" spacing={1.5} alignItems="center">
                       <SongArtThumb
                         title={song.title}
-                        difficulty={song.difficulty}
+                        difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
                         jacketUrl={song.jacketUrl}
                         size={56}
                       />
@@ -322,11 +327,16 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
                           {song.artist || song.genre}
                         </Typography>
                         <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.6 }}>
-                          <DifficultyPill difficulty={song.difficulty} level={song.level} />
-                          <ChartTypeBadge chartType={song.chartType} />
-                          <Typography variant="caption" className="mono-num" color="text.secondary">
-                            CC {song.levelValue.toFixed(1)}
-                          </Typography>
+                          <DifficultyPill
+                            difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
+                            level={song.level}
+                          />
+                          <ChartTypeBadge chartType={song.chartType} utageType={song.utageType} />
+                          {song.chartType !== 'UTAGE' && (
+                            <Typography variant="caption" className="mono-num" color="text.secondary">
+                              CC {song.levelValue.toFixed(1)}
+                            </Typography>
+                          )}
                         </Stack>
                       </Box>
                     </Stack>

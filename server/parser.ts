@@ -245,6 +245,15 @@ function detectChartTypeFromNode(
 
   const classifyIcon = (src: string, cls: string): ChartType | undefined => {
     if (
+      src.includes('music_utage') ||
+      src.includes('diff_utage') ||
+      /(?:^|[/_-])utage\.png(?:$|[?#])/.test(src) ||
+      cls.includes('music_kind_icon_utage') ||
+      cls.includes('playlog_music_kind_icon_utage')
+    ) {
+      return 'UTAGE';
+    }
+    if (
       src.includes('music_standard') ||
       /(?:^|[/_-])standard\.png(?:$|[?#])/.test(src) ||
       cls.includes('music_kind_icon_standard')
@@ -262,6 +271,11 @@ function detectChartTypeFromNode(
   };
 
   for (const $scope of candidates) {
+    const scopeCls = ($scope.attr('class') || '').toLowerCase();
+    if (scopeCls.includes('music_utage_score_back')) return 'UTAGE';
+    if ($scope.find('.music_utage_score_back, .music_kind_icon_utage_text, .music_kind_icon_utage_text_photo, .playlog_music_kind_icon_utage').length > 0) {
+      return 'UTAGE';
+    }
     const $icons = $scope.find(
       'img.music_kind_icon, img.playlog_music_kind_icon, img[class*="music_kind_icon"]'
     );
@@ -278,6 +292,7 @@ function detectChartTypeFromNode(
   for (const $scope of candidates) {
     for (const img of $scope.find('img').toArray()) {
       const src = ($(img).attr('src') || '').toLowerCase();
+      if (src.includes('music_utage') || src.includes('diff_utage')) return 'UTAGE';
       if (src.includes('music_standard')) return 'STD';
       if (src.includes('music_dx')) return 'DX';
     }
@@ -292,6 +307,25 @@ function detectChartTypeFromNode(
     if (hit) return hit;
   }
 
+  return undefined;
+}
+
+function extractUtageType(
+  $scope: cheerio.Cheerio<any>,
+  title: string
+): string | undefined {
+  const badgeText = $scope
+    .find(
+      '.music_kind_icon_utage_text, .music_kind_icon_utage_text_photo, .playlog_music_kind_icon_utage_text, .music_kind_icon_utage_text_all'
+    )
+    .first()
+    .text()
+    .replace(/[\[\]【】\s]/g, '')
+    .trim();
+  if (badgeText && badgeText.length <= 4) return badgeText;
+
+  const titleMatch = title.trim().match(/^(?:\[|【)([^\[\]【】\s]{1,3})(?:\]|】)/);
+  if (titleMatch) return titleMatch[1];
   return undefined;
 }
 
@@ -699,10 +733,11 @@ export function parseRatingTargetMusic(html: string): RatingBreakdown {
   };
 }
 
-export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongScore[] {
+export function parseMusicList(html: string, diffIndex: DifficultyIndex | 10): SongScore[] {
   const $ = cheerio.load(html);
   const songs: SongScore[] = [];
   let currentGenre = 'maimai';
+  const safeDiffIndex: DifficultyIndex = diffIndex === 10 ? 3 : diffIndex;
 
   $('.main_wrapper')
     .children()
@@ -717,7 +752,7 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongSc
       const title = $card.find('.music_name_block').text().trim();
       if (!title) return;
 
-      const level = $card.find('.music_lv_block').text().trim() || '12';
+      const level = $card.find('.music_lv_block').text().trim() || (diffIndex === 10 ? '?' : '12');
       const levelValue = parseLevelValue(level);
       const achievement = parseAchievement($card.find('.music_score_block').first().text());
       const dxPair = parseDxScorePair($card.find('.music_score_block.w_190').text());
@@ -726,17 +761,23 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongSc
         .map((_, img) => $(img).attr('src') || '')
         .get();
       const detectedChartType = detectChartTypeFromNode($, $card, $el);
-      const chartType: ChartType = detectedChartType ?? 'DX';
+      const isUtage =
+        diffIndex === 10 ||
+        detectedChartType === 'UTAGE' ||
+        ($card.attr('class') || '').toLowerCase().includes('utage');
+      const chartType: ChartType = isUtage ? 'UTAGE' : detectedChartType ?? 'DX';
+      const utageType = isUtage ? extractUtageType($el, title) : undefined;
       const idx = $card.find('input[name="idx"]').attr('value');
 
       songs.push({
         id: `${diffIndex}-${i}-${title}`,
         title,
-        genre: currentGenre,
-        difficulty: DIFF_MAP[diffIndex],
-        diffIndex,
+        genre: isUtage ? 'UTAGE' : currentGenre,
+        difficulty: DIFF_MAP[safeDiffIndex],
+        diffIndex: safeDiffIndex,
         chartType,
-        ...(detectedChartType ? {} : { chartTypeInferred: true }),
+        ...(isUtage || detectedChartType ? {} : { chartTypeInferred: true }),
+        ...(utageType ? { utageType } : {}),
         level,
         levelValue,
         achievement,
@@ -746,7 +787,7 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex): SongSc
         dxScore: dxPair.dxScore,
         dxScoreMax: dxPair.dxScoreMax,
         dxStars: dxPair.dxStars || detectDxStarsFromImgs(imgs),
-        rating: calcRating(levelValue, achievement),
+        rating: isUtage ? 0 : calcRating(levelValue, achievement),
         idx,
       });
     });
@@ -837,7 +878,12 @@ export function parseRecentRecords(html: string): PlayRecord[] {
     else if (diffImg.includes('basic')) diffIndex = 0;
 
     const detectedChartType = detectChartTypeFromNode($, $el);
-    const chartType: ChartType = detectedChartType ?? 'DX';
+    const isUtage =
+      diffImg.includes('utage') ||
+      detectedChartType === 'UTAGE' ||
+      $el.find('.playlog_music_kind_icon_utage, .music_kind_icon_utage_text').length > 0;
+    const chartType: ChartType = isUtage ? 'UTAGE' : detectedChartType ?? 'DX';
+    const utageType = isUtage ? extractUtageType($el, title) : undefined;
 
     const achievement = parseAchievement($el.find('.playlog_achievement_txt').text());
     const isNewRecord = $el.find('img[src*="newrecord"]').length > 0;
@@ -862,9 +908,10 @@ export function parseRecentRecords(html: string): PlayRecord[] {
       difficulty: DIFF_MAP[diffIndex],
       diffIndex,
       chartType,
-      ...(detectedChartType ? {} : { chartTypeInferred: true }),
+      ...(isUtage || detectedChartType ? {} : { chartTypeInferred: true }),
+      ...(utageType ? { utageType } : {}),
       level: embeddedLevel || '—',
-      levelValue: parsedLvVal || 13.0,
+      levelValue: isUtage ? parsedLvVal : parsedLvVal || 13.0,
       achievement,
       isNewRecord,
       rank: rankFromAchievement(achievement),
@@ -873,7 +920,7 @@ export function parseRecentRecords(html: string): PlayRecord[] {
       dxScore: dxPair.dxScore,
       dxScoreMax: dxPair.dxScoreMax,
       dxStars,
-      rating: calcRating(parsedLvVal || 13.0, achievement),
+      rating: isUtage ? 0 : calcRating(parsedLvVal || 13.0, achievement),
       jacketUrl: proxyImage(jacketSrc),
     });
   });
@@ -3222,7 +3269,10 @@ export function parsePhotoAlbum(html: string, upstreamRoute = '/maimai-mobile/pl
     const trackLabel = trackMatch ? trackMatch[0].toUpperCase() : undefined;
 
     const difficulty = parseDiffFromClassOrImg($row);
-    const chartType = detectChartTypeFromNode($, $row);
+    const detectedChartType = detectChartTypeFromNode($, $row);
+    const chartType: ChartType | undefined =
+      difficulty === 'Utage' ? 'UTAGE' : detectedChartType;
+    const utageType = chartType === 'UTAGE' ? extractUtageType($row, title) : undefined;
 
     // Extract arcade / store location shown on /maimai-mobile/playerData/photo/
     let location: string | undefined;
@@ -3279,6 +3329,7 @@ export function parsePhotoAlbum(html: string, upstreamRoute = '/maimai-mobile/pl
       title,
       difficulty,
       chartType,
+      ...(utageType ? { utageType } : {}),
       playedAt,
       trackLabel,
       location,

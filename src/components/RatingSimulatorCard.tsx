@@ -57,7 +57,7 @@ export function RatingSimulatorCard({ rating, allSongs }: RatingSimulatorCardPro
       ...allSongs,
     ];
     for (const song of combined) {
-      if (!song || !song.title) continue;
+      if (!song || !song.title || song.chartType === 'UTAGE') continue;
       const key = songChartKey(song);
       const existing = map.get(key);
       if (!existing || song.achievement > existing.achievement) {

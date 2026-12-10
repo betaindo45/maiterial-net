@@ -573,7 +573,8 @@ function drawSongCard(
   );
 
   // Bottom-left DX / STD pill on jacket
-  const chartBg = song.chartType === 'DX' ? '#0284C7' : '#EA580C';
+  const chartBg =
+    song.chartType === 'DX' ? '#0284C7' : song.chartType === 'UTAGE' ? '#EC4899' : '#EA580C';
   drawBadgePill(ctx, jx + 4, jy + jacketSize - 21, song.chartType, chartBg, '#FFFFFF', 9.5, 5.5, 17);
 
   // Right content area

@@ -93,6 +93,7 @@ export function buildDxRatingEntries(songs: SongScore[]): Array<{
 }> {
   const seen = new Map<string, number>();
   for (const s of songs) {
+    if (s.chartType === 'UTAGE') continue;
     const typeKey = s.chartType === 'DX' ? 'dx' : 'std';
     const diffKey = toDxRatingDifficulty(s.difficulty);
     const sheetId = `${s.title}__dxrt__${typeKey}__${diffKey}`;

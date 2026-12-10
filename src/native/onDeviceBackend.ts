@@ -1642,17 +1642,23 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     await ensureCatalogLoaded();
     const diffParam = (qp.get('diff') || 'all').trim();
     const parsedDiff = diffParam !== 'all' ? Number.parseInt(diffParam, 10) : NaN;
-    const hasValidDiff = /^[0-4]$/.test(diffParam) && Number.isInteger(parsedDiff);
+    const hasValidDiff = /^(?:[0-4]|10)$/.test(diffParam) && Number.isInteger(parsedDiff);
 
     if (state.mode !== 'live' || !state.authenticated) {
       const all = buildDemoAllSongs();
       return unwrapAssetUrlsDeep({
         source: 'demo',
-        songs: hasValidDiff ? all.filter((s) => s.diffIndex === parsedDiff) : all,
+        songs: hasValidDiff
+          ? parsedDiff === 10
+            ? all.filter((s) => s.chartType === 'UTAGE')
+            : all.filter((s) => s.chartType !== 'UTAGE' && s.diffIndex === parsedDiff)
+          : all,
       }) as unknown as T;
     }
 
-    const diffs: DifficultyIndex[] = hasValidDiff ? [parsedDiff as DifficultyIndex] : [2, 3, 4];
+    const diffs: Array<DifficultyIndex | 10> = hasValidDiff
+      ? [parsedDiff as DifficultyIndex | 10]
+      : [2, 3, 4, 10];
     const collected = [];
     for (const d of diffs) {
       try {

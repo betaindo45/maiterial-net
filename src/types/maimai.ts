@@ -2,7 +2,7 @@ export type Difficulty = 'Basic' | 'Advanced' | 'Expert' | 'Master' | 'Re:MASTER
 
 export type DifficultyIndex = 0 | 1 | 2 | 3 | 4;
 
-export type ChartType = 'DX' | 'STD';
+export type ChartType = 'DX' | 'STD' | 'UTAGE';
 
 export type ClearRank =
   | 'SSS+'
@@ -115,6 +115,7 @@ export interface SongScore extends SongCatalogMetadata {
   diffIndex: DifficultyIndex;
   chartType: ChartType;
   chartTypeInferred?: boolean;
+  utageType?: string;
   level: string;
   levelValue: number;
   achievement: number;
@@ -149,6 +150,7 @@ export interface PlayRecord extends SongCatalogMetadata {
   diffIndex: DifficultyIndex;
   chartType: ChartType;
   chartTypeInferred?: boolean;
+  utageType?: string;
   level: string;
   levelValue: number;
   achievement: number;
@@ -306,6 +308,7 @@ export interface AlbumPhotoItem {
   title: string;
   difficulty: Difficulty | 'Utage';
   chartType?: ChartType;
+  utageType?: string;
   playedAt: string;
   trackLabel?: string;
   location?: string;

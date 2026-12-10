@@ -67,7 +67,7 @@ export function buildRatingRecommendations(
     ...allSongs,
   ];
   for (const song of pool) {
-    if (!song || !song.title || !Number.isFinite(song.levelValue) || song.levelValue <= 0) continue;
+    if (!song || !song.title || song.chartType === 'UTAGE' || !Number.isFinite(song.levelValue) || song.levelValue <= 0) continue;
     const key = songChartKey(song);
     const existing = byKey.get(key);
     if (!existing) {

@@ -153,7 +153,7 @@ export function RecordsPage({ records, onInspect }: RecordsPageProps) {
                 <Stack direction="row" spacing={1.8} alignItems="center">
                   <SongArtThumb
                     title={rec.title}
-                    difficulty={rec.difficulty}
+                    difficulty={rec.chartType === 'UTAGE' ? 'Utage' : rec.difficulty}
                     jacketUrl={rec.jacketUrl}
                     size={58}
                   />
@@ -162,9 +162,12 @@ export function RecordsPage({ records, onInspect }: RecordsPageProps) {
                       {rec.title}
                     </Typography>
                     <Stack direction="row" spacing={0.7} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-                      <DifficultyPill difficulty={rec.difficulty} level={rec.level} />
-                      <ChartTypeBadge chartType={rec.chartType} />
-                      {rec.level !== '—' && (
+                      <DifficultyPill
+                        difficulty={rec.chartType === 'UTAGE' ? 'Utage' : rec.difficulty}
+                        level={rec.level !== '—' ? rec.level : undefined}
+                      />
+                      <ChartTypeBadge chartType={rec.chartType} utageType={rec.utageType} />
+                      {rec.chartType !== 'UTAGE' && rec.level !== '—' && (
                         <Typography variant="caption" color="text.secondary" className="mono-num">
                           CC {rec.levelValue.toFixed(1)}
                         </Typography>

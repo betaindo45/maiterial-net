@@ -118,6 +118,7 @@ export function buildVersionPlateSummaries(
   const buckets = new Map<string, { meta: VersionPlateMeta; charts: SongScore[] }>();
 
   for (const song of songs) {
+    if (song.chartType === 'UTAGE') continue;
     if (!includeReMaster && song.difficulty === 'Re:MASTER') continue;
     const meta = normalizeVersionKey(song.version);
     const existing = buckets.get(meta.key);

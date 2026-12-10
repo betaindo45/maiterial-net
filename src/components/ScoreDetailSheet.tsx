@@ -122,17 +122,22 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
           <Stack direction="row" spacing={1.8} alignItems="center" sx={{ minWidth: 0 }}>
             <SongArtThumb
               title={data.title}
-              difficulty={data.difficulty}
+              difficulty={data.chartType === 'UTAGE' ? 'Utage' : data.difficulty}
               jacketUrl={data.jacketFullUrl || data.jacketUrl}
               size={78}
             />
             <Box sx={{ minWidth: 0 }}>
               <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.6 }}>
-                <DifficultyPill difficulty={data.difficulty} level={data.level} />
-                <ChartTypeBadge chartType={data.chartType} />
-                <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
-                  CC {data.levelValue.toFixed(1)}
-                </Typography>
+                <DifficultyPill
+                  difficulty={data.chartType === 'UTAGE' ? 'Utage' : data.difficulty}
+                  level={data.level !== '—' ? data.level : undefined}
+                />
+                <ChartTypeBadge chartType={data.chartType} utageType={data.utageType} />
+                {data.chartType !== 'UTAGE' && (
+                  <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
+                    CC {data.levelValue.toFixed(1)}
+                  </Typography>
+                )}
               </Stack>
               <Typography variant="h6" fontWeight={800} sx={{ lineHeight: 1.2 }}>
                 {data.title}
@@ -182,7 +187,7 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                 fontWeight={800}
                 color="primary.main"
               >
-                {data.rating}
+                {data.chartType === 'UTAGE' ? '—' : data.rating}
               </Typography>
             </Box>
           </Stack>
@@ -583,7 +588,8 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
 
         <Divider />
 
-        {/* Interactive What-If Rating Simulator */}
+        {/* Interactive What-If Rating Simulator (not applicable to Utage charts) */}
+        {data.chartType !== 'UTAGE' && (
         <Box
           sx={{
             p: 2.2,
@@ -659,6 +665,7 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
             />
           </Stack>
         </Box>
+        )}
       </Stack>
     </Drawer>
   );

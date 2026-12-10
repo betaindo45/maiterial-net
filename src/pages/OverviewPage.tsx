@@ -485,7 +485,7 @@ export function OverviewPage({
                   >
                     <SongArtThumb
                       title={rec.title}
-                      difficulty={rec.difficulty}
+                      difficulty={rec.chartType === 'UTAGE' ? 'Utage' : rec.difficulty}
                       jacketUrl={rec.jacketUrl}
                       size={48}
                     />
@@ -510,8 +510,11 @@ export function OverviewPage({
                         )}
                       </Stack>
                       <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>
-                        <DifficultyPill difficulty={rec.difficulty} level={rec.level} />
-                        <ChartTypeBadge chartType={rec.chartType} />
+                        <DifficultyPill
+                          difficulty={rec.chartType === 'UTAGE' ? 'Utage' : rec.difficulty}
+                          level={rec.level !== '—' ? rec.level : undefined}
+                        />
+                        <ChartTypeBadge chartType={rec.chartType} utageType={rec.utageType} />
                         <Typography variant="caption" color="text.secondary">
                           {rec.playedAt}
                         </Typography>

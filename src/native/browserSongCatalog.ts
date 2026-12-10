@@ -93,6 +93,8 @@ const GENRE_TRANSLATIONS: Record<string, string> = Object.assign(Object.create(n
 
 let exactMap = new Map<string, ZetarakuSong>();
 let normalizedMap = new Map<string, ZetarakuSong>();
+let utageExactMap = new Map<string, ZetarakuSong>();
+let utageNormMap = new Map<string, ZetarakuSong>();
 let loadedAt = 0;
 let catalogUpdateTime = '';
 let catalogCount = 0;
@@ -124,9 +126,15 @@ function normalizeTitle(str: string): string {
     .trim();
 }
 
+function stripUtagePrefix(title: string): string {
+  return title.replace(/^(?:\[|【)[^\[\]【】\s]{1,3}(?:\]|】)\s*/, '').trim();
+}
+
 function indexSongs(payload: ZetarakuPayload): void {
   const nextExact = new Map<string, ZetarakuSong>();
   const nextNorm = new Map<string, ZetarakuSong>();
+  const nextUtageExact = new Map<string, ZetarakuSong>();
+  const nextUtageNorm = new Map<string, ZetarakuSong>();
   const totals: Record<'intl' | 'jp', Record<'All' | Difficulty, number>> = {
     intl: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
     jp: { All: 0, Basic: 0, Advanced: 0, Expert: 0, Master: 0, 'Re:MASTER': 0 },
@@ -141,6 +149,20 @@ function indexSongs(payload: ZetarakuPayload): void {
     const isUtage = song.category === '宴会場';
     const keyExact = song.title.toLowerCase();
     const keyNorm = normalizeTitle(song.title);
+
+    if (isUtage) {
+      const hasActiveRegion = Array.isArray(song.sheets) && song.sheets.some((sh) => sh?.regions?.intl || sh?.regions?.jp);
+      if (!nextUtageExact.has(keyExact) || hasActiveRegion) {
+        nextUtageExact.set(keyExact, song);
+      }
+      if (!nextUtageNorm.has(keyNorm) || hasActiveRegion) {
+        nextUtageNorm.set(keyNorm, song);
+      }
+      const bareNorm = normalizeTitle(stripUtagePrefix(song.title));
+      if (bareNorm && (!nextUtageNorm.has(bareNorm) || hasActiveRegion)) {
+        nextUtageNorm.set(bareNorm, song);
+      }
+    }
 
     if (!nextExact.has(keyExact) || !isUtage) {
       nextExact.set(keyExact, song);
@@ -202,6 +224,8 @@ function indexSongs(payload: ZetarakuPayload): void {
   }
   exactMap = nextExact;
   normalizedMap = nextNorm;
+  utageExactMap = nextUtageExact;
+  utageNormMap = nextUtageNorm;
   catalogCount = payload.songs?.length || 0;
   catalogUpdateTime = payload.updateTime || '';
   loadedAt = Date.now();
@@ -298,6 +322,26 @@ export function findCatalogSong(title: string): ZetarakuSong | undefined {
   return undefined;
 }
 
+function findUtageCatalogSong(title: string, utageType?: string): ZetarakuSong | undefined {
+  const cleaned = title.replace(/\s+/g, ' ').trim();
+  const candidates = [cleaned];
+  if (utageType && !/^(?:\[|【)/.test(cleaned)) {
+    candidates.unshift(`[${utageType}]${cleaned}`);
+  }
+  for (const cand of candidates) {
+    const byExact = utageExactMap.get(cand.toLowerCase());
+    if (byExact) return byExact;
+    const byNorm = utageNormMap.get(normalizeTitle(cand));
+    if (byNorm) return byNorm;
+  }
+  const stripped = normalizeTitle(stripUtagePrefix(cleaned));
+  if (stripped) {
+    const byBare = utageNormMap.get(stripped);
+    if (byBare) return byBare;
+  }
+  return findCatalogSong(stripUtagePrefix(cleaned) || cleaned);
+}
+
 function buildMetadataForChart(
   entry: ZetarakuSong,
   chartType: ChartType,
@@ -306,6 +350,7 @@ function buildMetadataForChart(
   meta: SongCatalogMetadata;
   matchedSheet?: ZetarakuSheet;
   genreEn?: string;
+  utageTypeFromSheet?: string;
 } {
   const zType = chartType.toLowerCase();
   const zDiff = DIFF_TO_ZETARAKU[difficulty];
@@ -313,10 +358,17 @@ function buildMetadataForChart(
   const sheets = Array.isArray(entry.sheets) ? entry.sheets.filter((s) => s && typeof s === 'object') : [];
   const playableSheets = sheets.filter((s) => s.type === 'dx' || s.type === 'std');
   const matchedSheet =
-    playableSheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
-    playableSheets.find((s) => s.difficulty === zDiff) ||
-    playableSheets[0] ||
-    sheets[0];
+    chartType === 'UTAGE'
+      ? sheets.find((s) => s.type === 'utage') || sheets[0]
+      : playableSheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
+        playableSheets.find((s) => s.difficulty === zDiff) ||
+        playableSheets[0] ||
+        sheets[0];
+
+  const utageTypeFromSheet =
+    matchedSheet?.type === 'utage' && typeof matchedSheet.difficulty === 'string'
+      ? matchedSheet.difficulty.replace(/[\[\]【】\s]/g, '').trim() || undefined
+      : undefined;
 
   const otherCharts: CatalogSheetSummary[] = sheets
     .filter((s) => (s.type === 'dx' || s.type === 'std') && Object.hasOwn(DIFF_FROM_ZETARAKU, s.difficulty))
@@ -358,6 +410,7 @@ function buildMetadataForChart(
   return {
     meta,
     matchedSheet,
+    utageTypeFromSheet,
     genreEn: Object.hasOwn(GENRE_TRANSLATIONS, entry.category)
       ? GENRE_TRANSLATIONS[entry.category]
       : entry.category,
@@ -384,20 +437,29 @@ function calcRating(levelValue: number, ach: number): number {
 }
 
 export function enrichSongScore(song: SongScore): SongScore {
-  const entry = findCatalogSong(song.title);
+  const isUtage = song.chartType === 'UTAGE';
+  const entry = isUtage
+    ? findUtageCatalogSong(song.title, song.utageType)
+    : findCatalogSong(song.title);
   if (!entry) return song;
 
-  const { meta, matchedSheet, genreEn } = buildMetadataForChart(
+  const { meta, matchedSheet, genreEn, utageTypeFromSheet } = buildMetadataForChart(
     entry,
     song.chartType,
     song.difficulty
   );
 
+  const useSheetStats = !isUtage || matchedSheet?.type === 'utage';
   const levelValue =
-    matchedSheet?.internalLevelValue ?? matchedSheet?.levelValue ?? song.levelValue;
-  const level = matchedSheet?.level || song.level;
+    useSheetStats && (matchedSheet?.internalLevelValue || matchedSheet?.levelValue)
+      ? (matchedSheet.internalLevelValue || matchedSheet.levelValue)
+      : song.levelValue;
+  const level =
+    isUtage
+      ? (song.level && song.level !== '?' ? song.level : matchedSheet?.level || song.level)
+      : matchedSheet?.level || song.level;
   const dxScoreMax =
-    matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
+    useSheetStats && matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
       ? matchedSheet.noteCounts.total * 3
       : song.dxScoreMax;
 
@@ -407,62 +469,77 @@ export function enrichSongScore(song: SongScore): SongScore {
       : song.dxScore;
 
   const { chartTypeInferred, ...baseSong } = song;
-  const resolvedChartType: ChartType =
-    chartTypeInferred && matchedSheet?.type === 'std'
+  const resolvedChartType: ChartType = isUtage
+    ? 'UTAGE'
+    : chartTypeInferred && matchedSheet?.type === 'std'
       ? 'STD'
       : chartTypeInferred && matchedSheet?.type === 'dx'
         ? 'DX'
         : baseSong.chartType;
+  const utageType = isUtage ? baseSong.utageType || utageTypeFromSheet : undefined;
 
   return {
     ...baseSong,
     ...meta,
     chartType: resolvedChartType,
-    genre: genreEn || baseSong.genre,
+    ...(utageType ? { utageType } : {}),
+    genre: isUtage ? 'UTAGE' : genreEn || baseSong.genre,
     level,
     levelValue,
     dxScore: adjustedDxScore,
     dxScoreMax,
-    rating: calcRating(levelValue, baseSong.achievement),
+    rating: isUtage ? 0 : calcRating(levelValue, baseSong.achievement),
     jacketUrl: meta.jacketUrl || baseSong.jacketUrl,
     jacketFullUrl: meta.jacketFullUrl || baseSong.jacketFullUrl,
   };
 }
 
 export function enrichPlayRecord(record: PlayRecord): PlayRecord {
-  const entry = findCatalogSong(record.title);
+  const isUtage = record.chartType === 'UTAGE';
+  const entry = isUtage
+    ? findUtageCatalogSong(record.title, record.utageType)
+    : findCatalogSong(record.title);
   if (!entry) return record;
 
-  const { meta, matchedSheet } = buildMetadataForChart(
+  const { meta, matchedSheet, utageTypeFromSheet } = buildMetadataForChart(
     entry,
     record.chartType,
     record.difficulty
   );
 
+  const useSheetStats = !isUtage || matchedSheet?.type === 'utage';
   const levelValue =
-    matchedSheet?.internalLevelValue ?? matchedSheet?.levelValue ?? record.levelValue;
-  const level = matchedSheet?.level || record.level;
+    useSheetStats && (matchedSheet?.internalLevelValue || matchedSheet?.levelValue)
+      ? (matchedSheet.internalLevelValue || matchedSheet.levelValue)
+      : record.levelValue;
+  const level =
+    isUtage
+      ? (record.level && record.level !== '—' ? record.level : matchedSheet?.level || record.level)
+      : matchedSheet?.level || record.level;
   const dxScoreMax =
-    matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
+    useSheetStats && matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
       ? matchedSheet.noteCounts.total * 3
       : record.dxScoreMax;
 
   const { chartTypeInferred, ...baseRecord } = record;
-  const resolvedChartType: ChartType =
-    chartTypeInferred && matchedSheet?.type === 'std'
+  const resolvedChartType: ChartType = isUtage
+    ? 'UTAGE'
+    : chartTypeInferred && matchedSheet?.type === 'std'
       ? 'STD'
       : chartTypeInferred && matchedSheet?.type === 'dx'
         ? 'DX'
         : baseRecord.chartType;
+  const utageType = isUtage ? baseRecord.utageType || utageTypeFromSheet : undefined;
 
   return {
     ...baseRecord,
     ...meta,
     chartType: resolvedChartType,
+    ...(utageType ? { utageType } : {}),
     level,
     levelValue,
     dxScoreMax,
-    rating: calcRating(levelValue, baseRecord.achievement),
+    rating: isUtage ? 0 : calcRating(levelValue, baseRecord.achievement),
     notesDesigner: meta.noteDesigner || baseRecord.notesDesigner,
     jacketUrl: meta.jacketUrl || baseRecord.jacketUrl,
     jacketFullUrl: meta.jacketFullUrl || baseRecord.jacketFullUrl,

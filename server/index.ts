@@ -794,17 +794,15 @@ app.get('/api/rating', async (req, res) => {
   }
 });
 
-// Songs -> /maimai-mobile/record/musicGenre/search/?genre=99&diff=0..4
+// Songs -> /maimai-mobile/record/musicGenre/search/?genre=99&diff=0..4,10
 app.get('/api/songs', async (req, res) => {
   const session = resolveSession(req, res);
   const diffParam = safeString(req.query.diff, 'all', 16).trim();
   const parsedDiff = diffParam !== 'all' ? Number.parseInt(diffParam, 10) : NaN;
   const hasValidDiff =
     diffParam !== 'all' &&
-    /^[0-4]$/.test(diffParam) &&
-    Number.isInteger(parsedDiff) &&
-    parsedDiff >= 0 &&
-    parsedDiff <= 4;
+    /^(?:[0-4]|10)$/.test(diffParam) &&
+    Number.isInteger(parsedDiff);
   await ensureCatalogLoaded();
 
   if (session.mode !== 'live' || !session.authenticated) {
@@ -812,7 +810,10 @@ app.get('/api/songs', async (req, res) => {
     if (hasValidDiff) {
       res.json({
         source: 'demo',
-        songs: allDemo.filter((s) => s.diffIndex === parsedDiff),
+        songs:
+          parsedDiff === 10
+            ? allDemo.filter((s) => s.chartType === 'UTAGE')
+            : allDemo.filter((s) => s.chartType !== 'UTAGE' && s.diffIndex === parsedDiff),
       });
       return;
     }
@@ -821,9 +822,9 @@ app.get('/api/songs', async (req, res) => {
   }
 
   try {
-    const diffs: DifficultyIndex[] = hasValidDiff
-      ? [parsedDiff as DifficultyIndex]
-      : [2, 3, 4];
+    const diffs: Array<DifficultyIndex | 10> = hasValidDiff
+      ? [parsedDiff as DifficultyIndex | 10]
+      : [2, 3, 4, 10];
 
     const collected = [];
     for (const d of diffs) {
