@@ -122,18 +122,6 @@ export function EventsPage({ events, activeTab, onChangeTab }: EventsPageProps) 
                 </Typography>
               </Stack>
             </Box>
-
-            <Button
-              size="small"
-              variant="outlined"
-              endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-              href={getUpstreamUrl(currentPath)}
-              target="_blank"
-              rel="noopener noreferrer"
-              sx={{ flexShrink: 0 }}
-            >
-              {currentPath}
-            </Button>
           </Stack>
 
           {/* Data Source Attribution */}

@@ -100,17 +100,6 @@ export function ShopPage({ shop, onExchange }: ShopPageProps) {
                   maiMile
                 </Typography>
               </Box>
-
-              <Button
-                size="small"
-                variant="outlined"
-                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-                href={getUpstreamUrl(shop.upstreamRoute)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {shop.upstreamRoute}
-              </Button>
             </Stack>
           </Stack>
 

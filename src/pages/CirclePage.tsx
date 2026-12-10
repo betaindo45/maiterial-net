@@ -135,17 +135,6 @@ export function CirclePage({
                   </Typography>
                 </Box>
               </Stack>
-
-              <Button
-                size="small"
-                variant="outlined"
-                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-                href={getUpstreamUrl(currentPath)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {currentPath}
-              </Button>
             </Stack>
           </Stack>
 

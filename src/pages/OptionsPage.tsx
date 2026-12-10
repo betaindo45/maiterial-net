@@ -209,16 +209,6 @@ export function OptionsPage({
                   {checkingUpdate ? 'Checking…' : `Updates (v${appVersion || '1.0.0'})`}
                 </Button>
               )}
-              <Button
-                size="small"
-                variant="outlined"
-                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-                href={getUpstreamUrl('/maimai-mobile/home/userOption/')}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                /home/userOption/
-              </Button>
             </Stack>
           </Stack>
 

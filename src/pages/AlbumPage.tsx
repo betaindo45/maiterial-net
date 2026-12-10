@@ -362,17 +362,6 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                   </Button>
                 </>
               )}
-
-              <Button
-                size="small"
-                variant="outlined"
-                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-                href={getUpstreamUrl(album.upstreamRoute)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Official Page
-              </Button>
             </Stack>
           </Stack>
 
@@ -554,22 +543,14 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                     </Typography>
 
                     <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.4 }}>
-                      {photo.difficulty === 'Utage' ? (
-                        <Chip
-                          size="small"
-                          label="UTAGE"
-                          sx={{
-                            height: 20,
-                            fontSize: '0.66rem',
-                            fontWeight: 800,
-                            bgcolor: '#EC4899',
-                            color: '#fff',
-                          }}
-                        />
+                      {photo.difficulty === 'Utage' || photo.chartType === 'UTAGE' ? (
+                        <ChartTypeBadge chartType="UTAGE" utageType={photo.utageType} />
                       ) : (
-                        <DifficultyPill difficulty={photo.difficulty} />
+                        <>
+                          <DifficultyPill difficulty={photo.difficulty} />
+                          {photo.chartType && <ChartTypeBadge chartType={photo.chartType} />}
+                        </>
                       )}
-                      {photo.chartType && <ChartTypeBadge chartType={photo.chartType} />}
                       <Typography variant="caption" className="mono-num" color="text.secondary">
                         {photo.playedAt}
                       </Typography>
@@ -684,17 +665,15 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                   {activeLightboxPhoto.title}
                 </Typography>
                 <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.4 }}>
-                  {activeLightboxPhoto.difficulty === 'Utage' ? (
-                    <Chip
-                      size="small"
-                      label="UTAGE"
-                      sx={{ height: 20, fontSize: '0.68rem', fontWeight: 800, bgcolor: '#EC4899', color: '#fff' }}
-                    />
+                  {activeLightboxPhoto.difficulty === 'Utage' || activeLightboxPhoto.chartType === 'UTAGE' ? (
+                    <ChartTypeBadge chartType="UTAGE" utageType={activeLightboxPhoto.utageType} />
                   ) : (
-                    <DifficultyPill difficulty={activeLightboxPhoto.difficulty} />
-                  )}
-                  {activeLightboxPhoto.chartType && (
-                    <ChartTypeBadge chartType={activeLightboxPhoto.chartType} />
+                    <>
+                      <DifficultyPill difficulty={activeLightboxPhoto.difficulty} />
+                      {activeLightboxPhoto.chartType && (
+                        <ChartTypeBadge chartType={activeLightboxPhoto.chartType} />
+                      )}
+                    </>
                   )}
                   <Typography variant="caption" className="mono-num" color="text.secondary">
                     {activeLightboxPhoto.playedAt}
