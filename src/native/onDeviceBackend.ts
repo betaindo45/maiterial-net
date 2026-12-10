@@ -1919,7 +1919,8 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   if (pathname === '/api/news') {
     const region = qp.get('region') || (state.serverId === 'jp' ? 'jp' : 'intl');
     const forceRefresh = qp.get('refresh') === '1' || qp.get('refresh') === 'true';
-    return (await fetchOfficialNewsOnDevice(region, forceRefresh)) as unknown as T;
+    const bridgeUrl = qp.get('bridgeUrl') || undefined;
+    return (await fetchOfficialNewsOnDevice(region, forceRefresh, bridgeUrl)) as unknown as T;
   }
 
   // Shop

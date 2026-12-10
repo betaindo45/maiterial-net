@@ -593,6 +593,8 @@ export interface AuthStatus {
 // --- Official News ---
 export type NewsRegion = 'intl' | 'jp';
 
+export type NewsSourceKind = 'facebook' | 'maintenance' | 'notice' | 'portal';
+
 export interface NewsArticleItem {
   id: string;
   region: NewsRegion;
@@ -600,6 +602,8 @@ export interface NewsArticleItem {
   publishedAt: string;
   dateLabel: string;
   category?: string;
+  sourceKind?: NewsSourceKind;
+  isMaintenance?: boolean;
   summary?: string;
   imageUrl?: string;
   images?: string[];
@@ -617,5 +621,7 @@ export interface NewsFeedResponse {
   sourceUrl: string;
   socialUrl: string;
   socialLabel: string;
+  facebookBridgeActive?: boolean;
+  facebookFeedSource?: string;
   items: NewsArticleItem[];
 }

@@ -1,8 +1,16 @@
-import type { NewsArticleItem, NewsFeedResponse, NewsRegion } from '../types/maimai.js';
+import type {
+  NewsArticleItem,
+  NewsFeedResponse,
+  NewsRegion,
+  NewsSourceKind,
+} from '../types/maimai.js';
 
 export const INTL_NEWS_FEED_URL = 'https://maimai.sega.com/assets/data/index.json';
 export const INTL_NEWS_SITE_URL = 'https://maimai.sega.com/download/';
 export const INTL_SOCIAL_URL = 'https://www.facebook.com/maimaiDX';
+export const INTL_FB_REPO_FEED_URL =
+  'https://raw.githubusercontent.com/betaindo45/maiterial-net/main/public/news/intl-facebook.json';
+export const INTL_PORTAL_STATUS_URL = 'https://maimaidx-eng.com/maimai-mobile/';
 
 export const JP_NEWS_FEED_URL = 'https://info-maimai.sega.jp/feed/';
 export const JP_NEWS_SITE_URL = 'https://info-maimai.sega.jp/';
@@ -12,14 +20,37 @@ const ALLOWED_NEWS_HOSTS = new Set([
   'maimai.sega.com',
   'info-maimai.sega.jp',
   'maimai.sega.jp',
+  'maimaidx-eng.com',
 ]);
 
 const MAX_ITEMS = 36;
 const MAX_PARAGRAPHS = 60;
 const MAX_IMAGES = 16;
 
+const MAINTENANCE_KEYWORDS_RE =
+  /\b(?:maintenance|emergency|outage|downtime|server\s+(?:issue|error|problem|status)|temporarily\s+(?:unavailable|suspended))\b|メンテナンス|緊急|障害|不具合/i;
+
 export function normalizeNewsRegion(raw?: string | null): NewsRegion {
   return String(raw || '').toLowerCase() === 'jp' ? 'jp' : 'intl';
+}
+
+function isDisallowedBridgeHost(rawHostname: string): boolean {
+  const h = rawHostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase().trim();
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h === '::1' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.lan') ||
+    h === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  // Reject IPv4 and IPv6 literals for custom bridge URLs
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h) || h.includes(':')) return true;
+  return false;
 }
 
 export function isAllowedNewsUrl(rawUrl: string): boolean {
@@ -28,10 +59,54 @@ export function isAllowedNewsUrl(rawUrl: string): boolean {
     if (u.protocol !== 'https:') return false;
     if (u.username || u.password) return false;
     if (u.port && u.port !== '443') return false;
-    return ALLOWED_NEWS_HOSTS.has(u.hostname.toLowerCase());
+    const host = u.hostname.toLowerCase();
+    if (ALLOWED_NEWS_HOSTS.has(host)) return true;
+    if (
+      host === 'raw.githubusercontent.com' &&
+      u.pathname.startsWith('/betaindo45/maiterial-net/')
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
+}
+
+export function isSafeCustomBridgeUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    if (u.port && u.port !== '443') return false;
+    return !isDisallowedBridgeHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isSafeHttpsPublicUrl(rawUrl?: string | null): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  try {
+    const u = new URL(normalized);
+    if (u.protocol !== 'https:') return undefined;
+    if (u.username || u.password) return undefined;
+    if (u.port && u.port !== '443') return undefined;
+    if (isDisallowedBridgeHost(u.hostname)) return undefined;
+    return u.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function isMaintenanceAnnouncement(text: string): boolean {
+  return MAINTENANCE_KEYWORDS_RE.test(text);
 }
 
 export function getNewsRegionMeta(region: NewsRegion): Pick<
@@ -149,6 +224,8 @@ export function parseIntlNoticesJson(rawJson: string): NewsArticleItem[] {
       publishedAt: isoDate,
       dateLabel: isoDate,
       category: 'Notice POP',
+      sourceKind: 'notice',
+      isMaintenance: isMaintenanceAnnouncement(`${title} ${rawDesc}`),
       summary: rawDesc && rawDesc !== rawTitle ? rawDesc : `Official announcement poster published ${isoDate}.`,
       imageUrl,
       images: [imageUrl],
@@ -234,13 +311,16 @@ export function parseJpNewsRss(rawXml: string): NewsArticleItem[] {
     const idSeed = guid || rawLink || `${isoDate}-${items.length}`;
     const idSlug = idSeed.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(-48) || String(items.length);
 
+    const isMaint = isMaintenanceAnnouncement(`${title} ${category} ${summaryText}`);
     items.push({
       id: `jp-${idSlug}`,
       region: 'jp',
       title,
       publishedAt,
       dateLabel: isoDate || 'Recent',
-      category: category && category !== '未分類' ? category : 'News',
+      category: category && category !== '未分類' ? category : isMaint ? 'Maintenance' : 'News',
+      sourceKind: isMaint ? 'maintenance' : 'portal',
+      isMaintenance: isMaint,
       summary: summary || undefined,
       imageUrl: images[0],
       images,
@@ -251,4 +331,332 @@ export function parseJpNewsRss(rawXml: string): NewsArticleItem[] {
   }
 
   return items;
+}
+
+function extractPublicImagesFromHtml(html: string): string[] {
+  const seen = new Set<string>();
+  const images: string[] = [];
+  const patterns = [
+    /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi,
+    /<(?:media:content|media:thumbnail|enclosure)\b[^>]*\burl\s*=\s*(?:"([^"]+)"|'([^']+)')/gi,
+  ];
+  for (const regex of patterns) {
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(html)) !== null && images.length < MAX_IMAGES) {
+      const rawSrc = decodeHtmlEntities((match[1] || match[2] || '').trim());
+      const safe = isSafeHttpsPublicUrl(rawSrc);
+      if (safe && !seen.has(safe)) {
+        seen.add(safe);
+        images.push(safe);
+      }
+    }
+  }
+  return images;
+}
+
+function normalizeBridgeDate(raw?: unknown): { publishedAt: string; dateLabel: string } {
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    const d = new Date(trimmed);
+    if (!Number.isNaN(d.getTime())) {
+      return {
+        publishedAt: d.toISOString(),
+        dateLabel: d.toISOString().slice(0, 10),
+      };
+    }
+    const ymd = trimmed.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (ymd) {
+      const iso = formatIsoDateFromParts(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+      return { publishedAt: `${iso}T00:00:00.000Z`, dateLabel: iso };
+    }
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  return { publishedAt: `${today}T00:00:00.000Z`, dateLabel: today };
+}
+
+function buildBridgeItem(raw: {
+  idSeed: string;
+  title: string;
+  publishedAtRaw?: unknown;
+  paragraphs: string[];
+  summary?: string;
+  images: string[];
+  articleUrl?: string;
+  category?: string;
+  sourceLabel: string;
+}): NewsArticleItem | null {
+  const cleanTitle = raw.title.replace(/\s+/g, ' ').trim();
+  const cleanParagraphs = raw.paragraphs.filter((p) => p.trim().length > 0).slice(0, MAX_PARAGRAPHS);
+  const title = cleanTitle || cleanParagraphs[0]?.slice(0, 96) || '';
+  if (!title) return null;
+
+  const { publishedAt, dateLabel } = normalizeBridgeDate(raw.publishedAtRaw);
+  const bodyText = `${title} ${raw.summary || ''} ${cleanParagraphs.join(' ')}`;
+  const isMaint = isMaintenanceAnnouncement(bodyText);
+  const sourceKind: NewsSourceKind = isMaint ? 'maintenance' : 'facebook';
+  const category =
+    raw.category && raw.category.trim()
+      ? raw.category.trim()
+      : isMaint
+        ? 'Maintenance'
+        : 'Facebook';
+
+  const summaryBase = (raw.summary || cleanParagraphs[0] || '').replace(/\s+/g, ' ').trim();
+  const summary =
+    summaryBase && summaryBase !== title
+      ? summaryBase.length > 220
+        ? `${summaryBase.slice(0, 217).trimEnd()}...`
+        : summaryBase
+      : undefined;
+
+  const safeLink = isSafeHttpsPublicUrl(raw.articleUrl) || INTL_SOCIAL_URL;
+  const idSlug =
+    raw.idSeed.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(-48) ||
+    `${dateLabel}-${title.length}`;
+
+  return {
+    id: `fb-${idSlug}`,
+    region: 'intl',
+    title,
+    publishedAt,
+    dateLabel,
+    category,
+    sourceKind,
+    isMaintenance: isMaint,
+    summary,
+    imageUrl: raw.images[0],
+    images: raw.images.slice(0, MAX_IMAGES),
+    paragraphs: cleanParagraphs.length > 0 ? cleanParagraphs : [title],
+    articleUrl: safeLink,
+    sourceLabel: raw.sourceLabel,
+  };
+}
+
+/**
+ * Parse a Facebook bridge feed in JSON (repo schema or JSON Feed 1.1), RSS 2.0, or Atom format.
+ */
+export function parseIntlFacebookBridgeFeed(
+  rawText: string,
+  sourceLabel = 'Official Facebook'
+): NewsArticleItem[] {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return [];
+
+  // 1. JSON / JSON Feed 1.1 / Repo JSON
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const list = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
+          ? ((parsed as { items: unknown[] }).items)
+          : [];
+      const items: NewsArticleItem[] = [];
+      for (let i = 0; i < list.length && items.length < MAX_ITEMS; i++) {
+        const entry = list[i] as Record<string, unknown>;
+        if (!entry || typeof entry !== 'object') continue;
+        const htmlBody = typeof entry.content_html === 'string' ? entry.content_html : '';
+        const textBody = typeof entry.content_text === 'string' ? entry.content_text : '';
+        const rawParagraphs = Array.isArray(entry.paragraphs)
+          ? entry.paragraphs.filter((p): p is string => typeof p === 'string')
+          : textBody
+            ? textBody
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+            : htmlBody
+              ? extractPlainParagraphsFromHtml(htmlBody)
+              : [];
+
+        const imgSet = new Set<string>();
+        const addImg = (u?: unknown) => {
+          const safe = typeof u === 'string' ? isSafeHttpsPublicUrl(u) : undefined;
+          if (safe && imgSet.size < MAX_IMAGES) imgSet.add(safe);
+        };
+        addImg(entry.imageUrl);
+        addImg(entry.image);
+        if (Array.isArray(entry.images)) entry.images.forEach(addImg);
+        if (Array.isArray(entry.attachments)) {
+          for (const att of entry.attachments) {
+            if (att && typeof att === 'object') addImg((att as Record<string, unknown>).url);
+          }
+        }
+        if (htmlBody) extractPublicImagesFromHtml(htmlBody).forEach(addImg);
+
+        const built = buildBridgeItem({
+          idSeed: String(entry.id || entry.url || entry.articleUrl || i),
+          title: typeof entry.title === 'string' ? entry.title : '',
+          publishedAtRaw: entry.publishedAt || entry.date_published || entry.date || entry.dateLabel,
+          paragraphs: rawParagraphs,
+          summary: typeof entry.summary === 'string' ? entry.summary : undefined,
+          images: Array.from(imgSet),
+          articleUrl:
+            typeof entry.articleUrl === 'string'
+              ? entry.articleUrl
+              : typeof entry.url === 'string'
+                ? entry.url
+                : undefined,
+          category: typeof entry.category === 'string' ? entry.category : undefined,
+          sourceLabel,
+        });
+        if (built) items.push(built);
+      }
+      return items;
+    } catch {
+      return [];
+    }
+  }
+
+  // 2. RSS 2.0 XML
+  if (trimmed.includes('<item')) {
+    const items: NewsArticleItem[] = [];
+    const itemRegex = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = itemRegex.exec(trimmed)) !== null && items.length < MAX_ITEMS) {
+      const block = match[1];
+      const title = decodeHtmlEntities(extractXmlTag(block, 'title'));
+      const link = decodeHtmlEntities(extractXmlTag(block, 'link'));
+      const guid = decodeHtmlEntities(extractXmlTag(block, 'guid'));
+      const pubDate = extractXmlTag(block, 'pubDate') || extractXmlTag(block, 'dc:date');
+      const desc = extractXmlTag(block, 'description');
+      const encoded = extractXmlTag(block, 'content:encoded') || desc;
+
+      const built = buildBridgeItem({
+        idSeed: guid || link || `${pubDate}-${items.length}`,
+        title,
+        publishedAtRaw: pubDate,
+        paragraphs: extractPlainParagraphsFromHtml(encoded),
+        summary: extractPlainParagraphsFromHtml(desc).join(' '),
+        images: extractPublicImagesFromHtml(`${block}\n${encoded}`),
+        articleUrl: link,
+        sourceLabel,
+      });
+      if (built) items.push(built);
+    }
+    return items;
+  }
+
+  // 3. Atom XML
+  if (trimmed.includes('<entry')) {
+    const items: NewsArticleItem[] = [];
+    const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = entryRegex.exec(trimmed)) !== null && items.length < MAX_ITEMS) {
+      const block = match[1];
+      const title = decodeHtmlEntities(extractXmlTag(block, 'title'));
+      const linkMatch = block.match(/<link\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+      const link = decodeHtmlEntities((linkMatch?.[1] || linkMatch?.[2] || '').trim());
+      const id = decodeHtmlEntities(extractXmlTag(block, 'id'));
+      const published = extractXmlTag(block, 'published') || extractXmlTag(block, 'updated');
+      const summaryHtml = extractXmlTag(block, 'summary');
+      const contentHtml = extractXmlTag(block, 'content') || summaryHtml;
+
+      const built = buildBridgeItem({
+        idSeed: id || link || `${published}-${items.length}`,
+        title,
+        publishedAtRaw: published,
+        paragraphs: extractPlainParagraphsFromHtml(contentHtml),
+        summary: extractPlainParagraphsFromHtml(summaryHtml).join(' '),
+        images: extractPublicImagesFromHtml(`${block}\n${contentHtml}`),
+        articleUrl: link,
+        sourceLabel,
+      });
+      if (built) items.push(built);
+    }
+    return items;
+  }
+
+  return [];
+}
+
+/**
+ * Extract active maintenance or emergency notices from maimaidx-eng.com HTML when SEGA displays one.
+ * Ignores normal login redirects and standard session-expired error screens.
+ */
+export function parsePortalMaintenanceHtml(
+  html: string,
+  pageUrl = INTL_PORTAL_STATUS_URL
+): NewsArticleItem[] {
+  if (!html || typeof html !== 'string') return [];
+  const lower = html.toLowerCase();
+  if (lower.includes('am-all.net/common_auth') || lower.includes('error code')) return [];
+  if (!isMaintenanceAnnouncement(html)) return [];
+
+  const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+  const paragraphs = extractPlainParagraphsFromHtml(bodyMatch ? bodyMatch[1] : html).filter(
+    (line) =>
+      line.length >= 12 &&
+      !/^(?:©|copyright|sega|login|home|back|close|top|ok|menu)$/i.test(line)
+  );
+  const relevant = paragraphs.filter((line) => isMaintenanceAnnouncement(line));
+  if (relevant.length === 0) return [];
+
+  const today = new Date().toISOString().slice(0, 10);
+  const title = relevant[0].length > 110 ? `${relevant[0].slice(0, 107).trimEnd()}...` : relevant[0];
+  return [
+    {
+      id: `maint-${today}-${title.slice(0, 24).replace(/[^a-zA-Z0-9]+/g, '')}`,
+      region: 'intl',
+      title,
+      publishedAt: new Date().toISOString(),
+      dateLabel: today,
+      category: 'Maintenance',
+      sourceKind: 'maintenance',
+      isMaintenance: true,
+      summary: paragraphs.slice(0, 3).join(' ').slice(0, 220),
+      paragraphs: paragraphs.slice(0, 12),
+      articleUrl: isAllowedNewsUrl(pageUrl) ? pageUrl : INTL_PORTAL_STATUS_URL,
+      sourceLabel: 'Official NET Portal Notice',
+    },
+  ];
+}
+
+export function mergeIntlNewsItems(sources: {
+  facebook: NewsArticleItem[];
+  maintenance: NewsArticleItem[];
+  notices: NewsArticleItem[];
+}): NewsArticleItem[] {
+  const combined = [...sources.maintenance, ...sources.facebook, ...sources.notices];
+  const seenIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  const deduped: NewsArticleItem[] = [];
+
+  for (const item of combined) {
+    if (!item || !item.id || seenIds.has(item.id)) continue;
+    const looseKey = `${item.dateLabel}::${item.title.toLowerCase().replace(/\s+/g, '')}`;
+    if (seenKeys.has(looseKey)) continue;
+    seenIds.add(item.id);
+    seenKeys.add(looseKey);
+    deduped.push(item);
+  }
+
+  const nowMs = Date.now();
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60_000;
+  const toTime = (iso: string): number => {
+    const parsed = Date.parse(iso);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  const priority = (item: NewsArticleItem): number => {
+    if (item.sourceKind === 'maintenance' || item.isMaintenance) {
+      const t = toTime(item.publishedAt);
+      if (t > 0 && nowMs - t <= SEVEN_DAYS_MS) return 3;
+    }
+    return 0;
+  };
+  const tieOrder = (kind?: NewsSourceKind): number => {
+    if (kind === 'maintenance') return 3;
+    if (kind === 'facebook') return 2;
+    if (kind === 'portal') return 1;
+    return 0;
+  };
+
+  return deduped
+    .sort((a, b) => {
+      const pDiff = priority(b) - priority(a);
+      if (pDiff !== 0) return pDiff;
+      const tDiff = toTime(b.publishedAt) - toTime(a.publishedAt);
+      if (tDiff !== 0) return tDiff;
+      return tieOrder(b.sourceKind) - tieOrder(a.sourceKind);
+    })
+    .slice(0, MAX_ITEMS * 2);
 }

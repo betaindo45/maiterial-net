@@ -30,12 +30,18 @@ import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
+import RssFeedRoundedIcon from '@mui/icons-material/RssFeedRounded';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import type { NewsArticleItem, NewsFeedResponse, NewsRegion, ServerId } from '../types/maimai';
 import { maimaiApi } from '../services/api';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
+import { isSafeCustomBridgeUrl } from '../utils/newsParser';
 import { useBackHandler } from '../native/backNavigation';
 
-const CLIENT_CACHE_PREFIX = 'mdxm_news_client_v1_';
+const CLIENT_CACHE_PREFIX = 'mdxm_news_client_v2_';
+const INTL_FB_BRIDGE_STORAGE_KEY = 'mdxm_intl_fb_bridge_url';
+
+type IntlSourceFilter = 'all' | 'facebook' | 'maintenance' | 'notice';
 
 function readCachedNews(region: NewsRegion): NewsFeedResponse | null {
   try {
@@ -72,59 +78,136 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<IntlSourceFilter>('all');
   const [selected, setSelected] = useState<NewsArticleItem | null>(null);
+  const [bridgeDialogOpen, setBridgeDialogOpen] = useState(false);
+  const [savedBridgeUrl, setSavedBridgeUrl] = useState<string>(() =>
+    typeof window !== 'undefined' ? localStorage.getItem(INTL_FB_BRIDGE_STORAGE_KEY) || '' : ''
+  );
+  const [draftBridgeUrl, setDraftBridgeUrl] = useState<string>(savedBridgeUrl);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
 
   useBackHandler(Boolean(selected), () => setSelected(null));
+  useBackHandler(bridgeDialogOpen, () => setBridgeDialogOpen(false));
 
   useEffect(() => {
     setRegion(activeServerId === 'jp' ? 'jp' : 'intl');
   }, [activeServerId]);
 
-  const loadFeed = useCallback(async (targetRegion: NewsRegion, forceRefresh = false) => {
-    const cached = readCachedNews(targetRegion);
-    if (!forceRefresh && cached) {
-      setFeed(cached);
-      setLoading(false);
-    } else if (!cached) {
-      setLoading(true);
-    }
-    if (forceRefresh) setRefreshing(true);
-    setError(null);
-
-    try {
-      const fresh = await maimaiApi.getNews(targetRegion, forceRefresh);
-      setFeed(fresh);
-      writeCachedNews(targetRegion, fresh);
-    } catch (err) {
-      if (!cached) {
-        setFeed(null);
+  const loadFeed = useCallback(
+    async (targetRegion: NewsRegion, forceRefresh = false, bridgeOverride?: string) => {
+      const cached = readCachedNews(targetRegion);
+      if (!forceRefresh && cached) {
+        setFeed(cached);
+        setLoading(false);
+      } else if (!cached) {
+        setLoading(true);
       }
-      setError(err instanceof Error ? err.message : 'Unable to fetch official news right now.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+      if (forceRefresh) setRefreshing(true);
+      setError(null);
+
+      try {
+        const fresh = await maimaiApi.getNews(targetRegion, forceRefresh, bridgeOverride);
+        setFeed(fresh);
+        writeCachedNews(targetRegion, fresh);
+      } catch (err) {
+        if (!cached) {
+          setFeed(null);
+        }
+        setError(err instanceof Error ? err.message : 'Unable to fetch official news right now.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
+    setSourceFilter('all');
     void loadFeed(region, false);
   }, [region, loadFeed]);
+
+  const sourceCounts = useMemo(() => {
+    const items = feed?.items || [];
+    let facebook = 0;
+    let maintenance = 0;
+    let notice = 0;
+    for (const item of items) {
+      if (item.sourceKind === 'maintenance' || item.isMaintenance) maintenance += 1;
+      if (item.sourceKind === 'facebook') facebook += 1;
+      if (item.sourceKind === 'notice' || !item.sourceKind) notice += 1;
+    }
+    return { all: items.length, facebook, maintenance, notice };
+  }, [feed]);
+
+  const activeMaintenanceItems = useMemo(() => {
+    const items = feed?.items || [];
+    const cutoff = Date.now() - 7 * 24 * 60 * 60_000;
+    return items.filter((item) => {
+      if (!item.isMaintenance && item.sourceKind !== 'maintenance') return false;
+      const ts = Date.parse(item.publishedAt);
+      return !Number.isFinite(ts) || ts >= cutoff;
+    });
+  }, [feed]);
 
   const filteredItems = useMemo(() => {
     const items = feed?.items || [];
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
+    return items.filter((item) => {
+      if (region === 'intl' && sourceFilter !== 'all') {
+        if (sourceFilter === 'maintenance' && !(item.isMaintenance || item.sourceKind === 'maintenance')) {
+          return false;
+        }
+        if (sourceFilter === 'facebook' && item.sourceKind !== 'facebook') {
+          return false;
+        }
+        if (sourceFilter === 'notice' && item.sourceKind && item.sourceKind !== 'notice') {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
         item.title.toLowerCase().includes(q) ||
         item.dateLabel.toLowerCase().includes(q) ||
         (item.category || '').toLowerCase().includes(q) ||
         (item.summary || '').toLowerCase().includes(q)
-    );
-  }, [feed, query]);
+      );
+    });
+  }, [feed, query, region, sourceFilter]);
 
-  const NEWS_HOSTS = ['maimai.sega.com', 'info-maimai.sega.jp', 'maimai.sega.jp'] as const;
+  const NEWS_HOSTS = [
+    'maimai.sega.com',
+    'maimaidx-eng.com',
+    'info-maimai.sega.jp',
+    'maimai.sega.jp',
+  ] as const;
+  const ARTICLE_HOSTS = [
+    ...NEWS_HOSTS,
+    'www.facebook.com',
+    'facebook.com',
+    'm.facebook.com',
+    'fb.com',
+    'x.com',
+  ] as const;
   const SOCIAL_HOSTS = ['www.facebook.com', 'x.com'] as const;
+
+  const handleSaveBridgeUrl = () => {
+    const cleaned = draftBridgeUrl.trim();
+    if (cleaned && !isSafeCustomBridgeUrl(cleaned)) {
+      setBridgeError('Enter a valid public HTTPS RSS, Atom, or JSON feed URL.');
+      return;
+    }
+    setBridgeError(null);
+    if (cleaned) {
+      localStorage.setItem(INTL_FB_BRIDGE_STORAGE_KEY, cleaned);
+    } else {
+      localStorage.removeItem(INTL_FB_BRIDGE_STORAGE_KEY);
+    }
+    setSavedBridgeUrl(cleaned);
+    setBridgeDialogOpen(false);
+    void loadFeed('intl', true, cleaned);
+  };
 
   const socialHref = toSafeExternalHttpUrl(
     feed?.socialUrl || (region === 'jp' ? 'https://x.com/maimai_official' : 'https://www.facebook.com/maimaiDX'),
@@ -192,6 +275,20 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
               >
                 {refreshing ? 'Refreshing...' : 'Refresh'}
               </Button>
+              {region === 'intl' && (
+                <Button
+                  variant={savedBridgeUrl ? 'contained' : 'outlined'}
+                  size="small"
+                  startIcon={<RssFeedRoundedIcon />}
+                  onClick={() => {
+                    setDraftBridgeUrl(savedBridgeUrl);
+                    setBridgeError(null);
+                    setBridgeDialogOpen(true);
+                  }}
+                >
+                  {savedBridgeUrl ? 'Custom FB Feed' : 'FB Feed'}
+                </Button>
+              )}
             </Stack>
           </Stack>
 
@@ -206,7 +303,11 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
               size="small"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={region === 'jp' ? 'Filter announcements by keyword or date...' : 'Filter notices by date...'}
+              placeholder={
+                region === 'jp'
+                  ? 'Filter announcements by keyword or date...'
+                  : 'Filter Facebook posts, maintenance, or notices...'
+              }
               sx={{ minWidth: { sm: 280 }, maxWidth: { sm: 400 }, flexGrow: 1 }}
               slotProps={{
                 input: {
@@ -253,8 +354,80 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
               )}
             </Stack>
           </Stack>
+
+          {region === 'intl' && (
+            <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mt: 1.8 }}>
+              {(
+                [
+                  { id: 'all', label: `All (${sourceCounts.all})` },
+                  { id: 'facebook', label: `Facebook (${sourceCounts.facebook})` },
+                  { id: 'maintenance', label: `Maintenance (${sourceCounts.maintenance})` },
+                  { id: 'notice', label: `Notice POP (${sourceCounts.notice})` },
+                ] as Array<{ id: IntlSourceFilter; label: string }>
+              ).map((chip) => {
+                const active = sourceFilter === chip.id;
+                return (
+                  <Chip
+                    key={chip.id}
+                    size="small"
+                    label={chip.label}
+                    onClick={() => setSourceFilter(chip.id)}
+                    sx={{
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor: active
+                        ? chip.id === 'facebook'
+                          ? '#1877F2'
+                          : chip.id === 'maintenance'
+                            ? '#D97706'
+                            : theme.palette.primary.main
+                        : theme.m3.surfaceContainerLowest,
+                      color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                );
+              })}
+              {feed && !feed.facebookBridgeActive && (
+                <Typography variant="caption" color="text.secondary" sx={{ ml: { sm: 'auto' } }}>
+                  Facebook bridge has no synced posts yet. Tap FB Feed to configure a custom RSS/JSON URL.
+                </Typography>
+              )}
+            </Stack>
+          )}
         </CardContent>
       </Card>
+
+      {activeMaintenanceItems.length > 0 && (
+        <Alert
+          severity="warning"
+          icon={<WarningAmberRoundedIcon />}
+          sx={{
+            borderRadius: 4,
+            border: '1px solid #d9770666',
+            cursor: 'pointer',
+          }}
+          onClick={() => setSelected(activeMaintenanceItems[0])}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelected(activeMaintenanceItems[0]);
+              }}
+            >
+              Read
+            </Button>
+          }
+        >
+          <Typography variant="subtitle2" fontWeight={800}>
+            Maintenance Alert ({activeMaintenanceItems[0].dateLabel})
+          </Typography>
+          <Typography variant="body2">
+            {activeMaintenanceItems[0].title}
+          </Typography>
+        </Alert>
+      )}
 
       {error && (
         <Alert
@@ -363,8 +536,18 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
                         sx={{
                           fontWeight: 700,
                           fontSize: '0.72rem',
-                          bgcolor: theme.m3.secondaryContainer,
-                          color: theme.m3.onSecondaryContainer,
+                          bgcolor:
+                            item.sourceKind === 'maintenance' || item.isMaintenance
+                              ? '#D97706'
+                              : item.sourceKind === 'facebook'
+                                ? '#1877F2'
+                                : theme.m3.secondaryContainer,
+                          color:
+                            item.sourceKind === 'maintenance' ||
+                            item.isMaintenance ||
+                            item.sourceKind === 'facebook'
+                              ? '#fff'
+                              : theme.m3.onSecondaryContainer,
                         }}
                       />
                     )}
@@ -488,16 +671,20 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
                   Open PDF Poster
                 </Button>
               )}
-              {toSafeExternalHttpUrl(selected.articleUrl, NEWS_HOSTS) && (
+              {toSafeExternalHttpUrl(selected.articleUrl, ARTICLE_HOSTS) && (
                 <Button
                   component="a"
-                  href={toSafeExternalHttpUrl(selected.articleUrl, NEWS_HOSTS)}
+                  href={toSafeExternalHttpUrl(selected.articleUrl, ARTICLE_HOSTS)}
                   target="_blank"
                   rel="noopener noreferrer"
                   variant="outlined"
                   endIcon={<OpenInNewRoundedIcon />}
                 >
-                  {selected.region === 'jp' ? 'Open Official Article' : 'Open Official Notices'}
+                  {selected.sourceKind === 'facebook' || selected.articleUrl.includes('facebook.com')
+                    ? 'Open Facebook Post'
+                    : selected.region === 'jp'
+                      ? 'Open Official Article'
+                      : 'Open Official Notices'}
                 </Button>
               )}
               {socialHref && (
@@ -515,6 +702,64 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
             </DialogActions>
           </>
         )}
+      </Dialog>
+
+      {/* International Facebook Bridge Feed Settings */}
+      <Dialog
+        open={bridgeDialogOpen}
+        onClose={() => setBridgeDialogOpen(false)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle sx={{ fontWeight: 800 }}>International Facebook Feed Bridge</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+              International News automatically merges official Notice POPs (<code>maimai.sega.com</code>),
+              live NET portal maintenance notices (<code>maimaidx-eng.com</code>), and synced Facebook
+              posts from the Maiterial Net repository feed.
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+              To use your own Facebook-to-RSS or JSON bridge (such as RSS.app or FetchRSS for{' '}
+              <code>facebook.com/maimaiDX</code>), paste its HTTPS URL below. Leave blank to use the
+              built-in repository feed.
+            </Typography>
+            <TextField
+              fullWidth
+              size="small"
+              label="Custom HTTPS RSS / Atom / JSON Feed URL (optional)"
+              placeholder="https://rss.app/feeds/example.xml"
+              value={draftBridgeUrl}
+              onChange={(e) => {
+                setDraftBridgeUrl(e.target.value);
+                setBridgeError(null);
+              }}
+              error={Boolean(bridgeError)}
+              helperText={bridgeError || 'Supports RSS 2.0, Atom, JSON Feed 1.1, and Maiterial Net JSON.'}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.5 }}>
+          {savedBridgeUrl && (
+            <Button
+              color="inherit"
+              onClick={() => {
+                localStorage.removeItem(INTL_FB_BRIDGE_STORAGE_KEY);
+                setSavedBridgeUrl('');
+                setDraftBridgeUrl('');
+                setBridgeError(null);
+                setBridgeDialogOpen(false);
+                void loadFeed('intl', true, '');
+              }}
+            >
+              Use Default Feed
+            </Button>
+          )}
+          <Button onClick={() => setBridgeDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveBridgeUrl}>
+            Save &amp; Refresh
+          </Button>
+        </DialogActions>
       </Dialog>
     </Stack>
   );

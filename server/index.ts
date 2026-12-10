@@ -1120,13 +1120,14 @@ app.get('/api/events/chiho-wiki', rateLimit('wiki', 60, 60_000), async (req, res
   }
 });
 
-// Official news feed (INTL maimai.sega.com Notices POP / JP info-maimai.sega.jp RSS)
+// Official news feed (INTL Notices POP + Facebook Bridge + Portal Maintenance / JP RSS)
 app.get('/api/news', rateLimit('news', 60, 60_000), async (req, res) => {
   resolveSession(req, res);
   const region = safeString(req.query.region, 'intl', 16).trim();
   const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  const bridgeUrl = safeString(req.query.bridgeUrl, '', 512).trim() || undefined;
   try {
-    const data = await fetchOfficialNews(region, forceRefresh);
+    const data = await fetchOfficialNews(region, forceRefresh, bridgeUrl);
     res.json(data);
   } catch {
     res.status(502).json({

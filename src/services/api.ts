@@ -490,10 +490,20 @@ export const maimaiApi = {
 
   getRoutes: () => fetchJson<{ routes: MaimaiRouteInfo[] }>('/api/routes'),
 
-  getNews: (region: NewsRegion, refresh = false) =>
-    fetchJson<NewsFeedResponse>(
-      `/api/news?region=${encodeURIComponent(region)}${refresh ? '&refresh=1' : ''}`
-    ),
+  getNews: (region: NewsRegion, refresh = false, customBridgeUrl?: string) => {
+    const bridge =
+      region === 'intl'
+        ? (customBridgeUrl ??
+            (typeof window !== 'undefined'
+              ? localStorage.getItem('mdxm_intl_fb_bridge_url') || ''
+              : ''))
+            .trim()
+        : '';
+    const qs = new URLSearchParams({ region });
+    if (refresh) qs.set('refresh', '1');
+    if (bridge) qs.set('bridgeUrl', bridge);
+    return fetchJson<NewsFeedResponse>(`/api/news?${qs.toString()}`);
+  },
 
   inspectProxyPage: (path: string) =>
     fetchJson<LiveProxyPageResult>(`/api/proxy/page?path=${encodeURIComponent(path)}`),
