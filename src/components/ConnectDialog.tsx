@@ -190,16 +190,6 @@ export function ConnectDialog({
           >
             Connect to Maiterial Net
           </Typography>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            display="block"
-            sx={{ mt: 0.4, lineHeight: 1.4 }}
-          >
-            {onDeviceAndroid
-              ? 'With stay-signed-in enabled, only revocable session cookies are encrypted in Android Keystore — your raw password is never saved to disk.'
-              : 'Credentials stay in memory only — never written to disk, with automatic clal session renewal.'}
-          </Typography>
         </Box>
         <IconButton
           size="small"
