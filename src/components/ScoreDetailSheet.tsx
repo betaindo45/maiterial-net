@@ -18,6 +18,7 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
   useTheme,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
@@ -84,6 +85,8 @@ const NOTE_TYPE_COLORS = [
 
 export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailSheetProps) {
   const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const lossDecimals = isMobile ? 2 : 4;
   const [simTarget, setSimTarget] = useState<number>(100.5);
   const [simAp, setSimAp] = useState<boolean>(false);
   const [toleranceTarget, setToleranceTarget] = useState<number>(100.5);
@@ -425,11 +428,11 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                 <TableBody>
                   {record.judgements.map((row) => {
                     const rowLoss = lossBreakdown?.rows[row.type];
-                    const perfLoss = formatLossCell(rowLoss?.perfect, 4);
-                    const greatLoss = formatLossCell(rowLoss?.great, 4);
-                    const goodLoss = formatLossCell(rowLoss?.good, 4);
-                    const missLoss = formatLossCell(rowLoss?.miss, 4);
-                    const rowTotalText = formatLossCell(rowLoss?.rowTotal, 4);
+                    const perfLoss = formatLossCell(rowLoss?.perfect, lossDecimals);
+                    const greatLoss = formatLossCell(rowLoss?.great, lossDecimals);
+                    const goodLoss = formatLossCell(rowLoss?.good, lossDecimals);
+                    const missLoss = formatLossCell(rowLoss?.miss, lossDecimals);
+                    const rowTotalText = formatLossCell(rowLoss?.rowTotal, lossDecimals);
                     const perfSplit = rowLoss?.perfectSplit;
                     const greatSplit = rowLoss?.greatSplit;
                     return (
