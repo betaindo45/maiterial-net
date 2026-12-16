@@ -386,7 +386,12 @@ const SongMobileListRow = memo(function SongMobileListRow({
                 e.stopPropagation();
                 onTogglePin(song);
               }}
-              sx={{ p: 0.35, color: pinned ? 'warning.main' : 'text.disabled' }}
+              sx={{
+                minWidth: 32,
+                minHeight: 32,
+                p: 0.75,
+                color: pinned ? 'warning.main' : 'text.disabled',
+              }}
             >
               {pinned ? (
                 <BookmarkRoundedIcon sx={{ fontSize: 18 }} />
@@ -858,7 +863,14 @@ export function SongsPage({
                 target="_blank"
                 rel="noopener noreferrer"
                 underline="hover"
-                sx={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 0.3 }}
+                sx={{
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.3,
+                  minHeight: 24,
+                  py: 0.3,
+                }}
               >
                 Zetaraku Arcade Songs Database
                 <OpenInNewRoundedIcon sx={{ fontSize: 12 }} />

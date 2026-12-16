@@ -151,7 +151,14 @@ export function EventsPage({ events, activeTab, onChangeTab }: EventsPageProps) 
                 target="_blank"
                 rel="noopener noreferrer"
                 underline="hover"
-                sx={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 0.3 }}
+                sx={{
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.3,
+                  minHeight: 24,
+                  py: 0.3,
+                }}
               >
                 Gamerch Wiki
                 <OpenInNewRoundedIcon sx={{ fontSize: 12 }} />

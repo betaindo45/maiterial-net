@@ -458,7 +458,9 @@ export function RatingPage({
                                     grindQueue.toggle(rec.song);
                                   }}
                                   sx={{
-                                    p: 0.3,
+                                    minWidth: 32,
+                                    minHeight: 32,
+                                    p: 0.75,
                                     color: grindQueue.isPinned(rec.song)
                                       ? 'warning.main'
                                       : 'text.disabled',
