@@ -8,6 +8,7 @@ import {
   CircularProgress,
   Collapse,
   FormControl,
+  FormControlLabel,
   Grid2 as Grid,
   IconButton,
   InputLabel,
@@ -16,6 +17,7 @@ import {
   MenuItem,
   Select,
   Stack,
+  Switch,
   Tab,
   Table,
   TableBody,
@@ -47,7 +49,6 @@ import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import StickyNote2RoundedIcon from '@mui/icons-material/StickyNote2Rounded';
-import LibraryMusicOutlinedIcon from '@mui/icons-material/LibraryMusicOutlined';
 import type { Difficulty, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -888,6 +889,38 @@ export function SongsPage({
                   variant="outlined"
                 />
               )}
+              <FormControlLabel
+                sx={{
+                  m: 0,
+                  px: 1.1,
+                  py: 0.25,
+                  minHeight: 36,
+                  borderRadius: 999,
+                  bgcolor: theme.m3.surfaceContainerLow,
+                  border: `1px solid ${showUnplayed ? theme.palette.primary.main : theme.m3.outlineVariant}`,
+                }}
+                control={
+                  <Switch
+                    size="small"
+                    checked={showUnplayed}
+                    onChange={(_, checked) => {
+                      setShowUnplayed(checked);
+                      if (!checked && medalFilter === 'unplayed') setMedalFilter('all');
+                    }}
+                    inputProps={{ 'aria-label': 'Include unplayed catalog charts' }}
+                  />
+                }
+                label={
+                  <Stack direction="row" spacing={0.6} alignItems="center">
+                    <Typography variant="caption" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>
+                      {showUnplayed && !loadingUnplayed
+                        ? `Include Unplayed (+${unplayedCharts.length.toLocaleString()})`
+                        : `Include Unplayed (${catalogRegion.toUpperCase()})`}
+                    </Typography>
+                    {loadingUnplayed && <CircularProgress size={12} />}
+                  </Stack>
+                }
+              />
               <Button
                 variant="outlined"
                 size="small"
@@ -1025,37 +1058,6 @@ export function SongsPage({
                 color: pinnedOnly ? '#fff' : theme.m3.onSurfaceVariant,
                 '&:hover': {
                   bgcolor: pinnedOnly ? '#B45309' : theme.m3.surfaceContainerHighest,
-                },
-              }}
-            />
-            <Chip
-              icon={
-                loadingUnplayed ? (
-                  <CircularProgress size={14} sx={{ color: showUnplayed ? '#fff' : 'inherit' }} />
-                ) : (
-                  <LibraryMusicOutlinedIcon
-                    sx={{ fontSize: 16, color: showUnplayed ? '#fff !important' : undefined }}
-                  />
-                )
-              }
-              label={
-                showUnplayed && !loadingUnplayed
-                  ? `Show Unplayed (${unplayedCharts.length.toLocaleString()})`
-                  : `Show Unplayed (${catalogRegion.toUpperCase()})`
-              }
-              onClick={() => {
-                setShowUnplayed((v) => {
-                  if (v && medalFilter === 'unplayed') setMedalFilter('all');
-                  return !v;
-                });
-              }}
-              sx={{
-                borderRadius: 999,
-                fontWeight: 700,
-                bgcolor: showUnplayed ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
-                color: showUnplayed ? '#fff' : theme.m3.onSurfaceVariant,
-                '&:hover': {
-                  bgcolor: showUnplayed ? theme.palette.primary.dark : theme.m3.surfaceContainerHighest,
                 },
               }}
             />

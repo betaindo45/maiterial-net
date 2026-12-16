@@ -71,6 +71,10 @@ import {
   type PlayerProgressData,
 } from './utils/progressHistory';
 import {
+  detectMaintenanceCause,
+  type ActiveMaintenanceInfo,
+} from './utils/maintenanceDetector';
+import {
   CIRCLE_SUBTAB_PATH,
   EVENTS_SUBTAB_PATH,
   parseMaimaiPathname,
@@ -247,11 +251,51 @@ export function App() {
     savedAt: string;
     reason?: string;
   } | null>(null);
+  const [maintenanceBanner, setMaintenanceBanner] = useState<ActiveMaintenanceInfo | null>(null);
   const [progressHistory, setProgressHistory] = useState<PlayerProgressData>({
     playerName: 'PLAYER',
     snapshots: [],
     gains: [],
   });
+
+  const checkLiveMaintenance = useCallback(async (region: 'intl' | 'jp') => {
+    try {
+      const newsRes = await maimaiApi.getNews(region);
+      return detectMaintenanceCause(newsRes?.items || [], new Date());
+    } catch {
+      return detectMaintenanceCause([], new Date());
+    }
+  }, []);
+
+  const restoreCachedLiveSnapshot = useCallback(async (reason: string): Promise<boolean> => {
+    const cached = await loadLiveSnapshot();
+    if (!cached?.profile || !cached?.rating) return false;
+    setProfile(cached.profile);
+    setRating(cached.rating);
+    if (cached.records) {
+      setRecords(cached.records);
+      loadedSectionsRef.current.add('records');
+    }
+    if (cached.songs) {
+      setSongs(cached.songs);
+      loadedSectionsRef.current.add('songs');
+    }
+    if (cached.friends) {
+      setFriends(cached.friends);
+      loadedSectionsRef.current.add('friends');
+    }
+    if (cached.events) {
+      setEvents(cached.events);
+      loadedSectionsRef.current.add('events');
+    }
+    loadedSectionsRef.current.add('rating');
+    setProgressHistory(loadProgressHistory(cached.profile.name));
+    setOfflineBanner({
+      savedAt: cached.savedAt,
+      reason,
+    });
+    return true;
+  }, []);
 
   const handleCheckForUpdates = useCallback(async () => {
     setCheckingUpdate(true);
@@ -499,6 +543,9 @@ export function App() {
 
       loadedSectionsRef.current.clear();
       authCancelledRef.current = false;
+      let activeRegionForSync: 'intl' | 'jp' =
+        serverState?.activeServerId === 'jp' ? 'jp' : 'intl';
+      let wasOrIsLive = isLive || profile?.source === 'live';
 
       try {
         const [auth, srvState] = await Promise.all([
@@ -507,11 +554,19 @@ export function App() {
         ]);
         const liveNow = auth.authenticated && auth.mode === 'live';
         const wasLive = isLive || profile?.source === 'live';
+        wasOrIsLive = wasLive || liveNow;
+        activeRegionForSync = srvState.activeServerId === 'jp' ? 'jp' : 'intl';
         setServerState(srvState);
 
         // If the user was live and refreshed after getting kicked out (session already cleared server-side),
-        // show the login dialog instead of silently switching into Demo Mode.
+        // check for active SEGA NET maintenance before showing the re-login dialog.
         if (isManualRefresh && wasLive && !liveNow) {
+          const maint = await checkLiveMaintenance(activeRegionForSync);
+          if (maint) {
+            setMaintenanceBanner(maint);
+            await restoreCachedLiveSnapshot(maint.title);
+            return;
+          }
           triggerSessionExpiredPrompt();
           return;
         }
@@ -535,9 +590,16 @@ export function App() {
           setAuthProgress(null);
           if (authCancelledRef.current || (err instanceof Error && err.message === 'SESSION_REVOKED')) {
             setIsLive(false);
+            setMaintenanceBanner(null);
             return;
           }
           if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+            const maint = await checkLiveMaintenance(activeRegionForSync);
+            if (maint) {
+              setMaintenanceBanner(maint);
+              await restoreCachedLiveSnapshot(maint.title);
+              return;
+            }
             triggerSessionExpiredPrompt();
             return;
           } else {
@@ -549,6 +611,7 @@ export function App() {
           throw new Error('BACKEND_NOT_CONFIGURED');
         }
         setOfflineBanner(null);
+        setMaintenanceBanner(null);
         setProfile(profileRes);
 
         // On Overview, load only Rating + Recent (paced); for any other initial tab, load just that tab!
@@ -566,6 +629,12 @@ export function App() {
             recordsSettled.reason instanceof Error &&
             recordsSettled.reason.message === 'SESSION_EXPIRED');
         if (subExpired) {
+          const maint = await checkLiveMaintenance(activeRegionForSync);
+          if (maint) {
+            setMaintenanceBanner(maint);
+            await restoreCachedLiveSnapshot(maint.title);
+            return;
+          }
           triggerSessionExpiredPrompt();
           return;
         }
@@ -632,34 +701,14 @@ export function App() {
           setProfile(null);
           setRating(null);
         } else {
+          const maint = wasOrIsLive ? await checkLiveMaintenance(activeRegionForSync) : null;
+          setMaintenanceBanner(maint);
+
           // Automatically fall back to last synced Live snapshot if available (offline / SEGA maintenance)
-          const cached = await loadLiveSnapshot();
-          if (cached?.profile && cached?.rating) {
-            setProfile(cached.profile);
-            setRating(cached.rating);
-            if (cached.records) {
-              setRecords(cached.records);
-              loadedSectionsRef.current.add('records');
-            }
-            if (cached.songs) {
-              setSongs(cached.songs);
-              loadedSectionsRef.current.add('songs');
-            }
-            if (cached.friends) {
-              setFriends(cached.friends);
-              loadedSectionsRef.current.add('friends');
-            }
-            if (cached.events) {
-              setEvents(cached.events);
-              loadedSectionsRef.current.add('events');
-            }
-            loadedSectionsRef.current.add('rating');
-            setProgressHistory(loadProgressHistory(cached.profile.name));
-            setOfflineBanner({
-              savedAt: cached.savedAt,
-              reason: msg || 'No network connection or upstream maintenance',
-            });
-          } else {
+          const restored = await restoreCachedLiveSnapshot(
+            maint?.title || msg || 'No network connection or upstream maintenance'
+          );
+          if (!restored && !maint) {
             setToast({
               message: msg ? `Unable to sync: ${msg}` : 'Unable to sync with local backend.',
               severity: 'warning',
@@ -672,7 +721,16 @@ export function App() {
         setRefreshing(false);
       }
     },
-    [section, loadSectionData, isLive, profile?.source, triggerSessionExpiredPrompt]
+    [
+      section,
+      loadSectionData,
+      isLive,
+      profile?.source,
+      serverState?.activeServerId,
+      triggerSessionExpiredPrompt,
+      checkLiveMaintenance,
+      restoreCachedLiveSnapshot,
+    ]
   );
 
   useEffect(() => {
@@ -1085,7 +1143,39 @@ export function App() {
               },
             }}
           >
-            {offlineBanner && (
+            {maintenanceBanner && (
+              <Alert
+                severity="warning"
+                sx={{ mb: 2.5, borderRadius: 4 }}
+                action={
+                  <Stack direction="row" spacing={0.5} alignItems="center">
+                    {maintenanceBanner.kind !== 'daily' && (
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onClick={() => handleChangeSection('news')}
+                      >
+                        View News
+                      </Button>
+                    )}
+                    <Button
+                      color="inherit"
+                      size="small"
+                      disabled={refreshing}
+                      onClick={() => loadCoreData(true)}
+                    >
+                      {refreshing ? 'Retrying…' : 'Retry Sync'}
+                    </Button>
+                  </Stack>
+                }
+              >
+                <strong>{maintenanceBanner.title}</strong> • {maintenanceBanner.detail}
+                {offlineBanner
+                  ? ` Showing your last synced Live data (saved ${formatRelativeSyncTime(offlineBanner.savedAt)}).`
+                  : ' Live sync is temporarily unavailable.'}
+              </Alert>
+            )}
+            {!maintenanceBanner && offlineBanner && (
               <Alert
                 severity="info"
                 sx={{ mb: 2.5, borderRadius: 4 }}

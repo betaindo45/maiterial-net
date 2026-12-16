@@ -367,11 +367,11 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                 <TableBody>
                   {record.judgements.map((row) => {
                     const rowLoss = lossBreakdown?.rows[row.type];
-                    const perfLoss = formatLossCell(rowLoss?.perfect, true);
-                    const greatLoss = formatLossCell(rowLoss?.great, true);
-                    const goodLoss = formatLossCell(rowLoss?.good, true);
-                    const missLoss = formatLossCell(rowLoss?.miss, true);
-                    const rowTotalCompact = formatLossCell(rowLoss?.rowTotal, true);
+                    const perfLoss = formatLossCell(rowLoss?.perfect, 4);
+                    const greatLoss = formatLossCell(rowLoss?.great, 4);
+                    const goodLoss = formatLossCell(rowLoss?.good, 4);
+                    const missLoss = formatLossCell(rowLoss?.miss, 4);
+                    const rowTotalText = formatLossCell(rowLoss?.rowTotal, 4);
                     return (
                       <TableRow key={row.type}>
                         <TableCell sx={{ px: 0.5, fontWeight: 600, fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
@@ -384,7 +384,6 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                           align="right"
                           className="mono-num"
                           sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
-                          title={formatLossCell(rowLoss?.perfect, false) || undefined}
                         >
                           {row.perfect}
                           {perfLoss && (
@@ -402,7 +401,6 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                           align="right"
                           className="mono-num"
                           sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
-                          title={formatLossCell(rowLoss?.great, false) || undefined}
                         >
                           {row.great}
                           {greatLoss && (
@@ -420,7 +418,6 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                           align="right"
                           className="mono-num"
                           sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
-                          title={formatLossCell(rowLoss?.good, false) || undefined}
                         >
                           {row.good}
                           {goodLoss && (
@@ -438,7 +435,6 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                           align="right"
                           className="mono-num"
                           sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
-                          title={formatLossCell(rowLoss?.miss, false) || undefined}
                         >
                           {row.miss}
                           {missLoss && (
@@ -458,15 +454,14 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                             className="mono-num"
                             sx={{
                               px: 0.45,
-                              fontSize: '0.72rem',
+                              fontSize: '0.7rem',
                               fontWeight: 700,
-                              color: rowTotalCompact ? 'error.main' : 'text.disabled',
+                              color: rowTotalText ? 'error.main' : 'text.disabled',
                               whiteSpace: 'nowrap',
                               verticalAlign: 'top',
                             }}
-                            title={formatLossCell(rowLoss?.rowTotal, false) || '0.0000%'}
                           >
-                            {rowTotalCompact || '0%'}
+                            {rowTotalText || '0%'}
                           </TableCell>
                         )}
                       </TableRow>

@@ -273,6 +273,22 @@ export function buildDemoRecords(): PlayRecord[] {
       song.fc === 'AP' || song.fc === 'AP+' ? 0 : Math.min(tapTotal - missCount, (idx % 9) + 2);
     const tapCrit = Math.max(0, Math.round((tapTotal - greatCount - missCount) * 0.88));
     const tapPerf = Math.max(0, tapTotal - tapCrit - greatCount - missCount);
+    const breakCrit = Math.round(breakTotal * 0.86);
+    const breakPerf = Math.max(0, breakTotal - breakCrit);
+
+    // Derive exact DX achievement from the demo judgements (assume half 2550 / half 2500 on Break PERF)
+    const demoBaseTotal =
+      500 * (tapTotal + touchTotal) + 1000 * holdTotal + 1500 * slideTotal + 2500 * breakTotal;
+    const demoNonBreakLoss =
+      demoBaseTotal > 0 ? ((greatCount * 100 + missCount * 500) / demoBaseTotal) * 100 : 0;
+    const break2550Count = Math.ceil(breakPerf / 2);
+    const break2500Count = breakPerf - break2550Count;
+    const demoBreakLoss =
+      breakTotal > 0 ? (break2550Count * 0.25 + break2500Count * 0.5) / breakTotal : 0;
+    const demoAchievement =
+      demoBaseTotal > 0
+        ? Number(((breakTotal > 0 ? 101 : 100) - demoNonBreakLoss - demoBreakLoss).toFixed(4))
+        : song.achievement;
 
     const baseRecord: PlayRecord = {
       id: `demo-rec-${idx}`,
@@ -285,15 +301,15 @@ export function buildDemoRecords(): PlayRecord[] {
       chartType: song.chartType,
       level: song.level,
       levelValue: song.levelValue,
-      achievement: song.achievement,
+      achievement: demoAchievement,
       isNewRecord: idx % 3 === 0,
-      rank: song.rank,
+      rank: rankFrom(demoAchievement),
       fc: song.fc,
       fs: song.fs,
       dxScore: song.dxScore,
       dxScoreMax: song.dxScoreMax,
       dxStars: song.dxStars,
-      rating: song.rating,
+      rating: calcRating(song.levelValue, demoAchievement, song.fc),
       ratingDelta: idx === 0 ? 6 : idx === 3 ? 4 : idx === 6 ? 2 : 0,
       maxCombo: `${totalNotes - missCount} / ${totalNotes}`,
       maxSync: song.fs ? `${Math.round(totalNotes * 0.98)} / ${totalNotes}` : undefined,
@@ -329,8 +345,8 @@ export function buildDemoRecords(): PlayRecord[] {
         },
         {
           type: 'Break',
-          critical: Math.round(breakTotal * 0.86),
-          perfect: breakTotal - Math.round(breakTotal * 0.86),
+          critical: breakCrit,
+          perfect: breakPerf,
           great: 0,
           good: 0,
           miss: 0,

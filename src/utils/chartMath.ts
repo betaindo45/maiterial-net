@@ -23,6 +23,7 @@ export interface JudgementRowLoss {
 export interface PlayLossBreakdown {
   maxAchievement: number;
   totalLost: number;
+  breakSolved: boolean;
   rows: Partial<Record<NoteJudgementRow['type'], JudgementRowLoss>>;
 }
 
@@ -67,14 +68,124 @@ function rangeCell(minVal: number, maxVal: number): LossCell | null {
   const lo = Math.max(0, minVal);
   const hi = Math.max(lo, maxVal);
   if (hi <= 1e-7) return null;
-  const exact = hi - lo < 0.0004;
+  const exact = hi - lo < 0.00005;
   return { min: lo, max: exact ? lo : hi, exact };
 }
 
 /**
+ * Solve discrete integer Break splits (2550/2500 for Perfect, 2000/1500/1250 for Great)
+ * whose combined loss matches `targetResidual` within maimai DX's 0.0001% rounding tolerance.
+ * Mirrors mai-tools backtracing, bounded for fast worst-case runtime on break-heavy charts.
+ */
+function solveDiscreteBreakSplits(
+  perfCnt: number,
+  greatCnt: number,
+  targetResidual: number,
+  basePctPer500: number,
+  bBonus: number
+): {
+  solved: boolean;
+  perfMin: number;
+  perfMax: number;
+  greatMin: number;
+  greatMax: number;
+} {
+  // Base losses for Break Great tiers: 2000 (-500), 1500 (-1000), 1250 (-1250)
+  const g2000 = basePctPer500 + 0.6 * bBonus;
+  const g1500 = 2 * basePctPer500 + 0.6 * bBonus;
+  const g1250 = 2.5 * basePctPer500 + 0.6 * bBonus;
+  const p2550 = 0.25 * bBonus;
+  const p2500 = 0.5 * bBonus;
+
+  const pAbsMin = perfCnt * p2550;
+  const pAbsMax = perfCnt * p2500;
+  const gAbsMin = greatCnt * g2000;
+  const gAbsMax = greatCnt * g1250;
+
+  // Quick physical-bounds rejection (protects against mismatched / 2P UTAGE scores)
+  if (
+    targetResidual < pAbsMin + gAbsMin - 0.0005 ||
+    targetResidual > pAbsMax + gAbsMax + 0.0005
+  ) {
+    return {
+      solved: false,
+      perfMin: pAbsMin,
+      perfMax: pAbsMax,
+      greatMin: gAbsMin,
+      greatMax: gAbsMax,
+    };
+  }
+
+  let perfMin = Infinity;
+  let perfMax = -Infinity;
+  let greatMin = Infinity;
+  let greatMax = -Infinity;
+  let matchCount = 0;
+
+  // For any fixed (n2000, n1500, n1250), n2500 is uniquely determined algebraically!
+  // perfLoss = perfCnt * 0.25 * B + n2500 * 0.25 * B
+  // => n2500 = (targetResidual - greatLoss - perfCnt * 0.25 * B) / (0.25 * B)
+  // This makes search O(greatCnt^2) instead of O(perfCnt * greatCnt^2).
+  const stepP = 0.25 * bBonus;
+  const maxGreatIter = 120; // shortcut: caps O(G^2) search on extreme break-great plays, falls back to tightened bounds
+
+  if (greatCnt <= maxGreatIter) {
+    for (let n2000 = greatCnt; n2000 >= 0; n2000--) {
+      const remAfter2000 = greatCnt - n2000;
+      for (let n1500 = remAfter2000; n1500 >= 0; n1500--) {
+        const n1250 = remAfter2000 - n1500;
+        const gLoss = n2000 * g2000 + n1500 * g1500 + n1250 * g1250;
+        const neededP = targetResidual - gLoss;
+        if (neededP < pAbsMin - 0.0002 || neededP > pAbsMax + 0.0002) continue;
+
+        if (perfCnt === 0) {
+          if (Math.abs(neededP) <= 0.00015) {
+            matchCount += 1;
+            perfMin = 0;
+            perfMax = 0;
+            if (gLoss < greatMin) greatMin = gLoss;
+            if (gLoss > greatMax) greatMax = gLoss;
+          }
+          continue;
+        }
+
+        const estN2500 = stepP > 0 ? Math.round((neededP - pAbsMin) / stepP) : 0;
+        for (let n2500 = Math.max(0, estN2500 - 1); n2500 <= Math.min(perfCnt, estN2500 + 1); n2500++) {
+          const pLoss = pAbsMin + n2500 * stepP;
+          if (Math.abs(pLoss + gLoss - targetResidual) <= 0.00015) {
+            matchCount += 1;
+            if (pLoss < perfMin) perfMin = pLoss;
+            if (pLoss > perfMax) perfMax = pLoss;
+            if (gLoss < greatMin) greatMin = gLoss;
+            if (gLoss > greatMax) greatMax = gLoss;
+          }
+        }
+      }
+    }
+  }
+
+  if (matchCount > 0) {
+    return { solved: true, perfMin, perfMax, greatMin, greatMax };
+  }
+
+  // Fallback within valid physical bounds: tighten intervals against targetResidual
+  const tPMin = Math.max(pAbsMin, targetResidual - gAbsMax);
+  const tPMax = Math.min(pAbsMax, targetResidual - gAbsMin);
+  const tGMin = Math.max(gAbsMin, targetResidual - pAbsMax);
+  const tGMax = Math.min(gAbsMax, targetResidual - pAbsMin);
+  return {
+    solved: false,
+    perfMin: tPMin <= tPMax + 1e-4 ? tPMin : pAbsMin,
+    perfMax: tPMin <= tPMax + 1e-4 ? tPMax : pAbsMax,
+    greatMin: tGMin <= tGMax + 1e-4 ? tGMin : gAbsMin,
+    greatMax: tGMin <= tGMax + 1e-4 ? tGMax : gAbsMax,
+  };
+}
+
+/**
  * Compute per-note-type and per-judgement achievement % lost on a maimai DX play.
- * Uses exact DX scoring weights for Tap/Hold/Slide/Touch/Break Good/Break Miss,
- * and derives exact total Break loss from (maxAchievement - achievement - nonBreakLoss).
+ * Uses exact DX scoring weights (Tap=500, Hold=1000, Slide=1500, Touch=500, Break=2500 + 1% bonus pool)
+ * and solves exact discrete Break splits (2550/2500, 2000/1500/1250) matching the play's achievement.
  */
 export function computeJudgementLosses(
   judgements: NoteJudgementRow[] | undefined,
@@ -83,6 +194,8 @@ export function computeJudgementLosses(
   if (!judgements || judgements.length === 0 || !Number.isFinite(achievement)) {
     return null;
   }
+  // 2P Buddy UTAGE charts can exceed 101% (up to 202%) with different scoring
+  if (achievement > 101.0001) return null;
 
   let totalBase = 0;
   let breakCount = 0;
@@ -126,6 +239,7 @@ export function computeJudgementLosses(
     };
   }
 
+  let breakSolved = true;
   const breakRow = judgements.find((r) => r.type === 'Break');
   if (breakRow) {
     if (breakCount <= 0) {
@@ -141,38 +255,39 @@ export function computeJudgementLosses(
       const bBonus = 1.0 / breakCount;
       const goodLoss = (breakRow.good || 0) * (pct(1500) + 0.7 * bBonus);
       const missLoss = (breakRow.miss || 0) * (pct(2500) + 1.0 * bBonus);
-      const breakTotalLost = Math.max(0, totalLost - nonBreakLost);
-      const residual = Math.max(0, breakTotalLost - goodLoss - missLoss);
-
       const perfCnt = breakRow.perfect || 0;
       const greatCnt = breakRow.great || 0;
 
+      const rawBreakTotal = Math.max(0, totalLost - nonBreakLost);
+      const rawResidual = rawBreakTotal - goodLoss - missLoss;
+
       let perfCell: LossCell | null = null;
       let greatCell: LossCell | null = null;
+      let rowTotalCell: LossCell;
 
-      if (perfCnt > 0 && greatCnt === 0) {
-        perfCell = exactCell(residual);
-      } else if (greatCnt > 0 && perfCnt === 0) {
-        greatCell = exactCell(residual);
-      } else if (perfCnt > 0 && greatCnt > 0) {
-        const pMin = perfCnt * 0.25 * bBonus;
-        const pMax = perfCnt * 0.5 * bBonus;
-        const gMin = greatCnt * (pct(500) + 0.6 * bBonus);
-        const gMax = greatCnt * (pct(1250) + 0.6 * bBonus);
+      if (perfCnt === 0 && greatCnt === 0) {
+        const exactBreak = goodLoss + missLoss;
+        rowTotalCell = { min: exactBreak, max: exactBreak, exact: true };
+      } else {
+        const solved = solveDiscreteBreakSplits(
+          perfCnt,
+          greatCnt,
+          rawResidual,
+          pct(500),
+          bBonus
+        );
+        breakSolved = solved.solved;
+        perfCell = perfCnt > 0 ? rangeCell(solved.perfMin, solved.perfMax) : null;
+        greatCell = greatCnt > 0 ? rangeCell(solved.greatMin, solved.greatMax) : null;
 
-        const tightPMin = Math.max(pMin, residual - gMax);
-        const tightPMax = Math.min(pMax, residual - gMin);
-        const tightGMin = Math.max(gMin, residual - pMax);
-        const tightGMax = Math.min(gMax, residual - pMin);
-
-        perfCell =
-          tightPMin <= tightPMax + 1e-4
-            ? rangeCell(tightPMin, tightPMax)
-            : rangeCell(pMin, pMax);
-        greatCell =
-          tightGMin <= tightGMax + 1e-4
-            ? rangeCell(tightGMin, tightGMax)
-            : rangeCell(gMin, gMax);
+        if (solved.solved) {
+          rowTotalCell = { min: rawBreakTotal, max: rawBreakTotal, exact: true };
+        } else {
+          // Score didn't match judgements physically: report true physical Break bounds instead of nonsense
+          const lo = goodLoss + missLoss + solved.perfMin + solved.greatMin;
+          const hi = goodLoss + missLoss + solved.perfMax + solved.greatMax;
+          rowTotalCell = rangeCell(lo, hi) || { min: 0, max: 0, exact: true };
+        }
       }
 
       rows.Break = {
@@ -181,7 +296,7 @@ export function computeJudgementLosses(
         great: greatCell,
         good: exactCell(goodLoss),
         miss: exactCell(missLoss),
-        rowTotal: { min: breakTotalLost, max: breakTotalLost, exact: true },
+        rowTotal: rowTotalCell,
       };
     }
   }
@@ -189,22 +304,17 @@ export function computeJudgementLosses(
   return {
     maxAchievement,
     totalLost,
+    breakSolved,
     rows,
   };
 }
 
-function fmtNum(val: number, compact: boolean): string {
-  if (!compact) return val.toFixed(4);
-  if (val < 0.01) return val.toFixed(3);
-  return val.toFixed(2);
-}
-
-export function formatLossCell(cell: LossCell | null | undefined, compact = true): string {
+export function formatLossCell(cell: LossCell | null | undefined, decimals = 4): string {
   if (!cell || cell.max < 0.00005) return '';
-  if (cell.exact || Math.abs(cell.max - cell.min) < 0.0005) {
-    return `-${fmtNum(cell.min, compact)}%`;
+  if (cell.exact || Math.abs(cell.max - cell.min) < 0.00005) {
+    return `-${cell.min.toFixed(decimals)}%`;
   }
-  return `-${fmtNum(cell.min, compact)}~${fmtNum(cell.max, compact)}%`;
+  return `-${cell.min.toFixed(decimals)}~${cell.max.toFixed(decimals)}%`;
 }
 
 /**

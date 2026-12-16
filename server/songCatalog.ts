@@ -384,10 +384,37 @@ function findUtageCatalogSong(title: string, utageType?: string): ZetarakuSong |
   return findCatalogSong(stripUtagePrefix(cleaned) || cleaned);
 }
 
+function normalizeDisplayedLevel(raw?: string): string {
+  return (raw || '').replace(/[?\s]/g, '').trim();
+}
+
+function parseFallbackLevelValue(level?: string, fallback = 0): number {
+  const cleaned = normalizeDisplayedLevel(level);
+  const m = cleaned.match(/^(\d{1,2})(\+)?$/);
+  if (!m) return fallback;
+  const base = Number.parseInt(m[1], 10);
+  return m[2] ? base + 0.6 : base;
+}
+
+function sheetMatchesSegaLevel(sheet: ZetarakuSheet, segaLevel?: string): boolean {
+  const cleanedSega = normalizeDisplayedLevel(segaLevel);
+  if (!cleanedSega || !/^\d{1,2}\+?$/.test(cleanedSega)) return true;
+  if (normalizeDisplayedLevel(sheet.level) === cleanedSega) return true;
+  const ilv = sheet.internalLevelValue ?? sheet.levelValue;
+  if (typeof ilv === 'number' && Number.isFinite(ilv) && ilv >= 1) {
+    const base = Math.floor(ilv + 1e-6);
+    const frac = ilv - base;
+    const derived = base >= 7 && base <= 14 && frac >= 0.59 ? `${base}+` : String(base);
+    if (derived === cleanedSega) return true;
+  }
+  return false;
+}
+
 function buildMetadataForChart(
   entry: ZetarakuSong,
   chartType: ChartType,
-  difficulty: Difficulty
+  difficulty: Difficulty,
+  chartTypeInferred = false
 ): {
   meta: SongCatalogMetadata;
   matchedSheet?: ZetarakuSheet;
@@ -399,13 +426,22 @@ function buildMetadataForChart(
 
   const sheets = Array.isArray(entry.sheets) ? entry.sheets.filter((s) => s && typeof s === 'object') : [];
   const playableSheets = sheets.filter((s) => s.type === 'dx' || s.type === 'std');
-  const matchedSheet =
-    chartType === 'UTAGE'
-      ? sheets.find((s) => s.type === 'utage') || sheets[0]
-      : playableSheets.find((s) => s.type === zType && s.difficulty === zDiff) ||
-        playableSheets.find((s) => s.difficulty === zDiff) ||
-        playableSheets[0] ||
-        sheets[0];
+
+  // Strict matching: never fall back to playableSheets[0] (Basic) or another difficulty
+  let matchedSheet: ZetarakuSheet | undefined;
+  if (chartType === 'UTAGE') {
+    matchedSheet = sheets.find((s) => s.type === 'utage');
+  } else {
+    const exactMatch = playableSheets.find((s) => s.type === zType && s.difficulty === zDiff);
+    if (exactMatch) {
+      matchedSheet = exactMatch;
+    } else if (chartTypeInferred) {
+      const diffMatches = playableSheets.filter((s) => s.difficulty === zDiff);
+      if (diffMatches.length === 1) {
+        matchedSheet = diffMatches[0];
+      }
+    }
+  }
 
   const utageTypeFromSheet =
     matchedSheet?.type === 'utage' && typeof matchedSheet.difficulty === 'string'
@@ -491,18 +527,23 @@ export function enrichSongScore(song: SongScore): SongScore {
   const { meta, matchedSheet, genreEn, utageTypeFromSheet } = buildMetadataForChart(
     entry,
     song.chartType,
-    song.difficulty
+    song.difficulty,
+    Boolean(song.chartTypeInferred)
   );
 
-  const useSheetStats = !isUtage || matchedSheet?.type === 'utage';
+  const sheetLevelConsistent = !matchedSheet || isUtage || sheetMatchesSegaLevel(matchedSheet, song.level);
+  const useSheetStats =
+    Boolean(matchedSheet) && (!isUtage || matchedSheet?.type === 'utage') && sheetLevelConsistent;
   const levelValue =
     useSheetStats && (matchedSheet?.internalLevelValue || matchedSheet?.levelValue)
       ? (matchedSheet.internalLevelValue || matchedSheet.levelValue)
-      : song.levelValue;
+      : parseFallbackLevelValue(song.level, song.levelValue);
   const level =
     isUtage
       ? (song.level && song.level !== '?' ? song.level : matchedSheet?.level || song.level)
-      : matchedSheet?.level || song.level;
+      : useSheetStats && matchedSheet?.level
+        ? matchedSheet.level
+        : song.level;
   const dxScoreMax =
     useSheetStats && matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
       ? matchedSheet.noteCounts.total * 3
@@ -550,18 +591,23 @@ export function enrichPlayRecord(record: PlayRecord): PlayRecord {
   const { meta, matchedSheet, utageTypeFromSheet } = buildMetadataForChart(
     entry,
     record.chartType,
-    record.difficulty
+    record.difficulty,
+    Boolean(record.chartTypeInferred)
   );
 
-  const useSheetStats = !isUtage || matchedSheet?.type === 'utage';
+  const sheetLevelConsistent = !matchedSheet || isUtage || sheetMatchesSegaLevel(matchedSheet, record.level);
+  const useSheetStats =
+    Boolean(matchedSheet) && (!isUtage || matchedSheet?.type === 'utage') && sheetLevelConsistent;
   const levelValue =
     useSheetStats && (matchedSheet?.internalLevelValue || matchedSheet?.levelValue)
       ? (matchedSheet.internalLevelValue || matchedSheet.levelValue)
-      : record.levelValue;
+      : parseFallbackLevelValue(record.level, record.levelValue);
   const level =
     isUtage
       ? (record.level && record.level !== '—' ? record.level : matchedSheet?.level || record.level)
-      : matchedSheet?.level || record.level;
+      : useSheetStats && matchedSheet?.level
+        ? matchedSheet.level
+        : record.level;
   const dxScoreMax =
     useSheetStats && matchedSheet?.noteCounts?.total && matchedSheet.noteCounts.total > 0
       ? matchedSheet.noteCounts.total * 3
