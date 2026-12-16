@@ -206,6 +206,29 @@ export interface FriendItem {
   idx?: string;
 }
 
+export interface RivalComparisonEntry {
+  id: string;
+  title: string;
+  genre: string;
+  difficulty: Difficulty;
+  chartType: ChartType;
+  level: string;
+  levelValue: number;
+  myAchievement: number | null;
+  rivalAchievement: number | null;
+  diff: number | null;
+  outcome: 'win' | 'lose' | 'draw' | 'only-me' | 'only-rival';
+  jacketUrl?: string;
+}
+
+export interface FriendVsResponse {
+  source: 'live' | 'demo';
+  friendIdx: string;
+  difficulty: Difficulty;
+  diffIndex: DifficultyIndex;
+  entries: RivalComparisonEntry[];
+}
+
 export interface CollectionItem {
   id: string;
   category: 'Title' | 'Icon' | 'Nameplate' | 'Frame' | 'Partner' | 'Tour Member';

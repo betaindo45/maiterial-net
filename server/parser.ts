@@ -33,6 +33,7 @@ import type {
   PlayRecord,
   RankingEntry,
   RatingBreakdown,
+  RivalComparisonEntry,
   ShopData,
   ShopItem,
   SongScore,
@@ -1040,6 +1041,79 @@ export function parseFriendsPage(html: string): {
 
 export function parseFriends(html: string): FriendItem[] {
   return parseFriendsPage(html).friends;
+}
+
+function parseVsAchievementCell(raw: string): number | null {
+  const cleaned = (raw || '').replace(/,/g, '').trim();
+  if (!cleaned || cleaned === '0' || cleaned.includes('―') || cleaned === '-') return null;
+  const m = cleaned.match(/(\d{1,3}\.\d{1,4})/);
+  if (!m) return null;
+  const val = parseFloat(m[1]);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+/**
+ * Parse SEGA NET Friend VS page (/maimai-mobile/friend/friendGenreVs/battleStart/?scoreType=2&genre=99&diff=<0-4>&idx=<idx>).
+ */
+export function parseFriendVsPage(
+  html: string,
+  diffIndex: DifficultyIndex = 3
+): RivalComparisonEntry[] {
+  if (!html) return [];
+  const $ = cheerio.load(html);
+  const difficulty = DIFF_MAP[diffIndex] || 'Master';
+  const entries: RivalComparisonEntry[] = [];
+  let currentGenre = 'maimai';
+
+  $('.main_wrapper.t_c .m_15, .screw_block, .w_450.m_15.p_3.f_0').each((idx, el) => {
+    const $el = $(el);
+    if ($el.hasClass('screw_block')) {
+      const g = $el.text().trim();
+      if (g) currentGenre = g;
+      return;
+    }
+    const title = $el.find('.music_name_block').first().text().trim();
+    if (!title) return;
+
+    const scoreCells = $el.find('td.w_120.f_b');
+    if (scoreCells.length < 2) return;
+
+    const myAch = parseVsAchievementCell(scoreCells.first().text());
+    const rivalAch = parseVsAchievementCell(scoreCells.last().text());
+    if (myAch === null && rivalAch === null) return;
+
+    const level = $el.find('.music_lv_block').first().text().trim() || '—';
+    const levelValue = parseLevelValue(level);
+    const chartType: ChartType = detectChartTypeFromNode($, $el) || 'DX';
+
+    let outcome: RivalComparisonEntry['outcome'];
+    let diff: number | null = null;
+    if (myAch !== null && rivalAch !== null) {
+      diff = Number((myAch - rivalAch).toFixed(4));
+      if (Math.abs(diff) < 0.00005) outcome = 'draw';
+      else outcome = diff > 0 ? 'win' : 'lose';
+    } else if (myAch !== null) {
+      outcome = 'only-me';
+    } else {
+      outcome = 'only-rival';
+    }
+
+    entries.push({
+      id: `vs-${diffIndex}-${idx}-${title}-${chartType}`,
+      title,
+      genre: currentGenre,
+      difficulty,
+      chartType,
+      level,
+      levelValue,
+      myAchievement: myAch,
+      rivalAchievement: rivalAch,
+      diff,
+      outcome,
+    });
+  });
+
+  return entries;
 }
 
 // FIXED: Matches exact live Collection DOM (.see_through_block.collection_setting_block, .trophyList, img.collection_setting_img, hidden idx+token)

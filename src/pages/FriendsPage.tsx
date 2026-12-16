@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -7,6 +7,9 @@ import {
   Card,
   CardContent,
   Chip,
+  Dialog,
+  DialogContent,
+  DialogTitle,
   FormControl,
   Grid2 as Grid,
   IconButton,
@@ -31,14 +34,26 @@ import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
 import SportsMmaRoundedIcon from '@mui/icons-material/SportsMmaRounded';
-import type { FriendItem, PlayerProfile } from '../types/maimai';
+import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
+import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
+import type {
+  FriendItem,
+  PlayerProfile,
+  RivalComparisonEntry,
+  SongScore,
+} from '../types/maimai';
 import { RatingPlate } from '../components/RatingBadge';
+import { RivalCompareDialog } from '../components/RivalCompareDialog';
 import { getTitleRarityColors } from '../utils/rating';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
+import { generateQrMatrix } from '../utils/qrCode';
+import { compareSongsWithRival, parseRivalJsonText } from '../utils/rivalCompare';
+import { maimaiApi } from '../services/api';
 
 interface FriendsPageProps {
   profile: PlayerProfile;
   friends: FriendItem[];
+  songs?: SongScore[];
 }
 
 type FriendFilter = 'all' | 'favorites' | 'higher' | 'vs';
@@ -51,12 +66,21 @@ function formatFriendCodeDisplay(raw: string): string {
   return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
 }
 
-export function FriendsPage({ profile, friends }: FriendsPageProps) {
+export function FriendsPage({ profile, friends, songs = [] }: FriendsPageProps) {
   const theme = useTheme();
   const [filter, setFilter] = useState<FriendFilter>('all');
   const [sortBy, setSortBy] = useState<FriendSort>('rating');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [query, setQuery] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [vsTarget, setVsTarget] = useState<{
+    mode: 'live-vs' | 'imported';
+    rivalName: string;
+    rivalRating?: number;
+    friendIdx?: string;
+    importedEntries?: RivalComparisonEntry[];
+  } | null>(null);
+  const rivalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleSortChange = (next: FriendSort) => {
     setSortBy(next);
@@ -66,6 +90,42 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
 
   const pureFriendCode = (profile.friendCode || '').replace(/[^0-9]/g, '');
   const hasFriendCode = pureFriendCode.length >= 10;
+  const qrMatrix = useMemo(() => {
+    if (!hasFriendCode || !qrOpen) return null;
+    try {
+      return generateQrMatrix(pureFriendCode);
+    } catch {
+      return null;
+    }
+  }, [hasFriendCode, pureFriendCode, qrOpen]);
+
+  const handleImportRivalFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseRivalJsonText(text, file.name.replace(/\.json$/i, '') || 'Imported Rival');
+      let mySongs = songs;
+      if (mySongs.length === 0) {
+        try {
+          const res = await maimaiApi.getSongs('all');
+          mySongs = res.songs || [];
+        } catch {
+          mySongs = [];
+        }
+      }
+      const entries = compareSongsWithRival(mySongs, parsed.songs);
+      setVsTarget({
+        mode: 'imported',
+        rivalName: parsed.rivalName,
+        rivalRating: parsed.rivalRating,
+        importedEntries: entries,
+      });
+    } catch (err) {
+      setSnackMsg(err instanceof Error ? err.message : 'Unable to read rival JSON file.');
+    } finally {
+      if (rivalFileInputRef.current) rivalFileInputRef.current.value = '';
+    }
+  };
 
   const favoriteCount = useMemo(() => friends.filter((f) => f.isFavorite).length, [friends]);
   const higherCount = useMemo(
@@ -198,11 +258,35 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
                 variant="outlined"
                 size="small"
                 disabled={!hasFriendCode}
+                startIcon={<QrCode2RoundedIcon fontSize="small" />}
+                onClick={() => setQrOpen(true)}
+              >
+                QR Code
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!hasFriendCode}
                 startIcon={<ShareRoundedIcon fontSize="small" />}
                 onClick={handleShareCode}
               >
                 Share
               </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<UploadFileRoundedIcon fontSize="small" />}
+                onClick={() => rivalFileInputRef.current?.click()}
+              >
+                Import Rival JSON
+              </Button>
+              <input
+                ref={rivalFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={(e) => void handleImportRivalFile(e.target.files?.[0])}
+              />
               <Button
                 variant="outlined"
                 size="small"
@@ -449,6 +533,27 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
                         </Box>
                       </Box>
                     )}
+
+                    {(friend.idx || friend.id) && (
+                      <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1.5 }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          startIcon={<SportsMmaRoundedIcon sx={{ fontSize: '16px !important' }} />}
+                          onClick={() =>
+                            setVsTarget({
+                              mode: 'live-vs',
+                              rivalName: friend.name,
+                              rivalRating: friend.rating,
+                              friendIdx: friend.idx || friend.id,
+                            })
+                          }
+                          sx={{ minHeight: 32, borderRadius: 999, px: 1.4, fontSize: '0.76rem' }}
+                        >
+                          Compare Scores (VS)
+                        </Button>
+                      </Stack>
+                    )}
                   </CardContent>
                 </Card>
               </Grid>
@@ -456,6 +561,97 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
           })}
         </Grid>
       )}
+
+      {/* Friend Code QR Card Dialog */}
+      <Dialog open={qrOpen} onClose={() => setQrOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ pr: 6 }}>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <QrCode2RoundedIcon color="primary" />
+            <Typography variant="h6" fontWeight={800}>
+              Friend Code QR
+            </Typography>
+          </Stack>
+          <IconButton
+            aria-label="Close Friend Code QR dialog"
+            onClick={() => setQrOpen(false)}
+            sx={{ position: 'absolute', right: 12, top: 12 }}
+          >
+            <CloseRoundedIcon />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent>
+          <Stack alignItems="center" spacing={2} sx={{ py: 1 }}>
+            <Box textAlign="center">
+              <Typography variant="subtitle1" fontWeight={800}>
+                {profile.name}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" className="mono-num">
+                {profile.rating.toLocaleString()} RT
+              </Typography>
+            </Box>
+
+            {qrMatrix && (
+              <Box
+                sx={{
+                  p: 2,
+                  borderRadius: 4,
+                  bgcolor: '#ffffff',
+                  border: `1px solid ${theme.m3.outlineVariant}`,
+                  lineHeight: 0,
+                }}
+              >
+                <svg
+                  role="img"
+                  aria-label={`QR code for friend code ${pureFriendCode}`}
+                  width="212"
+                  height="212"
+                  viewBox={`0 0 ${qrMatrix.length + 8} ${qrMatrix.length + 8}`}
+                  shapeRendering="crispEdges"
+                >
+                  <rect
+                    x="0"
+                    y="0"
+                    width={qrMatrix.length + 8}
+                    height={qrMatrix.length + 8}
+                    fill="#ffffff"
+                  />
+                  {qrMatrix.map((row, r) =>
+                    row.map((dark, c) =>
+                      dark ? (
+                        <rect key={`${r}-${c}`} x={c + 4} y={r + 4} width="1" height="1" fill="#0f172a" />
+                      ) : null
+                    )
+                  )}
+                </svg>
+              </Box>
+            )}
+
+            <Typography variant="h6" className="mono-num" fontWeight={800} sx={{ letterSpacing: 1 }}>
+              {formatFriendCodeDisplay(profile.friendCode)}
+            </Typography>
+
+            <Button
+              variant="contained"
+              startIcon={<ContentCopyRoundedIcon fontSize="small" />}
+              onClick={handleCopyCode}
+              fullWidth
+            >
+              Copy Friend Code
+            </Button>
+          </Stack>
+        </DialogContent>
+      </Dialog>
+
+      {/* Live Friend VS & Imported Rival Comparison Dialog */}
+      <RivalCompareDialog
+        open={Boolean(vsTarget)}
+        onClose={() => setVsTarget(null)}
+        mode={vsTarget?.mode || 'live-vs'}
+        rivalName={vsTarget?.rivalName || ''}
+        rivalRating={vsTarget?.rivalRating}
+        friendIdx={vsTarget?.friendIdx}
+        importedEntries={vsTarget?.importedEntries}
+      />
 
       <Snackbar
         open={Boolean(snackMsg)}

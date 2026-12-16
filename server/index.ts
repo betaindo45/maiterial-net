@@ -38,6 +38,7 @@ import {
   parseEventMapDetail,
   parseEventsData,
   parseFriendsPage,
+  parseFriendVsPage,
   parseGenericMaimaiPage,
   parseHomeAndPlayerData,
   parseMusicList,
@@ -53,6 +54,7 @@ import {
   buildDemoAlbum,
   buildDemoAllSongs,
   buildDemoFriends,
+  buildDemoFriendVs,
   buildDemoProfile,
   buildDemoRatingBreakdown,
   buildDemoRecords,
@@ -1612,6 +1614,93 @@ app.get('/api/friends', async (req, res) => {
     res.json({ source: 'live', friends: allFriends });
   } catch {
     res.json({ source: 'live', friends: [] });
+  }
+});
+
+// Live Friend VS -> /maimai-mobile/friend/friendGenreVs/battleStart/?scoreType=2&genre=99&diff=<0-4>&idx=<idx>
+app.get('/api/friends/vs', async (req, res) => {
+  const session = resolveSession(req, res);
+  await ensureCatalogLoaded();
+
+  const idx = safeString(req.query.idx, '', 64).trim();
+  const diffRaw = Number.parseInt(safeString(req.query.diff, '3', 4), 10);
+  const diffIndex: DifficultyIndex =
+    diffRaw >= 0 && diffRaw <= 4 ? (diffRaw as DifficultyIndex) : 3;
+  const diffNames: Record<DifficultyIndex, 'Basic' | 'Advanced' | 'Expert' | 'Master' | 'Re:MASTER'> = {
+    0: 'Basic',
+    1: 'Advanced',
+    2: 'Expert',
+    3: 'Master',
+    4: 'Re:MASTER',
+  };
+
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(idx)) {
+    res.status(400).json({ error: 'Invalid friend idx' });
+    return;
+  }
+
+  if (session.mode !== 'live' || !session.authenticated) {
+    res.json({
+      source: 'demo',
+      friendIdx: idx,
+      difficulty: diffNames[diffIndex],
+      diffIndex,
+      entries: buildDemoFriendVs(idx, diffIndex),
+    });
+    return;
+  }
+
+  try {
+    const html = await fetchMaimaiPage(
+      session,
+      `/maimai-mobile/friend/friendGenreVs/battleStart/?scoreType=2&genre=99&diff=${diffIndex}&idx=${encodeURIComponent(idx)}`,
+      { optional: true }
+    );
+    const parsed = parseFriendVsPage(html, diffIndex).map((entry) => {
+      const enriched = enrichSongScore({
+        id: entry.id,
+        title: entry.title,
+        genre: entry.genre,
+        difficulty: entry.difficulty,
+        diffIndex,
+        chartType: entry.chartType,
+        level: entry.level,
+        levelValue: entry.levelValue,
+        achievement: entry.myAchievement ?? entry.rivalAchievement ?? 0,
+        rank: 'None',
+        fc: '',
+        fs: '',
+        dxScore: 0,
+        dxScoreMax: 0,
+        dxStars: 0,
+        rating: 0,
+      });
+      return {
+        ...entry,
+        level: enriched.level || entry.level,
+        levelValue: enriched.levelValue || entry.levelValue,
+        jacketUrl: enriched.jacketUrl,
+      };
+    });
+    res.json({
+      source: 'live',
+      friendIdx: idx,
+      difficulty: diffNames[diffIndex],
+      diffIndex,
+      entries: parsed,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+      res.status(401).json({ error: 'SESSION_EXPIRED' });
+      return;
+    }
+    res.json({
+      source: 'live',
+      friendIdx: idx,
+      difficulty: diffNames[diffIndex],
+      diffIndex,
+      entries: [],
+    });
   }
 });
 

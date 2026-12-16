@@ -1273,7 +1273,9 @@ export function App() {
               ) : (
                 <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />
               ))}
-            {section === 'friends' && <FriendsPage profile={profile} friends={friends} />}
+            {section === 'friends' && (
+              <FriendsPage profile={profile} friends={friends} songs={songs} />
+            )}
             {section === 'collections' && (
               <CollectionsPage
                 collections={collections}

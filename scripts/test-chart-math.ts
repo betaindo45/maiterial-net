@@ -12,8 +12,15 @@ import {
   isDailySegaMaintenanceWindow,
 } from '../src/utils/maintenanceDetector.js';
 import { buildDemoRecords } from '../server/demoData.js';
+import { parseFriendVsPage } from '../server/parser.js';
 import { getNextDxStarInfo, isNearNextDxStar } from '../src/utils/rating.js';
 import { summarizeSessionTiming } from '../src/utils/sessionTimingCache.js';
+import {
+  compareSongsWithRival,
+  parseRivalJsonText,
+  summarizeRivalComparison,
+} from '../src/utils/rivalCompare.js';
+import { generateQrMatrix } from '../src/utils/qrCode.js';
 import type { NewsArticleItem, NoteJudgementRow, SongScore } from '../src/types/maimai.js';
 
 function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
@@ -250,4 +257,83 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   assert.ok(summary.fastPct > 0 && summary.fastPct < 100);
 }
 
-console.log('All Phase 1 + Phase 2 assertions passed!');
+// Case 13: SEGA NET Friend VS HTML parser
+{
+  const html = `
+    <div class="main_wrapper t_c">
+      <div class="screw_block m_15">maimai</div>
+      <div class="w_450 m_15 p_3 f_0">
+        <img class="music_kind_icon" src="/maimai-mobile/img/music_dx.png" />
+        <div class="music_lv_block">14</div>
+        <div class="music_name_block">系ぎて</div>
+        <table><tr><td class="w_120 f_b">100.4200%</td><td class="w_120 f_b">100.1800%</td></tr></table>
+      </div>
+      <div class="w_450 m_15 p_3 f_0">
+        <img class="music_kind_icon" src="/maimai-mobile/img/music_standard.png" />
+        <div class="music_lv_block">13+</div>
+        <div class="music_name_block">ゴーストルール</div>
+        <table><tr><td class="w_120 f_b">― %</td><td class="w_120 f_b">99.8500%</td></tr></table>
+      </div>
+    </div>
+  `;
+  const rows = parseFriendVsPage(html, 3);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].title, '系ぎて');
+  assert.equal(rows[0].chartType, 'DX');
+  assert.equal(rows[0].outcome, 'win');
+  approx(rows[0].diff!, 0.24, 1e-4);
+  assert.equal(rows[1].title, 'ゴーストルール');
+  assert.equal(rows[1].chartType, 'STD');
+  assert.equal(rows[1].outcome, 'only-rival');
+  assert.equal(rows[1].myAchievement, null);
+  approx(rows[1].rivalAchievement!, 99.85, 1e-4);
+}
+
+// Case 14: Rival JSON import + comparison
+{
+  const rivalJson = JSON.stringify({
+    app: 'Maiterial Net',
+    profile: { name: 'RIVAL_X', rating: 15200 },
+    songs: [
+      { title: 'Song A', difficulty: 'Master', chartType: 'DX', level: '13+', levelValue: 13.7, achievement: 100.2 },
+      { title: 'Song B', difficulty: 'Master', chartType: 'STD', level: '14', levelValue: 14.1, achievement: 100.6 },
+    ],
+  });
+  const parsed = parseRivalJsonText(rivalJson);
+  assert.equal(parsed.rivalName, 'RIVAL_X');
+  assert.equal(parsed.songs.length, 2);
+  const mySongs: SongScore[] = [
+    {
+      id: 'm1', title: 'Song A', genre: 'maimai', difficulty: 'Master', diffIndex: 3, chartType: 'DX',
+      level: '13+', levelValue: 13.7, achievement: 100.5, rank: 'SSS+', fc: 'FC', fs: '',
+      dxScore: 1000, dxScoreMax: 1100, dxStars: 2, rating: 308,
+    },
+    {
+      id: 'm2', title: 'Song B', genre: 'maimai', difficulty: 'Master', diffIndex: 3, chartType: 'STD',
+      level: '14', levelValue: 14.1, achievement: 100.1, rank: 'SSS', fc: '', fs: '',
+      dxScore: 1000, dxScoreMax: 1100, dxStars: 2, rating: 304,
+    },
+  ];
+  const entries = compareSongsWithRival(mySongs, parsed.songs);
+  const sum = summarizeRivalComparison(entries);
+  assert.equal(sum.wins, 1);
+  assert.equal(sum.losses, 1);
+  assert.equal(sum.sharedCount, 2);
+}
+
+// Case 15: Version 2-M QR Code structure check
+{
+  const grid = generateQrMatrix('123456789012345');
+  assert.equal(grid.length, 25);
+  assert.equal(grid[0].length, 25);
+  // Finder centers & borders
+  assert.equal(grid[0][0], true);
+  assert.equal(grid[3][3], true);
+  assert.equal(grid[0][24], true);
+  assert.equal(grid[24][0], true);
+  // Alignment pattern center (18, 18) & dark module (17, 8)
+  assert.equal(grid[18][18], true);
+  assert.equal(grid[17][8], true);
+}
+
+console.log('All Phase 1 + Phase 2 + Phase 3 assertions passed!');

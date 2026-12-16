@@ -6,9 +6,11 @@ import type {
   CircleData,
   CollectionItem,
   CollectionsResponse,
+  DifficultyIndex,
   EventMapDetail,
   EventsData,
   FriendItem,
+  FriendVsResponse,
   GameOptionsData,
   LiveProxyPageResult,
   MaimaiRouteInfo,
@@ -382,6 +384,11 @@ export const maimaiApi = {
     fetchJson<Partial<PlayRecord>>(`/api/records/${encodeURIComponent(idx)}`),
 
   getFriends: () => fetchJson<{ source: 'live' | 'demo'; friends: FriendItem[] }>('/api/friends'),
+
+  getFriendVs: (idx: string, diff: DifficultyIndex = 3) =>
+    fetchJson<FriendVsResponse>(
+      `/api/friends/vs?idx=${encodeURIComponent(idx)}&diff=${diff}`
+    ),
 
   getCollections: () => fetchJson<CollectionsResponse>('/api/collections'),
 

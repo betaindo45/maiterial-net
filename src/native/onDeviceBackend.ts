@@ -7,6 +7,7 @@ import {
   parseEventMapDetail,
   parseEventsData,
   parseFriendsPage,
+  parseFriendVsPage,
   parseGenericMaimaiPage,
   parseHomeAndPlayerData,
   parseMusicList,
@@ -22,6 +23,7 @@ import {
   buildDemoAlbum,
   buildDemoAllSongs,
   buildDemoFriends,
+  buildDemoFriendVs,
   buildDemoProfile,
   buildDemoRatingBreakdown,
   buildDemoRecords,
@@ -2055,6 +2057,82 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
       return unwrapAssetUrlsDeep({ source: 'live', friends: allFriends }) as unknown as T;
     } catch {
       return { source: 'live', friends: [] } as unknown as T;
+    }
+  }
+
+  // Friend VS (head-to-head per difficulty)
+  if (pathname === '/api/friends/vs') {
+    await ensureCatalogLoaded();
+    const idx = (qp.get('idx') || '').trim();
+    const diffRaw = Number.parseInt(qp.get('diff') || '3', 10);
+    const diffIndex: DifficultyIndex =
+      diffRaw >= 0 && diffRaw <= 4 ? (diffRaw as DifficultyIndex) : 3;
+    const diffNames: Record<DifficultyIndex, 'Basic' | 'Advanced' | 'Expert' | 'Master' | 'Re:MASTER'> = {
+      0: 'Basic',
+      1: 'Advanced',
+      2: 'Expert',
+      3: 'Master',
+      4: 'Re:MASTER',
+    };
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(idx)) {
+      throw new Error('Invalid friend idx');
+    }
+    if (state.mode !== 'live' || !state.authenticated) {
+      return unwrapAssetUrlsDeep({
+        source: 'demo',
+        friendIdx: idx,
+        difficulty: diffNames[diffIndex],
+        diffIndex,
+        entries: buildDemoFriendVs(idx, diffIndex),
+      }) as unknown as T;
+    }
+    try {
+      const html = await fetchMaimaiPage(
+        `/maimai-mobile/friend/friendGenreVs/battleStart/?scoreType=2&genre=99&diff=${diffIndex}&idx=${encodeURIComponent(idx)}`,
+        { optional: true }
+      );
+      const parsed = parseFriendVsPage(html, diffIndex).map((entry) => {
+        const enriched = enrichSongScore({
+          id: entry.id,
+          title: entry.title,
+          genre: entry.genre,
+          difficulty: entry.difficulty,
+          diffIndex,
+          chartType: entry.chartType,
+          level: entry.level,
+          levelValue: entry.levelValue,
+          achievement: entry.myAchievement ?? entry.rivalAchievement ?? 0,
+          rank: 'None',
+          fc: '',
+          fs: '',
+          dxScore: 0,
+          dxScoreMax: 0,
+          dxStars: 0,
+          rating: 0,
+        });
+        return {
+          ...entry,
+          level: enriched.level || entry.level,
+          levelValue: enriched.levelValue || entry.levelValue,
+          jacketUrl: enriched.jacketUrl,
+        };
+      });
+      return unwrapAssetUrlsDeep({
+        source: 'live',
+        friendIdx: idx,
+        difficulty: diffNames[diffIndex],
+        diffIndex,
+        entries: parsed,
+      }) as unknown as T;
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SESSION_EXPIRED') throw err;
+      return {
+        source: 'live',
+        friendIdx: idx,
+        difficulty: diffNames[diffIndex],
+        diffIndex,
+        entries: [],
+      } as unknown as T;
     }
   }
 

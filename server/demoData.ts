@@ -14,6 +14,7 @@ import type {
   PlayerProfile,
   PlayRecord,
   RatingBreakdown,
+  RivalComparisonEntry,
   ShopData,
   SongScore,
   TourMemberFormationData,
@@ -363,6 +364,7 @@ export function buildDemoFriends(): FriendItem[] {
   return [
     {
       id: 'f-1',
+      idx: 'f-1',
       name: 'KAZE★DX',
       rating: totalRating + 246,
       title: 'maimai ALL PERFECT MASTER',
@@ -376,6 +378,7 @@ export function buildDemoFriends(): FriendItem[] {
     },
     {
       id: 'f-2',
+      idx: 'f-2',
       name: 'MIRA♪CiRCLE',
       rating: totalRating - 182,
       title: 'CiRCLE PLUS CHALLENGER',
@@ -389,6 +392,7 @@ export function buildDemoFriends(): FriendItem[] {
     },
     {
       id: 'f-3',
+      idx: 'f-3',
       name: 'REN_TAPSLIDE',
       rating: totalRating - 620,
       title: 'Full Sync DX Collector',
@@ -402,6 +406,7 @@ export function buildDemoFriends(): FriendItem[] {
     },
     {
       id: 'f-4',
+      idx: 'f-4',
       name: 'SORA.WAVE',
       rating: totalRating + 68,
       title: 'PANDORA BOX OPENER',
@@ -415,6 +420,7 @@ export function buildDemoFriends(): FriendItem[] {
     },
     {
       id: 'f-5',
+      idx: 'f-5',
       name: 'YUKI_MIKU39',
       rating: 14210,
       title: 'VOCALOID Rhythm Fan',
@@ -427,6 +433,44 @@ export function buildDemoFriends(): FriendItem[] {
       vsLosses: 6,
     },
   ];
+}
+
+export function buildDemoFriendVs(
+  friendIdx: string,
+  diffIndex: DifficultyIndex = 3
+): RivalComparisonEntry[] {
+  const all = buildDemoAllSongs().filter((s) => s.chartType !== 'UTAGE' && s.diffIndex === diffIndex);
+  const seed = Array.from(friendIdx || 'f-1').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const bias = friendIdx === 'f-1' ? 0.14 : friendIdx === 'f-4' ? 0.02 : -0.22;
+
+  return all.map((song, idx) => {
+    const jitter = (((seed + idx * 37) % 100) - 48) / 100; // -0.48% to +0.51%
+    const rivalRaw = Math.min(100.9999, Math.max(94.0, song.achievement + bias + jitter));
+    const rivalAch = (idx + seed) % 11 === 0 ? null : Number(rivalRaw.toFixed(4));
+    const myAch = song.achievement;
+    let outcome: RivalComparisonEntry['outcome'];
+    let diff: number | null = null;
+    if (rivalAch !== null) {
+      diff = Number((myAch - rivalAch).toFixed(4));
+      outcome = Math.abs(diff) < 0.00005 ? 'draw' : diff > 0 ? 'win' : 'lose';
+    } else {
+      outcome = 'only-me';
+    }
+    return {
+      id: `demo-vs-${friendIdx}-${diffIndex}-${idx}`,
+      title: song.title,
+      genre: song.genre,
+      difficulty: song.difficulty,
+      chartType: song.chartType,
+      level: song.level,
+      levelValue: song.levelValue,
+      myAchievement: myAch,
+      rivalAchievement: rivalAch,
+      diff,
+      outcome,
+      jacketUrl: song.jacketUrl,
+    };
+  });
 }
 
 export const DEMO_COLLECTIONS: CollectionItem[] = [
