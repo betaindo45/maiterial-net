@@ -56,6 +56,7 @@ import {
   formatLossCell,
 } from '../utils/chartMath';
 import { useChartNotes } from '../utils/chartNotes';
+import { savePlayTiming } from '../utils/sessionTimingCache';
 
 const TOLERANCE_TARGETS = [
   { value: 100.5, label: '100.5% (SSS+)' },
@@ -110,9 +111,14 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
     setLiveDetail(null);
 
     if (item.kind === 'record' && item.data.idx && !item.data.judgements) {
+      const targetRec = item.data;
+      const idx = item.data.idx;
       maimaiApi
-        .getRecordDetail(item.data.idx)
-        .then((d) => setLiveDetail(d))
+        .getRecordDetail(idx)
+        .then((d) => {
+          setLiveDetail(d);
+          savePlayTiming(targetRec, d);
+        })
         .catch(() => {});
     }
   }, [item]);

@@ -1235,7 +1235,7 @@ export function App() {
               />
             )}
             {section === 'records' && (
-              <RecordsPage records={records} onInspect={setInspectItem} />
+              <RecordsPage records={records} profile={profile} onInspect={setInspectItem} />
             )}
             {section === 'album' &&
               (album ? (

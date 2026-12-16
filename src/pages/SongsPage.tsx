@@ -49,6 +49,7 @@ import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import StickyNote2RoundedIcon from '@mui/icons-material/StickyNote2Rounded';
+import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import type { Difficulty, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -59,7 +60,7 @@ import {
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
-import { DIFFICULTY_META } from '../utils/rating';
+import { DIFFICULTY_META, getNextDxStarInfo, isNearNextDxStar } from '../utils/rating';
 import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
 import {
   computeFolderStats,
@@ -79,7 +80,7 @@ interface SongsPageProps {
   onInspect: (item: InspectableItem) => void;
 }
 
-type SortKey = 'rating' | 'achievement' | 'level' | 'dxPct' | 'title';
+type SortKey = 'rating' | 'achievement' | 'level' | 'dxPct' | 'dxNextStar' | 'title';
 
 const PAGE_SIZE = 60;
 
@@ -96,6 +97,7 @@ const SongTableRow = memo(function SongTableRow({
   song,
   pinned,
   note,
+  showNextStarDelta,
   onTogglePin,
   onInspect,
   primaryContainer,
@@ -104,12 +106,14 @@ const SongTableRow = memo(function SongTableRow({
   song: SongScore;
   pinned: boolean;
   note?: string;
+  showNextStarDelta?: boolean;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryContainer: string;
   onPrimaryContainer: string;
 }) {
   const dxPct = !song.isUnplayed && song.dxScoreMax ? ((song.dxScore / song.dxScoreMax) * 100).toFixed(1) : '—';
+  const nextStar = !song.isUnplayed && showNextStarDelta ? getNextDxStarInfo(song.dxScore, song.dxScoreMax) : null;
   return (
     <TableRow
       hover
@@ -205,6 +209,16 @@ const SongTableRow = memo(function SongTableRow({
             <Typography variant="caption" color="text.secondary" className="mono-num">
               {dxPct}%
             </Typography>
+            {nextStar && (
+              <Typography
+                variant="caption"
+                className="mono-num"
+                display="block"
+                sx={{ fontSize: '0.66rem', fontWeight: 800, color: '#d97706' }}
+              >
+                +{nextStar.pointsNeeded} → {nextStar.nextStar}★
+              </Typography>
+            )}
           </>
         )}
       </TableCell>
@@ -353,6 +367,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
   song,
   pinned,
   note,
+  showNextStarDelta,
   onTogglePin,
   onInspect,
   primaryContainer,
@@ -364,6 +379,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
   song: SongScore;
   pinned: boolean;
   note?: string;
+  showNextStarDelta?: boolean;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryContainer: string;
@@ -375,6 +391,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
   const diffColor =
     song.chartType === 'UTAGE' ? '#EC4899' : DIFFICULTY_META[song.difficulty]?.color || '#9333EA';
   const dxPct = !song.isUnplayed && song.dxScoreMax ? `${((song.dxScore / song.dxScoreMax) * 100).toFixed(1)}%` : null;
+  const nextStar = !song.isUnplayed && showNextStarDelta ? getNextDxStarInfo(song.dxScore, song.dxScoreMax) : null;
 
   return (
     <Box
@@ -546,6 +563,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
             >
               DX {song.dxScore.toLocaleString()}
               {dxPct ? ` (${dxPct})` : ''}
+              {nextStar ? ` • +${nextStar.pointsNeeded}→${nextStar.nextStar}★` : ''}
             </Typography>
           </Stack>
         )}
@@ -575,6 +593,7 @@ export function SongsPage({
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [versionFilter, setVersionFilter] = useState<string>('all');
   const [pinnedOnly, setPinnedOnly] = useState<boolean>(false);
+  const [nearDxStarOnly, setNearDxStarOnly] = useState<boolean>(false);
   const [showUnplayed, setShowUnplayed] = useState<boolean>(false);
   const [unplayedCharts, setUnplayedCharts] = useState<SongScore[]>([]);
   const [loadingUnplayed, setLoadingUnplayed] = useState<boolean>(false);
@@ -633,13 +652,19 @@ export function SongsPage({
       ? Boolean(minLevel || maxLevel)
       : parsedMinConst !== null || parsedMaxConst !== null;
 
+  const nearDxStarCount = useMemo(
+    () => songs.filter((s) => !s.isUnplayed && isNearNextDxStar(s.dxScore, s.dxScoreMax)).length,
+    [songs]
+  );
+
   const activeExtraFilterCount =
     (chartType !== 'ALL' ? 1 : 0) +
     (hasLevelRangeFilter ? 1 : 0) +
     (genreFilter !== 'all' ? 1 : 0) +
     (versionFilter !== 'all' ? 1 : 0) +
     (medalFilter !== 'all' ? 1 : 0) +
-    (pinnedOnly ? 1 : 0);
+    (pinnedOnly ? 1 : 0) +
+    (nearDxStarOnly ? 1 : 0);
 
   const handleResetExtraFilters = () => {
     setChartType('ALL');
@@ -651,12 +676,13 @@ export function SongsPage({
     setVersionFilter('all');
     setMedalFilter('all');
     setPinnedOnly(false);
+    setNearDxStarOnly(false);
     setShowUnplayed(false);
   };
 
   const handleSortFieldChange = (nextKey: SortKey) => {
     setSortBy(nextKey);
-    setSortDir(nextKey === 'title' ? 'asc' : 'desc');
+    setSortDir(nextKey === 'title' || nextKey === 'dxNextStar' ? 'asc' : 'desc');
   };
 
   const handleTableHeaderSort = (key: SortKey) => {
@@ -708,6 +734,7 @@ export function SongsPage({
       if (diffFilter !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== diffFilter)) continue;
       if (chartType !== 'ALL' && s.chartType !== chartType) continue;
       if (pinnedOnly && !grindQueue.isPinned(s)) continue;
+      if (nearDxStarOnly && (s.isUnplayed || !isNearNextDxStar(s.dxScore, s.dxScoreMax))) continue;
       if (!matchesLevelRange(s, rangeCriteria)) continue;
       if (genreFilter !== 'all' && s.genre !== genreFilter) continue;
       if (versionFilter !== 'all' && (s.version || '').trim() !== versionFilter) continue;
@@ -741,6 +768,15 @@ export function SongsPage({
           cmp = pctA - pctB;
           break;
         }
+        case 'dxNextStar': {
+          const infoA = a.isUnplayed ? null : getNextDxStarInfo(a.dxScore, a.dxScoreMax);
+          const infoB = b.isUnplayed ? null : getNextDxStarInfo(b.dxScore, b.dxScoreMax);
+          if (!infoA && !infoB) return 0;
+          if (!infoA) return 1; // Always sink unplayed and 5★ charts to the bottom
+          if (!infoB) return -1;
+          cmp = infoA.pointsNeeded - infoB.pointsNeeded || infoA.pctNeeded - infoB.pctNeeded;
+          break;
+        }
         case 'title':
           cmp = a.title.localeCompare(b.title);
           break;
@@ -757,6 +793,7 @@ export function SongsPage({
     diffFilter,
     chartType,
     pinnedOnly,
+    nearDxStarOnly,
     grindQueue,
     levelMode,
     minLevel,
@@ -780,6 +817,7 @@ export function SongsPage({
     diffFilter,
     chartType,
     pinnedOnly,
+    nearDxStarOnly,
     levelMode,
     minLevel,
     maxLevel,
@@ -1061,6 +1099,31 @@ export function SongsPage({
                 },
               }}
             />
+            <Chip
+              icon={
+                <StarRoundedIcon
+                  sx={{ fontSize: 16, color: nearDxStarOnly ? '#fff !important' : '#f59e0b' }}
+                />
+              }
+              label={`Near Next ★ (${nearDxStarCount})`}
+              onClick={() => {
+                const next = !nearDxStarOnly;
+                setNearDxStarOnly(next);
+                if (next) {
+                  setSortBy('dxNextStar');
+                  setSortDir('asc');
+                }
+              }}
+              sx={{
+                borderRadius: 999,
+                fontWeight: 700,
+                bgcolor: nearDxStarOnly ? '#F59E0B' : theme.m3.surfaceContainerHigh,
+                color: nearDxStarOnly ? '#fff' : theme.m3.onSurfaceVariant,
+                '&:hover': {
+                  bgcolor: nearDxStarOnly ? '#D97706' : theme.m3.surfaceContainerHighest,
+                },
+              }}
+            />
           </Stack>
 
           {/* Mobile Always-Visible Sort + Asc/Desc + Collapsible Filters Bar */}
@@ -1077,6 +1140,7 @@ export function SongsPage({
                   <MenuItem value="achievement">Achievement %</MenuItem>
                   <MenuItem value="level">Chart Constant</MenuItem>
                   <MenuItem value="dxPct">DX Score %</MenuItem>
+                  <MenuItem value="dxNextStar">Pts to Next DX ★</MenuItem>
                   <MenuItem value="title">Song Title</MenuItem>
                 </Select>
               </FormControl>
@@ -1432,6 +1496,7 @@ export function SongsPage({
               song={song}
               pinned={grindQueue.isPinned(song)}
               note={chartNotes.getNote(song)}
+              showNextStarDelta={sortBy === 'dxNextStar' || nearDxStarOnly}
               onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
               primaryContainer={theme.m3.primaryContainer}
@@ -1511,6 +1576,7 @@ export function SongsPage({
                     song={song}
                     pinned={grindQueue.isPinned(song)}
                     note={chartNotes.getNote(song)}
+                    showNextStarDelta={sortBy === 'dxNextStar' || nearDxStarOnly}
                     onTogglePin={grindQueue.toggle}
                     onInspect={onInspect}
                     primaryContainer={theme.m3.primaryContainer}

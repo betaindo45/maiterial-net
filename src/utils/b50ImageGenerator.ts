@@ -192,7 +192,7 @@ function resolveNewVersionPairLabel(rating: RatingBreakdown): string {
  */
 const SAFE_RASTER_DATA_URI_RE = /^data:image\/(png|jpeg|webp|gif|avif);base64,/i;
 
-function toCanvasSafeImageUrl(url?: string): string | null {
+export function toCanvasSafeImageUrl(url?: string): string | null {
   if (!url || typeof url !== 'string') return null;
   const trimmed = url.trim();
   if (!trimmed || trimmed.startsWith('//')) return null;
@@ -250,7 +250,7 @@ async function loadImage(src: string, timeoutMs = 8000): Promise<HTMLImageElemen
   });
 }
 
-async function preloadImages(
+export async function preloadImages(
   urls: string[],
   concurrency = 10,
   onProgress?: (loaded: number, total: number) => void

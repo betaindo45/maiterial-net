@@ -227,3 +227,42 @@ export function getDxStarRatio(dxScore: number, dxScoreMax: number): number {
   if (!dxScoreMax || dxScoreMax <= 0) return 0;
   return Math.min(100, (dxScore / dxScoreMax) * 100);
 }
+
+const DX_STAR_THRESHOLDS = [0.85, 0.9, 0.93, 0.95, 0.97] as const;
+
+export interface NextDxStarInfo {
+  currentStars: number;
+  nextStar: number;
+  targetScore: number;
+  pointsNeeded: number;
+  pctNeeded: number;
+}
+
+export function getNextDxStarInfo(dxScore: number, dxScoreMax: number): NextDxStarInfo | null {
+  if (!dxScoreMax || dxScoreMax <= 0 || dxScore <= 0) return null;
+  const ratio = dxScore / dxScoreMax;
+  let currentStars = 0;
+  for (let i = 0; i < DX_STAR_THRESHOLDS.length; i++) {
+    if (ratio >= DX_STAR_THRESHOLDS[i] - 1e-9) {
+      currentStars = i + 1;
+    }
+  }
+  if (currentStars >= 5) return null;
+  const nextThreshold = DX_STAR_THRESHOLDS[currentStars];
+  const targetScore = Math.ceil(nextThreshold * dxScoreMax - 1e-9);
+  const pointsNeeded = Math.max(1, targetScore - dxScore);
+  const pctNeeded = Math.max(0, nextThreshold * 100 - ratio * 100);
+  return {
+    currentStars,
+    nextStar: currentStars + 1,
+    targetScore,
+    pointsNeeded,
+    pctNeeded,
+  };
+}
+
+export function isNearNextDxStar(dxScore: number, dxScoreMax: number): boolean {
+  const info = getNextDxStarInfo(dxScore, dxScoreMax);
+  if (!info) return false;
+  return info.pointsNeeded <= 15 || info.pctNeeded <= 1.0;
+}

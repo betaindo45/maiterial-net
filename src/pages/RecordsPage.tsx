@@ -1,19 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Button,
   Card,
   CardContent,
   Chip,
+  CircularProgress,
   Grid2 as Grid,
   Stack,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ViewAgendaRoundedIcon from '@mui/icons-material/ViewAgendaRounded';
-import type { PlayRecord } from '../types/maimai';
+import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
+import type { PlayerProfile, PlayRecord } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -21,17 +26,65 @@ import {
   SongArtThumb,
 } from '../components/RatingBadge';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
-import { groupRecordsBySession } from '../utils/levelFilter';
+import { SessionRecapDialog } from '../components/SessionRecapDialog';
+import { groupRecordsBySession, type ArcadeSessionGroup } from '../utils/levelFilter';
+import {
+  resolveRecordTiming,
+  summarizeSessionTiming,
+  useSessionTimingCache,
+} from '../utils/sessionTimingCache';
+import { maimaiApi } from '../services/api';
 
 interface RecordsPageProps {
   records: PlayRecord[];
+  profile?: PlayerProfile | null;
   onInspect: (item: InspectableItem) => void;
 }
 
-export function RecordsPage({ records, onInspect }: RecordsPageProps) {
+export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
   const theme = useTheme();
   const [filter, setFilter] = useState<'all' | 'new' | 'sss' | 'fc'>('all');
   const [viewMode, setViewMode] = useState<'sessions' | 'flat'>('sessions');
+  const [recapSession, setRecapSession] = useState<ArcadeSessionGroup | null>(null);
+  const [loadingTimingKey, setLoadingTimingKey] = useState<string | null>(null);
+  const [timingProgress, setTimingProgress] = useState<{ done: number; total: number } | null>(null);
+  const cancelTimingRef = useRef(false);
+  const { timings, save: saveTiming } = useSessionTimingCache();
+
+  const handleLoadSessionTiming = async (session: ArcadeSessionGroup) => {
+    if (loadingTimingKey === session.dateKey) {
+      cancelTimingRef.current = true;
+      return;
+    }
+    const missing = session.records.filter(
+      (r) => Boolean(r.idx) && !resolveRecordTiming(r, timings)
+    );
+    if (missing.length === 0) return;
+
+    cancelTimingRef.current = false;
+    setLoadingTimingKey(session.dateKey);
+    setTimingProgress({ done: 0, total: missing.length });
+
+    try {
+      for (let i = 0; i < missing.length; i++) {
+        if (cancelTimingRef.current) break;
+        const rec = missing[i];
+        try {
+          const detail = await maimaiApi.getRecordDetail(rec.idx!);
+          saveTiming(rec, detail);
+        } catch {
+          // continue remaining tracks on individual detail failure
+        }
+        setTimingProgress({ done: i + 1, total: missing.length });
+        if (i < missing.length - 1 && !cancelTimingRef.current) {
+          await new Promise((res) => window.setTimeout(res, 350));
+        }
+      }
+    } finally {
+      setLoadingTimingKey(null);
+      setTimingProgress(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     return records.filter((r) => {
@@ -239,85 +292,206 @@ export function RecordsPage({ records, onInspect }: RecordsPageProps) {
 
       {viewMode === 'sessions' ? (
         <Stack spacing={2.5}>
-          {sessions.map((session) => (
-            <Stack key={session.dateKey} spacing={1.4}>
-              <Card sx={{ bgcolor: theme.m3.surfaceContainerLow }}>
-                <CardContent sx={{ py: 1.2, px: 2, '&:last-child': { pb: 1.2 } }}>
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    alignItems="center"
-                    justifyContent="space-between"
-                    flexWrap="wrap"
-                    useFlexGap
-                  >
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <CalendarMonthRoundedIcon fontSize="small" color="primary" />
-                      <Typography variant="subtitle2" fontWeight={800} className="mono-num">
-                        {session.label}
-                      </Typography>
-                      <Chip
-                        size="small"
-                        label={`${session.playCount} play${session.playCount === 1 ? '' : 's'}`}
-                        className="mono-num"
-                        sx={{
-                          height: 21,
-                          fontSize: '0.7rem',
-                          fontWeight: 800,
-                          bgcolor: theme.m3.primaryContainer,
-                          color: theme.m3.onPrimaryContainer,
-                        }}
-                      />
-                      {session.newRecordCount > 0 && (
-                        <Chip
-                          size="small"
-                          label={`${session.newRecordCount} NEW`}
+          {sessions.map((session) => {
+            const timingSummary = summarizeSessionTiming(session.records, timings);
+            const missingTimingCount = session.records.filter(
+              (r) => Boolean(r.idx) && !resolveRecordTiming(r, timings)
+            ).length;
+            const isLoadingThis = loadingTimingKey === session.dateKey;
+            const hasTimingData =
+              timingSummary.loadedCount > 0 &&
+              timingSummary.totalFast + timingSummary.totalLate > 0;
+
+            return (
+              <Stack key={session.dateKey} spacing={1.4}>
+                <Card sx={{ bgcolor: theme.m3.surfaceContainerLow }}>
+                  <CardContent sx={{ py: 1.4, px: 2, '&:last-child': { pb: 1.4 } }}>
+                    <Stack spacing={1.2}>
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        alignItems="center"
+                        justifyContent="space-between"
+                        flexWrap="wrap"
+                        useFlexGap
+                      >
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                          <CalendarMonthRoundedIcon fontSize="small" color="primary" />
+                          <Typography variant="subtitle2" fontWeight={800} className="mono-num">
+                            {session.label}
+                          </Typography>
+                          <Chip
+                            size="small"
+                            label={`${session.playCount} play${session.playCount === 1 ? '' : 's'}`}
+                            className="mono-num"
+                            sx={{
+                              height: 21,
+                              fontSize: '0.7rem',
+                              fontWeight: 800,
+                              bgcolor: theme.m3.primaryContainer,
+                              color: theme.m3.onPrimaryContainer,
+                            }}
+                          />
+                          {session.newRecordCount > 0 && (
+                            <Chip
+                              size="small"
+                              label={`${session.newRecordCount} NEW`}
+                              sx={{
+                                height: 21,
+                                fontSize: '0.68rem',
+                                fontWeight: 800,
+                                bgcolor: '#ef4444',
+                                color: '#fff',
+                              }}
+                            />
+                          )}
+                        </Stack>
+
+                        <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap>
+                          <Chip
+                            size="small"
+                            label={`Avg ${session.avgAchievement.toFixed(4)}%`}
+                            className="mono-num"
+                            sx={{ height: 22, fontSize: '0.72rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                          />
+                          <Chip
+                            size="small"
+                            label={`SSS ${session.sssCount}`}
+                            className="mono-num"
+                            sx={{ height: 22, fontSize: '0.72rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                          />
+                          <Chip
+                            size="small"
+                            label={`FC ${session.fcCount} • AP ${session.apCount}`}
+                            className="mono-num"
+                            sx={{ height: 22, fontSize: '0.72rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                          />
+                          {missingTimingCount > 0 && (
+                            <Button
+                              size="small"
+                              variant={isLoadingThis ? 'contained' : 'outlined'}
+                              color={isLoadingThis ? 'warning' : 'primary'}
+                              disabled={Boolean(loadingTimingKey && !isLoadingThis)}
+                              startIcon={
+                                isLoadingThis ? (
+                                  <CircularProgress size={13} color="inherit" />
+                                ) : (
+                                  <SpeedRoundedIcon sx={{ fontSize: '15px !important' }} />
+                                )
+                              }
+                              onClick={() => void handleLoadSessionTiming(session)}
+                              sx={{ minHeight: 30, px: 1.2, fontSize: '0.72rem', borderRadius: 999 }}
+                            >
+                              {isLoadingThis && timingProgress
+                                ? `Stop (${timingProgress.done}/${timingProgress.total})`
+                                : `Load Timing (${missingTimingCount})`}
+                            </Button>
+                          )}
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<ImageRoundedIcon sx={{ fontSize: '15px !important' }} />}
+                            onClick={() => setRecapSession(session)}
+                            sx={{ minHeight: 30, px: 1.2, fontSize: '0.72rem', borderRadius: 999 }}
+                          >
+                            Recap PNG
+                          </Button>
+                        </Stack>
+                      </Stack>
+
+                      {/* Session Fast/Late Timing Summary & Trend */}
+                      {hasTimingData && (
+                        <Box
                           sx={{
-                            height: 21,
-                            fontSize: '0.68rem',
-                            fontWeight: 800,
-                            bgcolor: '#ef4444',
-                            color: '#fff',
+                            pt: 1,
+                            borderTop: `1px solid ${theme.m3.outlineVariant}44`,
                           }}
-                        />
+                        >
+                          <Stack
+                            direction="row"
+                            justifyContent="space-between"
+                            alignItems="center"
+                            spacing={1}
+                            sx={{ mb: 0.5 }}
+                          >
+                            <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#0ea5e9' }}>
+                              FAST {timingSummary.totalFast}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                              {timingSummary.biasLabel} ({timingSummary.loadedCount}/{timingSummary.totalCount} tracks)
+                            </Typography>
+                            <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#f43f5e' }}>
+                              LATE {timingSummary.totalLate}
+                            </Typography>
+                          </Stack>
+                          <Box
+                            sx={{
+                              height: 7,
+                              borderRadius: 999,
+                              overflow: 'hidden',
+                              display: 'flex',
+                              bgcolor: theme.m3.surfaceContainerHigh,
+                            }}
+                          >
+                            <Box sx={{ width: `${timingSummary.fastPct}%`, bgcolor: '#0ea5e9' }} />
+                            <Box sx={{ width: `${100 - timingSummary.fastPct}%`, bgcolor: '#f43f5e' }} />
+                          </Box>
+
+                          {timingSummary.tracks.length >= 2 && (
+                            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.9 }}>
+                              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem', mr: 0.4 }}>
+                                Trend:
+                              </Typography>
+                              {timingSummary.tracks.map((pt) => (
+                                <Tooltip
+                                  key={pt.id}
+                                  title={`${pt.title} — FAST ${pt.fast} / LATE ${pt.late} (${Math.round(pt.fastPct)}% Fast)`}
+                                >
+                                  <Box
+                                    sx={{
+                                      flex: 1,
+                                      maxWidth: 36,
+                                      height: 6,
+                                      borderRadius: 999,
+                                      overflow: 'hidden',
+                                      display: 'flex',
+                                      bgcolor: theme.m3.surfaceContainerHigh,
+                                    }}
+                                  >
+                                    <Box sx={{ width: `${pt.fastPct}%`, bgcolor: '#0ea5e9' }} />
+                                    <Box sx={{ width: `${100 - pt.fastPct}%`, bgcolor: '#f43f5e' }} />
+                                  </Box>
+                                </Tooltip>
+                              ))}
+                            </Stack>
+                          )}
+                        </Box>
                       )}
                     </Stack>
+                  </CardContent>
+                </Card>
 
-                    <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>
-                      <Chip
-                        size="small"
-                        label={`Avg ${session.avgAchievement.toFixed(4)}%`}
-                        className="mono-num"
-                        sx={{ height: 22, fontSize: '0.72rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
-                      />
-                      <Chip
-                        size="small"
-                        label={`SSS ${session.sssCount}`}
-                        className="mono-num"
-                        sx={{ height: 22, fontSize: '0.72rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
-                      />
-                      <Chip
-                        size="small"
-                        label={`FC ${session.fcCount} • AP ${session.apCount}`}
-                        className="mono-num"
-                        sx={{ height: 22, fontSize: '0.72rem', fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
-                      />
-                    </Stack>
-                  </Stack>
-                </CardContent>
-              </Card>
-
-              <Grid container spacing={2}>
-                {session.records.map(renderRecordCard)}
-              </Grid>
-            </Stack>
-          ))}
+                <Grid container spacing={2}>
+                  {session.records.map(renderRecordCard)}
+                </Grid>
+              </Stack>
+            );
+          })}
         </Stack>
       ) : (
         <Grid container spacing={2}>
           {filtered.map(renderRecordCard)}
         </Grid>
       )}
+
+      <SessionRecapDialog
+        session={recapSession}
+        profile={profile}
+        timingSummary={
+          recapSession ? summarizeSessionTiming(recapSession.records, timings) : null
+        }
+        onClose={() => setRecapSession(null)}
+      />
     </Stack>
   );
 }

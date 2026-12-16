@@ -12,6 +12,8 @@ import {
   isDailySegaMaintenanceWindow,
 } from '../src/utils/maintenanceDetector.js';
 import { buildDemoRecords } from '../server/demoData.js';
+import { getNextDxStarInfo, isNearNextDxStar } from '../src/utils/rating.js';
+import { summarizeSessionTiming } from '../src/utils/sessionTimingCache.js';
 import type { NewsArticleItem, NoteJudgementRow, SongScore } from '../src/types/maimai.js';
 
 function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
@@ -216,4 +218,36 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   approx(res.columnTotals.miss!.min, 1.2974, 2e-4);
 }
 
-console.log('All Phase 1 fix assertions (math, demo consistency, folder stats, maintenance detector) passed!');
+// Case 11: Next DX Star calculation & Near Next ★ threshold
+{
+  // 845 / 1000 => 84.5% (0★) -> needs 5 pts for 1★ (850)
+  const info1 = getNextDxStarInfo(845, 1000);
+  assert.ok(info1);
+  assert.equal(info1.currentStars, 0);
+  assert.equal(info1.nextStar, 1);
+  assert.equal(info1.pointsNeeded, 5);
+  assert.equal(isNearNextDxStar(845, 1000), true);
+
+  // 969 / 1000 => 96.9% (4★) -> needs 1 pt for 5★ (970)
+  const info5 = getNextDxStarInfo(969, 1000);
+  assert.ok(info5);
+  assert.equal(info5.currentStars, 4);
+  assert.equal(info5.nextStar, 5);
+  assert.equal(info5.pointsNeeded, 1);
+
+  // 970 / 1000 => already 5★ -> null
+  assert.equal(getNextDxStarInfo(970, 1000), null);
+  assert.equal(isNearNextDxStar(970, 1000), false);
+}
+
+// Case 12: Session timing summary & chronological trend
+{
+  const demoRecs = buildDemoRecords().slice(0, 4);
+  const summary = summarizeSessionTiming(demoRecs, {});
+  assert.equal(summary.loadedCount, 4);
+  assert.equal(summary.tracks.length, 4);
+  assert.ok(summary.totalFast > 0 && summary.totalLate > 0);
+  assert.ok(summary.fastPct > 0 && summary.fastPct < 100);
+}
+
+console.log('All Phase 1 + Phase 2 assertions passed!');
