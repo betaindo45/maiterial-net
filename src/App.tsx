@@ -1138,6 +1138,7 @@ export function App() {
             {section === 'songs' && (
               <SongsPage
                 songs={songs}
+                activeServerId={serverState?.activeServerId}
                 searchQuery={globalSearch}
                 onClearSearch={() => setGlobalSearch('')}
                 onInspect={setInspectItem}

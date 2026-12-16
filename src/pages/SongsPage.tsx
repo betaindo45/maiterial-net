@@ -5,6 +5,7 @@ import {
   Card,
   CardContent,
   Chip,
+  CircularProgress,
   Collapse,
   FormControl,
   Grid2 as Grid,
@@ -45,7 +46,9 @@ import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
-import type { Difficulty, SongScore } from '../types/maimai';
+import StickyNote2RoundedIcon from '@mui/icons-material/StickyNote2Rounded';
+import LibraryMusicOutlinedIcon from '@mui/icons-material/LibraryMusicOutlined';
+import type { Difficulty, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -65,9 +68,11 @@ import {
   type SortDirection,
 } from '../utils/levelFilter';
 import { useGrindQueue } from '../utils/grindQueue';
+import { useChartNotes } from '../utils/chartNotes';
 
 interface SongsPageProps {
   songs: SongScore[];
+  activeServerId?: ServerId;
   searchQuery: string;
   onClearSearch: () => void;
   onInspect: (item: InspectableItem) => void;
@@ -89,6 +94,7 @@ const DIFFS: Array<'All' | Difficulty> = [
 const SongTableRow = memo(function SongTableRow({
   song,
   pinned,
+  note,
   onTogglePin,
   onInspect,
   primaryContainer,
@@ -96,17 +102,23 @@ const SongTableRow = memo(function SongTableRow({
 }: {
   song: SongScore;
   pinned: boolean;
+  note?: string;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryContainer: string;
   onPrimaryContainer: string;
 }) {
-  const dxPct = song.dxScoreMax ? ((song.dxScore / song.dxScoreMax) * 100).toFixed(1) : '—';
+  const dxPct = !song.isUnplayed && song.dxScoreMax ? ((song.dxScore / song.dxScoreMax) * 100).toFixed(1) : '—';
   return (
     <TableRow
       hover
       onClick={() => onInspect({ kind: 'song', data: song })}
-      sx={{ cursor: 'pointer', contentVisibility: 'auto', containIntrinsicSize: '64px' }}
+      sx={{
+        cursor: 'pointer',
+        contentVisibility: 'auto',
+        containIntrinsicSize: '64px',
+        opacity: song.isUnplayed ? 0.78 : 1,
+      }}
     >
       <TableCell sx={{ py: 1.2, px: 1.5, overflow: 'hidden' }}>
         <Stack direction="row" spacing={1.2} alignItems="center" sx={{ minWidth: 0 }}>
@@ -134,9 +146,16 @@ const SongTableRow = memo(function SongTableRow({
             size={38}
           />
           <Box sx={{ minWidth: 0, flex: 1 }}>
-            <Typography variant="subtitle2" fontWeight={700} noWrap>
-              {song.title}
-            </Typography>
+            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+              <Typography variant="subtitle2" fontWeight={700} noWrap>
+                {song.title}
+              </Typography>
+              {note && (
+                <Tooltip title={note}>
+                  <StickyNote2RoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
+                </Tooltip>
+              )}
+            </Stack>
             <Typography variant="caption" color="text.secondary" noWrap display="block">
               {song.artist ? `${song.artist}` : song.genre}
               {song.bpm ? ` • ${song.bpm} BPM` : ''}
@@ -154,25 +173,44 @@ const SongTableRow = memo(function SongTableRow({
         </Stack>
       </TableCell>
       <TableCell align="right" sx={{ px: 1, whiteSpace: 'nowrap' }}>
-        <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
-          {song.achievement.toFixed(4)}%
+        <Typography
+          variant="subtitle2"
+          className="mono-num"
+          fontWeight={800}
+          color={song.isUnplayed ? 'text.secondary' : 'text.primary'}
+        >
+          {song.isUnplayed ? 'Unplayed' : `${song.achievement.toFixed(4)}%`}
         </Typography>
       </TableCell>
       <TableCell sx={{ px: 1 }}>
-        <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+        {song.isUnplayed ? (
+          <Typography variant="caption" color="text.disabled">
+            —
+          </Typography>
+        ) : (
+          <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+        )}
       </TableCell>
       <TableCell align="right" sx={{ px: 1, whiteSpace: 'nowrap' }}>
-        <Typography variant="caption" className="mono-num" fontWeight={700} display="block">
-          {song.dxScore.toLocaleString()}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" className="mono-num">
-          {dxPct}%
-        </Typography>
+        {song.isUnplayed ? (
+          <Typography variant="caption" color="text.disabled">
+            —
+          </Typography>
+        ) : (
+          <>
+            <Typography variant="caption" className="mono-num" fontWeight={700} display="block">
+              {song.dxScore.toLocaleString()}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" className="mono-num">
+              {dxPct}%
+            </Typography>
+          </>
+        )}
       </TableCell>
       <TableCell align="right" sx={{ px: 1.5, whiteSpace: 'nowrap' }}>
         <Chip
           size="small"
-          label={song.chartType === 'UTAGE' ? '—' : song.rating}
+          label={song.isUnplayed || song.chartType === 'UTAGE' ? '—' : song.rating}
           className="mono-num"
           sx={{
             fontWeight: 800,
@@ -188,6 +226,7 @@ const SongTableRow = memo(function SongTableRow({
 const SongGridCard = memo(function SongGridCard({
   song,
   pinned,
+  note,
   onTogglePin,
   onInspect,
   primaryMain,
@@ -197,6 +236,7 @@ const SongGridCard = memo(function SongGridCard({
 }: {
   song: SongScore;
   pinned: boolean;
+  note?: string;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryMain: string;
@@ -218,6 +258,7 @@ const SongGridCard = memo(function SongGridCard({
           cursor: 'pointer',
           contentVisibility: 'auto',
           containIntrinsicSize: '156px',
+          opacity: song.isUnplayed ? 0.8 : 1,
           '&:hover': { borderColor: primaryMain },
         }}
       >
@@ -230,9 +271,16 @@ const SongGridCard = memo(function SongGridCard({
               size={50}
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="subtitle2" fontWeight={800} noWrap>
-                {song.title}
-              </Typography>
+              <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+                <Typography variant="subtitle2" fontWeight={800} noWrap>
+                  {song.title}
+                </Typography>
+                {note && (
+                  <Tooltip title={note}>
+                    <StickyNote2RoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
+                  </Tooltip>
+                )}
+              </Stack>
               <Typography variant="caption" color="text.secondary" noWrap display="block">
                 {song.artist || song.genre}
                 {song.bpm ? ` • ${song.bpm} BPM` : ''}
@@ -265,7 +313,7 @@ const SongGridCard = memo(function SongGridCard({
               </Tooltip>
               <Chip
                 size="small"
-                label={song.chartType === 'UTAGE' ? '—' : song.rating}
+                label={song.isUnplayed || song.chartType === 'UTAGE' ? '—' : song.rating}
                 className="mono-num"
                 sx={{
                   fontWeight: 800,
@@ -282,10 +330,17 @@ const SongGridCard = memo(function SongGridCard({
             alignItems="center"
             sx={{ mt: 1.5, pt: 1.2, borderTop: `1px solid ${outlineVariant}44` }}
           >
-            <Typography variant="subtitle1" className="mono-num" fontWeight={800}>
-              {song.achievement.toFixed(4)}%
+            <Typography
+              variant="subtitle1"
+              className="mono-num"
+              fontWeight={800}
+              color={song.isUnplayed ? 'text.secondary' : 'text.primary'}
+            >
+              {song.isUnplayed ? 'Unplayed' : `${song.achievement.toFixed(4)}%`}
             </Typography>
-            <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+            {!song.isUnplayed && (
+              <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+            )}
           </Stack>
         </CardContent>
       </Card>
@@ -296,6 +351,7 @@ const SongGridCard = memo(function SongGridCard({
 const SongMobileListRow = memo(function SongMobileListRow({
   song,
   pinned,
+  note,
   onTogglePin,
   onInspect,
   primaryContainer,
@@ -306,6 +362,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
 }: {
   song: SongScore;
   pinned: boolean;
+  note?: string;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryContainer: string;
@@ -316,7 +373,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
 }) {
   const diffColor =
     song.chartType === 'UTAGE' ? '#EC4899' : DIFFICULTY_META[song.difficulty]?.color || '#9333EA';
-  const dxPct = song.dxScoreMax ? `${((song.dxScore / song.dxScoreMax) * 100).toFixed(1)}%` : null;
+  const dxPct = !song.isUnplayed && song.dxScoreMax ? `${((song.dxScore / song.dxScoreMax) * 100).toFixed(1)}%` : null;
 
   return (
     <Box
@@ -338,6 +395,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
         py: 1.3,
         pl: 2,
         cursor: 'pointer',
+        opacity: song.isUnplayed ? 0.8 : 1,
         borderBottom: isLast ? 'none' : `1px solid ${outlineVariant}44`,
         contentVisibility: 'auto',
         containIntrinsicSize: '112px',
@@ -370,14 +428,21 @@ const SongMobileListRow = memo(function SongMobileListRow({
       <Box sx={{ flex: 1, minWidth: 0 }}>
         {/* Row 1: Title + Rating */}
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-          <Typography
-            variant="subtitle2"
-            fontWeight={800}
-            noWrap
-            sx={{ flex: 1, minWidth: 0, lineHeight: 1.25 }}
-          >
-            {song.title}
-          </Typography>
+          <Stack direction="row" spacing={0.4} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
+            <Typography
+              variant="subtitle2"
+              fontWeight={800}
+              noWrap
+              sx={{ minWidth: 0, lineHeight: 1.25 }}
+            >
+              {song.title}
+            </Typography>
+            {note && (
+              <Tooltip title={note}>
+                <StickyNote2RoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
+              </Tooltip>
+            )}
+          </Stack>
           <Stack direction="row" spacing={0.4} alignItems="center" sx={{ flexShrink: 0 }}>
             <IconButton
               size="small"
@@ -401,7 +466,13 @@ const SongMobileListRow = memo(function SongMobileListRow({
             </IconButton>
             <Chip
               size="small"
-              label={song.chartType === 'UTAGE' ? 'UTAGE' : `${song.rating} RT`}
+              label={
+                song.isUnplayed
+                  ? 'NEW'
+                  : song.chartType === 'UTAGE'
+                    ? 'UTAGE'
+                    : `${song.rating} RT`
+              }
               className="mono-num"
               sx={{
                 height: 21,
@@ -447,33 +518,36 @@ const SongMobileListRow = memo(function SongMobileListRow({
             variant="subtitle2"
             className="mono-num"
             fontWeight={800}
+            color={song.isUnplayed ? 'text.secondary' : 'text.primary'}
             sx={{ flexShrink: 0, fontSize: '0.9rem' }}
           >
-            {song.achievement.toFixed(4)}%
+            {song.isUnplayed ? 'Unplayed' : `${song.achievement.toFixed(4)}%`}
           </Typography>
         </Stack>
 
         {/* Row 4: Medals + DX Score */}
-        <Stack
-          direction="row"
-          justifyContent="space-between"
-          alignItems="center"
-          spacing={1}
-          flexWrap="wrap"
-          useFlexGap
-          sx={{ mt: 0.6 }}
-        >
-          <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
-          <Typography
-            variant="caption"
-            className="mono-num"
-            color="text.secondary"
-            sx={{ fontSize: '0.7rem', ml: 'auto' }}
+        {!song.isUnplayed && (
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            spacing={1}
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ mt: 0.6 }}
           >
-            DX {song.dxScore.toLocaleString()}
-            {dxPct ? ` (${dxPct})` : ''}
-          </Typography>
-        </Stack>
+            <ScoreBadges rank={song.rank} fc={song.fc} fs={song.fs} dxStars={song.dxStars} />
+            <Typography
+              variant="caption"
+              className="mono-num"
+              color="text.secondary"
+              sx={{ fontSize: '0.7rem', ml: 'auto' }}
+            >
+              DX {song.dxScore.toLocaleString()}
+              {dxPct ? ` (${dxPct})` : ''}
+            </Typography>
+          </Stack>
+        )}
       </Box>
     </Box>
   );
@@ -481,6 +555,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
 
 export function SongsPage({
   songs,
+  activeServerId = 'intl',
   searchQuery,
   onClearSearch,
   onInspect,
@@ -499,6 +574,9 @@ export function SongsPage({
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [versionFilter, setVersionFilter] = useState<string>('all');
   const [pinnedOnly, setPinnedOnly] = useState<boolean>(false);
+  const [showUnplayed, setShowUnplayed] = useState<boolean>(false);
+  const [unplayedCharts, setUnplayedCharts] = useState<SongScore[]>([]);
+  const [loadingUnplayed, setLoadingUnplayed] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortKey>('rating');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
@@ -507,6 +585,33 @@ export function SongsPage({
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const grindQueue = useGrindQueue();
+  const chartNotes = useChartNotes();
+  const catalogRegion: 'intl' | 'jp' = activeServerId === 'jp' ? 'jp' : 'intl';
+
+  useEffect(() => {
+    if (!showUnplayed) return;
+    let cancelled = false;
+    setLoadingUnplayed(true);
+    import('../native/browserSongCatalog')
+      .then((mod) => mod.buildUnplayedCatalogCharts(songs, catalogRegion))
+      .then((list) => {
+        if (!cancelled) setUnplayedCharts(list);
+      })
+      .catch(() => {
+        if (!cancelled) setUnplayedCharts([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingUnplayed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showUnplayed, songs, catalogRegion]);
+
+  const combinedSongs = useMemo(
+    () => (showUnplayed && unplayedCharts.length > 0 ? [...songs, ...unplayedCharts] : songs),
+    [songs, showUnplayed, unplayedCharts]
+  );
 
   const parsedMinConst = useMemo(() => {
     const t = minConstantStr.trim();
@@ -545,6 +650,7 @@ export function SongsPage({
     setVersionFilter('all');
     setMedalFilter('all');
     setPinnedOnly(false);
+    setShowUnplayed(false);
   };
 
   const handleSortFieldChange = (nextKey: SortKey) => {
@@ -565,26 +671,26 @@ export function SongsPage({
   // Precompute lowercase search haystacks once whenever songs array changes
   const indexedSongs = useMemo(
     () =>
-      songs.map((s) => ({
+      combinedSongs.map((s) => ({
         song: s,
         hay: `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.chartType === 'UTAGE' ? `utage ${s.utageType || ''}` : s.difficulty}`.toLowerCase(),
       })),
-    [songs]
+    [combinedSongs]
   );
 
   const genres = useMemo(() => {
-    const set = new Set(songs.map((s) => s.genre).filter(Boolean));
+    const set = new Set(combinedSongs.map((s) => s.genre).filter(Boolean));
     return ['all', ...Array.from(set)];
-  }, [songs]);
+  }, [combinedSongs]);
 
   const versions = useMemo(() => {
     const set = new Set(
-      songs
+      combinedSongs
         .map((s) => (s.version || '').trim())
         .filter((v) => v.length > 0)
     );
     return ['all', ...Array.from(set)];
-  }, [songs]);
+  }, [combinedSongs]);
 
   const filtered = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -604,16 +710,17 @@ export function SongsPage({
       if (!matchesLevelRange(s, rangeCriteria)) continue;
       if (genreFilter !== 'all' && s.genre !== genreFilter) continue;
       if (versionFilter !== 'all' && (s.version || '').trim() !== versionFilter) continue;
-      if (medalFilter === 'sss+' && s.rank !== 'SSS+') continue;
+      if (medalFilter === 'unplayed' && !s.isUnplayed) continue;
+      if (medalFilter === 'sss+' && (s.isUnplayed || s.rank !== 'SSS+')) continue;
       if (medalFilter === 'under-sss+' && s.achievement >= 100.5) continue;
-      if (medalFilter === 'near-sss+' && (s.achievement < 99.5 || s.achievement >= 100.5)) continue;
+      if (medalFilter === 'near-sss+' && (s.isUnplayed || s.achievement < 99.5 || s.achievement >= 100.5)) continue;
       if (medalFilter === 'under-sss' && s.achievement >= 100.0) continue;
-      if (medalFilter === 'ap' && s.fc !== 'AP' && s.fc !== 'AP+') continue;
+      if (medalFilter === 'ap' && (s.isUnplayed || (s.fc !== 'AP' && s.fc !== 'AP+'))) continue;
       if (medalFilter === 'no-ap' && (s.fc === 'AP' || s.fc === 'AP+')) continue;
-      if (medalFilter === 'fc' && !s.fc) continue;
+      if (medalFilter === 'fc' && (s.isUnplayed || !s.fc)) continue;
       if (medalFilter === 'no-fc' && s.fc) continue;
-      if (medalFilter === 'fdx' && s.fs !== 'FDX' && s.fs !== 'FDX+') continue;
-      if (medalFilter === 'fs' && !s.fs) continue;
+      if (medalFilter === 'fdx' && (s.isUnplayed || (s.fs !== 'FDX' && s.fs !== 'FDX+'))) continue;
+      if (medalFilter === 'fs' && (s.isUnplayed || !s.fs)) continue;
       if (q && !hay.includes(q)) continue;
       out.push(s);
     }
@@ -701,12 +808,7 @@ export function SongsPage({
       { rootMargin: '400px 0px' }
     );
     observer.observe(el);
-    const handleExport = async (format: ScoreExportFormat) => {
-    setExportAnchor(null);
-    await exportScoresFile(format, { songs });
-  };
-
-  return () => observer.disconnect();
+    return () => observer.disconnect();
   }, [visibleCount, filtered.length, loadMore]);
 
   const visibleSongs = useMemo(
@@ -926,6 +1028,37 @@ export function SongsPage({
                 },
               }}
             />
+            <Chip
+              icon={
+                loadingUnplayed ? (
+                  <CircularProgress size={14} sx={{ color: showUnplayed ? '#fff' : 'inherit' }} />
+                ) : (
+                  <LibraryMusicOutlinedIcon
+                    sx={{ fontSize: 16, color: showUnplayed ? '#fff !important' : undefined }}
+                  />
+                )
+              }
+              label={
+                showUnplayed && !loadingUnplayed
+                  ? `Show Unplayed (${unplayedCharts.length.toLocaleString()})`
+                  : `Show Unplayed (${catalogRegion.toUpperCase()})`
+              }
+              onClick={() => {
+                setShowUnplayed((v) => {
+                  if (v && medalFilter === 'unplayed') setMedalFilter('all');
+                  return !v;
+                });
+              }}
+              sx={{
+                borderRadius: 999,
+                fontWeight: 700,
+                bgcolor: showUnplayed ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
+                color: showUnplayed ? '#fff' : theme.m3.onSurfaceVariant,
+                '&:hover': {
+                  bgcolor: showUnplayed ? theme.palette.primary.dark : theme.m3.surfaceContainerHighest,
+                },
+              }}
+            />
           </Stack>
 
           {/* Mobile Always-Visible Sort + Asc/Desc + Collapsible Filters Bar */}
@@ -1128,9 +1261,14 @@ export function SongsPage({
                   <Select
                     label="Medal / Target"
                     value={medalFilter}
-                    onChange={(e) => setMedalFilter(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setMedalFilter(next);
+                      if (next === 'unplayed') setShowUnplayed(true);
+                    }}
                   >
                     <MenuItem value="all">All Scores</MenuItem>
+                    <MenuItem value="unplayed">Unplayed Only (Catalog)</MenuItem>
                     <MenuItem value="sss+">SSS+ Only</MenuItem>
                     <MenuItem value="under-sss+">Under SSS+ (&lt;100.5%)</MenuItem>
                     <MenuItem value="near-sss+">Near SSS+ (99.5–100.49%)</MenuItem>
@@ -1228,28 +1366,36 @@ export function SongsPage({
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Chip
                   size="small"
-                  label={`${folderStats.count.toLocaleString()} Charts`}
+                  label={
+                    folderStats.unplayedCount > 0
+                      ? `${folderStats.playedCount.toLocaleString()} Played • ${folderStats.unplayedCount.toLocaleString()} Unplayed`
+                      : `${folderStats.count.toLocaleString()} Charts`
+                  }
                   className="mono-num"
                   sx={{ fontWeight: 800, bgcolor: theme.m3.primaryContainer, color: theme.m3.onPrimaryContainer }}
                 />
-                <Chip
-                  size="small"
-                  label={`Avg ${folderStats.avgAchievement.toFixed(4)}%`}
-                  className="mono-num"
-                  sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
-                />
-                <Chip
-                  size="small"
-                  label={`SSS ${folderStats.sssCount} • SSS+ ${folderStats.sssPlusCount}`}
-                  className="mono-num"
-                  sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
-                />
-                <Chip
-                  size="small"
-                  label={`FC ${folderStats.fcCount} • AP ${folderStats.apCount}`}
-                  className="mono-num"
-                  sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
-                />
+                {folderStats.playedCount > 0 && (
+                  <>
+                    <Chip
+                      size="small"
+                      label={`Avg ${folderStats.avgAchievement.toFixed(4)}%`}
+                      className="mono-num"
+                      sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                    />
+                    <Chip
+                      size="small"
+                      label={`SSS ${folderStats.sssCount} • SSS+ ${folderStats.sssPlusCount}`}
+                      className="mono-num"
+                      sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                    />
+                    <Chip
+                      size="small"
+                      label={`FC ${folderStats.fcCount} • AP ${folderStats.apCount}`}
+                      className="mono-num"
+                      sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                    />
+                  </>
+                )}
                 {folderStats.avgRating > 0 && (
                   <Chip
                     size="small"
@@ -1283,6 +1429,7 @@ export function SongsPage({
               key={song.id}
               song={song}
               pinned={grindQueue.isPinned(song)}
+              note={chartNotes.getNote(song)}
               onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
               primaryContainer={theme.m3.primaryContainer}
@@ -1361,6 +1508,7 @@ export function SongsPage({
                     key={song.id}
                     song={song}
                     pinned={grindQueue.isPinned(song)}
+                    note={chartNotes.getNote(song)}
                     onTogglePin={grindQueue.toggle}
                     onInspect={onInspect}
                     primaryContainer={theme.m3.primaryContainer}
@@ -1378,6 +1526,7 @@ export function SongsPage({
               key={song.id}
               song={song}
               pinned={grindQueue.isPinned(song)}
+              note={chartNotes.getNote(song)}
               onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
               primaryMain={theme.palette.primary.main}

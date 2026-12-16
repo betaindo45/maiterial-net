@@ -128,6 +128,7 @@ export interface SongScore extends SongCatalogMetadata {
   rating: number;
   isNew?: boolean;
   isCandidate?: boolean;
+  isUnplayed?: boolean;
   idx?: string;
 }
 

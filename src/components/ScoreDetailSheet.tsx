@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
@@ -15,6 +15,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TextField,
   Tooltip,
   Typography,
   useTheme,
@@ -29,6 +30,9 @@ import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import BrushRoundedIcon from '@mui/icons-material/BrushRounded';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import LayersRoundedIcon from '@mui/icons-material/LayersRounded';
+import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded';
+import StickyNote2OutlinedIcon from '@mui/icons-material/StickyNote2Outlined';
+import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
 import type { PlayRecord, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -44,6 +48,21 @@ import {
 import { maimaiApi } from '../services/api';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
 import { useGrindQueue } from '../utils/grindQueue';
+import {
+  buildYouTubeChartSearchUrl,
+  computeChartTolerances,
+  computeJudgementLosses,
+  formatLossCell,
+} from '../utils/chartMath';
+import { useChartNotes } from '../utils/chartNotes';
+
+const TOLERANCE_TARGETS = [
+  { value: 100.5, label: '100.5% (SSS+)' },
+  { value: 100.0, label: '100.0% (SSS)' },
+  { value: 99.5, label: '99.5% (SS+)' },
+  { value: 99.0, label: '99.0% (SS)' },
+  { value: 97.0, label: '97.0% (S)' },
+] as const;
 
 export type InspectableItem =
   | { kind: 'song'; data: SongScore }
@@ -67,14 +86,24 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
   const theme = useTheme();
   const [simTarget, setSimTarget] = useState<number>(100.5);
   const [simAp, setSimAp] = useState<boolean>(false);
+  const [toleranceTarget, setToleranceTarget] = useState<number>(100.5);
+  const [noteDraft, setNoteDraft] = useState<string>('');
   const [liveDetail, setLiveDetail] = useState<Partial<PlayRecord> | null>(null);
   const grindQueue = useGrindQueue();
+  const chartNotes = useChartNotes();
 
   useEffect(() => {
     if (!item) return;
+    const isUnplayedItem = item.kind === 'song' && Boolean(item.data.isUnplayed);
     const baseAch = item.data.achievement;
-    setSimTarget(Math.min(100.5, Math.max(97.0, Number((baseAch + 0.3).toFixed(2)))));
-    setSimAp(item.data.fc === 'AP' || item.data.fc === 'AP+');
+    setSimTarget(
+      isUnplayedItem
+        ? 100.0
+        : Math.min(100.5, Math.max(97.0, Number((baseAch + 0.3).toFixed(2))))
+    );
+    setSimAp(!isUnplayedItem && (item.data.fc === 'AP' || item.data.fc === 'AP+'));
+    setToleranceTarget(isUnplayedItem || baseAch < 99.5 ? 100.0 : 100.5);
+    setNoteDraft(chartNotes.getNote(item.data));
     setLiveDetail(null);
 
     if (item.kind === 'record' && item.data.idx && !item.data.judgements) {
@@ -85,16 +114,41 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
     }
   }, [item]);
 
-  if (!item) return null;
-
-  const data = item.data;
+  const itemData = item?.data ?? null;
   const record: PlayRecord | null =
-    item.kind === 'record' ? { ...item.data, ...(liveDetail || {}) } : null;
+    item && item.kind === 'record' ? { ...item.data, ...(liveDetail || {}) } : null;
+
+  const lossBreakdown = useMemo(
+    () =>
+      record?.judgements && itemData
+        ? computeJudgementLosses(record.judgements, itemData.achievement)
+        : null,
+    [record?.judgements, itemData]
+  );
+
+  const tolerances = useMemo(
+    () =>
+      itemData && itemData.chartType !== 'UTAGE'
+        ? computeChartTolerances(itemData.noteCounts, toleranceTarget)
+        : null,
+    [itemData, toleranceTarget]
+  );
+
+  if (!item || !itemData) return null;
+
+  const data = itemData;
+  const isUnplayed = item.kind === 'song' && Boolean(item.data.isUnplayed);
+  const savedNote = chartNotes.getNote(data);
+  const noteDirty = noteDraft.trim() !== savedNote;
+  const youtubeSearchUrl = buildYouTubeChartSearchUrl(data.title, data.difficulty, data.chartType);
 
   const dxPct = getDxStarRatio(data.dxScore, data.dxScoreMax);
   const simulatedRating = computeSingleSongRating(data.levelValue, simTarget, simAp);
-  const ratingGainOverCurrent = simulatedRating - data.rating;
-  const ratingGainOverFloor = Math.max(0, simulatedRating - Math.max(data.rating, b50Floor));
+  const ratingGainOverCurrent = simulatedRating - (isUnplayed ? 0 : data.rating);
+  const ratingGainOverFloor = Math.max(
+    0,
+    simulatedRating - Math.max(isUnplayed ? 0 : data.rating, b50Floor)
+  );
 
   const fast = record?.fastCount ?? 0;
   const late = record?.lateCount ?? 0;
@@ -200,8 +254,13 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
               <Typography variant="caption" color="text.secondary" fontWeight={700}>
                 ACHIEVEMENT
               </Typography>
-              <Typography variant="h4" className="mono-num" fontWeight={800}>
-                {data.achievement.toFixed(4)}%
+              <Typography
+                variant="h4"
+                className="mono-num"
+                fontWeight={800}
+                color={isUnplayed ? 'text.secondary' : 'text.primary'}
+              >
+                {isUnplayed ? 'UNPLAYED' : `${data.achievement.toFixed(4)}%`}
               </Typography>
             </Box>
             <Box textAlign="right">
@@ -212,24 +271,26 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                 variant="h5"
                 className="mono-num"
                 fontWeight={800}
-                color="primary.main"
+                color={isUnplayed ? 'text.secondary' : 'primary.main'}
               >
-                {data.chartType === 'UTAGE' ? '—' : data.rating}
+                {isUnplayed || data.chartType === 'UTAGE' ? '—' : data.rating}
               </Typography>
             </Box>
           </Stack>
 
-          <Box sx={{ mt: 1.5 }}>
-            <ScoreBadges
-              rank={data.rank}
-              fc={data.fc}
-              fs={data.fs}
-              dxStars={data.dxStars}
-            />
-          </Box>
+          {!isUnplayed && (
+            <Box sx={{ mt: 1.5 }}>
+              <ScoreBadges
+                rank={data.rank}
+                fc={data.fc}
+                fs={data.fs}
+                dxStars={data.dxStars}
+              />
+            </Box>
+          )}
 
           {/* DX Score Bar */}
-          {data.dxScoreMax > 0 && (
+          {!isUnplayed && data.dxScoreMax > 0 && (
             <Box sx={{ mt: 2 }}>
               <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.6 }}>
                 <Typography variant="caption" color="text.secondary" fontWeight={600}>
@@ -276,50 +337,161 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
               )}
             </Stack>
 
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ px: 0.8, fontWeight: 700, fontSize: '0.72rem' }}>Type</TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#f59e0b' }}>
-                    CRIT
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#fb923c' }}>
-                    PERF
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#ec4899' }}>
-                    GRT
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#22c55e' }}>
-                    GOOD
-                  </TableCell>
-                  <TableCell align="right" sx={{ px: 0.6, fontWeight: 700, fontSize: '0.72rem', color: '#94a3b8' }}>
-                    MISS
-                  </TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {record.judgements.map((row) => (
-                  <TableRow key={row.type}>
-                    <TableCell sx={{ px: 0.8, fontWeight: 600, fontSize: '0.78rem' }}>{row.type}</TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.critical}
+            <Box sx={{ overflowX: 'auto', mx: -0.5, px: 0.5 }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell sx={{ px: 0.5, fontWeight: 700, fontSize: '0.7rem' }}>Type</TableCell>
+                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#f59e0b' }}>
+                      CRIT
                     </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.perfect}
+                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#fb923c' }}>
+                      PERF
                     </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.great}
+                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#ec4899' }}>
+                      GRT
                     </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.good}
+                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#22c55e' }}>
+                      GOOD
                     </TableCell>
-                    <TableCell align="right" className="mono-num" sx={{ px: 0.6, fontSize: '0.78rem' }}>
-                      {row.miss}
+                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#94a3b8' }}>
+                      MISS
                     </TableCell>
+                    {lossBreakdown && (
+                      <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: 'error.main' }}>
+                        LOST
+                      </TableCell>
+                    )}
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHead>
+                <TableBody>
+                  {record.judgements.map((row) => {
+                    const rowLoss = lossBreakdown?.rows[row.type];
+                    const perfLoss = formatLossCell(rowLoss?.perfect, true);
+                    const greatLoss = formatLossCell(rowLoss?.great, true);
+                    const goodLoss = formatLossCell(rowLoss?.good, true);
+                    const missLoss = formatLossCell(rowLoss?.miss, true);
+                    const rowTotalCompact = formatLossCell(rowLoss?.rowTotal, true);
+                    return (
+                      <TableRow key={row.type}>
+                        <TableCell sx={{ px: 0.5, fontWeight: 600, fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+                          {row.type}
+                        </TableCell>
+                        <TableCell align="right" className="mono-num" sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}>
+                          {row.critical}
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          className="mono-num"
+                          sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
+                          title={formatLossCell(rowLoss?.perfect, false) || undefined}
+                        >
+                          {row.perfect}
+                          {perfLoss && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.6rem', lineHeight: 1.15, color: 'error.main', whiteSpace: 'nowrap' }}
+                            >
+                              {perfLoss}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          className="mono-num"
+                          sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
+                          title={formatLossCell(rowLoss?.great, false) || undefined}
+                        >
+                          {row.great}
+                          {greatLoss && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.6rem', lineHeight: 1.15, color: 'error.main', whiteSpace: 'nowrap' }}
+                            >
+                              {greatLoss}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          className="mono-num"
+                          sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
+                          title={formatLossCell(rowLoss?.good, false) || undefined}
+                        >
+                          {row.good}
+                          {goodLoss && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.6rem', lineHeight: 1.15, color: 'error.main', whiteSpace: 'nowrap' }}
+                            >
+                              {goodLoss}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        <TableCell
+                          align="right"
+                          className="mono-num"
+                          sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
+                          title={formatLossCell(rowLoss?.miss, false) || undefined}
+                        >
+                          {row.miss}
+                          {missLoss && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.6rem', lineHeight: 1.15, color: 'error.main', whiteSpace: 'nowrap' }}
+                            >
+                              {missLoss}
+                            </Typography>
+                          )}
+                        </TableCell>
+                        {lossBreakdown && (
+                          <TableCell
+                            align="right"
+                            className="mono-num"
+                            sx={{
+                              px: 0.45,
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              color: rowTotalCompact ? 'error.main' : 'text.disabled',
+                              whiteSpace: 'nowrap',
+                              verticalAlign: 'top',
+                            }}
+                            title={formatLossCell(rowLoss?.rowTotal, false) || '0.0000%'}
+                          >
+                            {rowTotalCompact || '0%'}
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Box>
+
+            {lossBreakdown && (
+              <Stack spacing={0.35} sx={{ mt: 1 }}>
+                <Typography variant="caption" color="text.secondary" className="mono-num">
+                  Total lost: <strong>-{lossBreakdown.totalLost.toFixed(4)}%</strong> from{' '}
+                  {lossBreakdown.maxAchievement.toFixed(4)}%
+                </Typography>
+                {lossBreakdown.rows.Break &&
+                  !lossBreakdown.rows.Break.perfect?.exact &&
+                  lossBreakdown.rows.Break.perfect &&
+                  lossBreakdown.rows.Break.great && (
+                    <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                      SEGA NET combines Break 2550/2500 and 2000/1500/1250 counts, so Break PERF/GRT show tight bounds while the Break row total is exact.
+                    </Typography>
+                  )}
+              </Stack>
+            )}
 
             {/* Fast / Late Balance */}
             {(record.fastCount !== undefined || record.lateCount !== undefined) && (
@@ -349,6 +521,204 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                 </Box>
               </Box>
             )}
+          </Box>
+        )}
+
+        {/* Practice Tools: YouTube Chart Search + Personal Chart Note */}
+        <Box
+          sx={{
+            p: 2,
+            borderRadius: 5,
+            bgcolor: theme.m3.surfaceContainerLowest,
+            border: `1px solid ${theme.m3.outlineVariant}66`,
+          }}
+        >
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 1.4 }}
+          >
+            <Stack direction="row" spacing={0.8} alignItems="center">
+              <StickyNote2OutlinedIcon fontSize="small" color="primary" />
+              <Typography variant="subtitle2" fontWeight={800}>
+                Practice Note &amp; Chart Video
+              </Typography>
+            </Stack>
+            <Button
+              size="small"
+              variant="outlined"
+              href={youtubeSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              startIcon={<PlayCircleOutlineRoundedIcon sx={{ fontSize: '16px !important' }} />}
+              endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '13px !important' }} />}
+              sx={{ minHeight: 32, px: 1.2, fontSize: '0.74rem', borderRadius: 999 }}
+            >
+              YouTube
+            </Button>
+          </Stack>
+
+          <TextField
+            fullWidth
+            size="small"
+            multiline
+            minRows={1}
+            maxRows={3}
+            placeholder="Personal note (e.g. mirror, slide +0.5, delay at chorus)..."
+            value={noteDraft}
+            onChange={(e) => setNoteDraft(e.target.value.slice(0, 160))}
+            onBlur={() => {
+              if (noteDirty) chartNotes.saveNote(data, noteDraft);
+            }}
+            slotProps={{ htmlInput: { maxLength: 160, 'aria-label': 'Personal chart note' } }}
+          />
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.8 }}>
+            <Typography variant="caption" color="text.secondary">
+              Saved locally on this device ({noteDraft.length}/160)
+            </Typography>
+            <Stack direction="row" spacing={0.8}>
+              {savedNote && (
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => {
+                    setNoteDraft('');
+                    chartNotes.saveNote(data, '');
+                  }}
+                  sx={{ minHeight: 28, fontSize: '0.72rem' }}
+                >
+                  Clear
+                </Button>
+              )}
+              {noteDirty && (
+                <Button
+                  size="small"
+                  variant="contained"
+                  onClick={() => chartNotes.saveNote(data, noteDraft)}
+                  sx={{ minHeight: 28, fontSize: '0.72rem' }}
+                >
+                  Save
+                </Button>
+              )}
+            </Stack>
+          </Stack>
+        </Box>
+
+        {/* Note Tolerance Calculator (from Zetaraku noteCounts) */}
+        {tolerances && (
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: 5,
+              bgcolor: theme.m3.surfaceContainerLowest,
+              border: `1px solid ${theme.m3.outlineVariant}66`,
+            }}
+          >
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.2 }}>
+              <Stack direction="row" spacing={0.8} alignItems="center">
+                <CalculateRoundedIcon fontSize="small" color="primary" />
+                <Typography variant="subtitle2" fontWeight={800}>
+                  Note Tolerance Calculator
+                </Typography>
+              </Stack>
+              <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
+                Budget -{tolerances.lossBudget.toFixed(2)}%
+              </Typography>
+            </Stack>
+
+            <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+              {TOLERANCE_TARGETS.map((t) => {
+                const active = toleranceTarget === t.value;
+                return (
+                  <Chip
+                    key={t.value}
+                    size="small"
+                    clickable
+                    label={t.label}
+                    onClick={() => setToleranceTarget(t.value)}
+                    sx={{
+                      minHeight: 28,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor: active ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
+                      color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                );
+              })}
+            </Stack>
+
+            <Grid container spacing={1}>
+              {(
+                [
+                  {
+                    label: 'Tap / Touch Great',
+                    max: tolerances.allowed.tapGreats,
+                    unit: tolerances.unitLoss.tapGreat,
+                  },
+                  ...(tolerances.allowed.holdGreats !== null
+                    ? [
+                        {
+                          label: 'Hold Great',
+                          max: tolerances.allowed.holdGreats,
+                          unit: tolerances.unitLoss.holdGreat,
+                        },
+                      ]
+                    : []),
+                  ...(tolerances.allowed.slideGreats !== null
+                    ? [
+                        {
+                          label: 'Slide Great',
+                          max: tolerances.allowed.slideGreats,
+                          unit: tolerances.unitLoss.slideGreat,
+                        },
+                      ]
+                    : []),
+                  {
+                    label: 'Tap Miss',
+                    max: tolerances.allowed.tapMisses,
+                    unit: tolerances.unitLoss.tapMiss,
+                  },
+                  ...(tolerances.allowed.break2550 !== null
+                    ? [
+                        {
+                          label: 'Break 2550 (PERF)',
+                          max: tolerances.allowed.break2550,
+                          unit: tolerances.unitLoss.break2550,
+                        },
+                      ]
+                    : []),
+                  ...(tolerances.allowed.break2000 !== null
+                    ? [
+                        {
+                          label: 'Break 2000 (GRT)',
+                          max: tolerances.allowed.break2000,
+                          unit: tolerances.unitLoss.break2000,
+                        },
+                      ]
+                    : []),
+                ] as Array<{ label: string; max: number; unit: number }>
+              ).map((entry) => (
+                <Grid key={entry.label} size={{ xs: 6 }}>
+                  <Box sx={{ p: 1.15, borderRadius: 3, bgcolor: theme.m3.surfaceContainerLow }}>
+                    <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" noWrap>
+                      {entry.label}
+                    </Typography>
+                    <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={0.5}>
+                      <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
+                        {entry.max} max
+                      </Typography>
+                      <Typography variant="caption" className="mono-num" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
+                        -{entry.unit.toFixed(3)}%
+                      </Typography>
+                    </Stack>
+                  </Box>
+                </Grid>
+              ))}
+            </Grid>
           </Box>
         )}
 
@@ -638,8 +1008,8 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
               label={simAp ? 'AP (+1) ✓' : 'AP (+1)'}
               onClick={() => setSimAp((v) => !v)}
               sx={{
-                height: 22,
-                fontSize: '0.68rem',
+                height: 28,
+                fontSize: '0.7rem',
                 fontWeight: 800,
                 bgcolor: simAp ? '#f59e0b' : theme.m3.surfaceContainerLowest,
                 color: simAp ? '#fff' : theme.m3.onSurface,

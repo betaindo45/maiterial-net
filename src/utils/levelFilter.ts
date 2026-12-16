@@ -93,6 +93,8 @@ export function matchesLevelRange(
 
 export interface FolderStatsSummary {
   count: number;
+  playedCount: number;
+  unplayedCount: number;
   avgAchievement: number;
   sssCount: number;
   sssPlusCount: number;
@@ -107,6 +109,8 @@ export function computeFolderStats(songs: SongScore[]): FolderStatsSummary {
   if (count === 0) {
     return {
       count: 0,
+      playedCount: 0,
+      unplayedCount: 0,
       avgAchievement: 0,
       sssCount: 0,
       sssPlusCount: 0,
@@ -117,6 +121,8 @@ export function computeFolderStats(songs: SongScore[]): FolderStatsSummary {
     };
   }
 
+  let playedCount = 0;
+  let unplayedCount = 0;
   let achSum = 0;
   let sssCount = 0;
   let sssPlusCount = 0;
@@ -127,6 +133,11 @@ export function computeFolderStats(songs: SongScore[]): FolderStatsSummary {
   let ratedCount = 0;
 
   for (const s of songs) {
+    if (s.isUnplayed) {
+      unplayedCount += 1;
+      continue;
+    }
+    playedCount += 1;
     achSum += s.achievement;
     if (s.achievement >= 100.0) sssCount += 1;
     if (s.achievement >= 100.5) sssPlusCount += 1;
@@ -141,7 +152,9 @@ export function computeFolderStats(songs: SongScore[]): FolderStatsSummary {
 
   return {
     count,
-    avgAchievement: achSum / count,
+    playedCount,
+    unplayedCount,
+    avgAchievement: playedCount > 0 ? achSum / playedCount : 0,
     sssCount,
     sssPlusCount,
     fcCount,

@@ -95,6 +95,8 @@ let exactMap = new Map<string, ZetarakuSong>();
 let normalizedMap = new Map<string, ZetarakuSong>();
 let utageExactMap = new Map<string, ZetarakuSong>();
 let utageNormMap = new Map<string, ZetarakuSong>();
+let allCatalogSongs: ZetarakuSong[] = [];
+let cachedRegionCharts: Partial<Record<'intl' | 'jp', { loadedAt: number; charts: SongScore[] }>> = {};
 let loadedAt = 0;
 let catalogUpdateTime = '';
 let catalogCount = 0;
@@ -226,6 +228,8 @@ function indexSongs(payload: ZetarakuPayload): void {
   normalizedMap = nextNorm;
   utageExactMap = nextUtageExact;
   utageNormMap = nextUtageNorm;
+  allCatalogSongs = Array.isArray(payload.songs) ? payload.songs : [];
+  cachedRegionCharts = {};
   catalogCount = payload.songs?.length || 0;
   catalogUpdateTime = payload.updateTime || '';
   loadedAt = Date.now();
@@ -560,4 +564,144 @@ export function enrichFavoriteSong(fav: FavoriteSongItem): FavoriteSongItem {
     version: entry.version || undefined,
     jacketUrl: img ? `${CDN_BASE}/img/cover-m/${img}` : fav.jacketUrl,
   };
+}
+
+const DIFF_TO_INDEX: Record<Difficulty, 0 | 1 | 2 | 3 | 4> = {
+  Basic: 0,
+  Advanced: 1,
+  Expert: 2,
+  Master: 3,
+  'Re:MASTER': 4,
+};
+
+function getRegionCatalogCharts(region: 'intl' | 'jp'): SongScore[] {
+  const cached = cachedRegionCharts[region];
+  if (cached && cached.loadedAt === loadedAt) return cached.charts;
+
+  const charts: SongScore[] = [];
+  for (const song of allCatalogSongs) {
+    if (!song || typeof song !== 'object' || typeof song.title !== 'string' || !song.title) continue;
+    if (!Array.isArray(song.sheets) || song.sheets.length === 0) continue;
+
+    const genreEn = Object.hasOwn(GENRE_TRANSLATIONS, song.category)
+      ? GENRE_TRANSLATIONS[song.category]
+      : song.category;
+    const img = safeImageName(song.imageName);
+    const jacketUrl = img ? `${CDN_BASE}/img/cover-m/${img}` : undefined;
+    const jacketFullUrl = img ? `${CDN_BASE}/img/cover/${img}` : undefined;
+    const zetarakuUrl = `https://arcade-songs.zetaraku.dev/maimai/?title=${encodeURIComponent(song.title)}`;
+
+    const otherCharts: CatalogSheetSummary[] = song.sheets
+      .filter((s) => s && (s.type === 'dx' || s.type === 'std') && Object.hasOwn(DIFF_FROM_ZETARAKU, s.difficulty))
+      .map((s) => ({
+        type: s.type === 'dx' ? 'DX' : 'STD',
+        difficulty: DIFF_FROM_ZETARAKU[s.difficulty],
+        level: s.level,
+        levelValue: s.internalLevelValue ?? s.levelValue,
+        internalLevel: s.internalLevelValue ?? undefined,
+        noteDesigner: s.noteDesigner && s.noteDesigner !== '-' ? s.noteDesigner : undefined,
+        noteCounts: s.noteCounts,
+        regions: s.regions,
+        version: s.version || song.version,
+      }));
+
+    for (let idx = 0; idx < song.sheets.length; idx++) {
+      const sh = song.sheets[idx];
+      if (!sh || typeof sh !== 'object') continue;
+      if (sh.regions) {
+        if (region === 'intl' && !sh.regions.intl) continue;
+        if (region === 'jp' && !sh.regions.jp) continue;
+      }
+
+      const isUtage = sh.type === 'utage' || song.category === '宴会場';
+      let chartType: ChartType;
+      let difficulty: Difficulty;
+      let utageType: string | undefined;
+
+      if (isUtage) {
+        chartType = 'UTAGE';
+        difficulty = 'Master';
+        utageType =
+          typeof sh.difficulty === 'string'
+            ? sh.difficulty.replace(/[\[\]【】\s]/g, '').trim() || undefined
+            : undefined;
+      } else if (sh.type === 'dx' || sh.type === 'std') {
+        if (!Object.hasOwn(DIFF_FROM_ZETARAKU, sh.difficulty)) continue;
+        chartType = sh.type === 'dx' ? 'DX' : 'STD';
+        difficulty = DIFF_FROM_ZETARAKU[sh.difficulty];
+      } else {
+        continue;
+      }
+
+      const levelValue = sh.internalLevelValue ?? sh.levelValue ?? 0;
+      const dxScoreMax = sh.noteCounts?.total && sh.noteCounts.total > 0 ? sh.noteCounts.total * 3 : 0;
+
+      charts.push({
+        id: `catalog-${region}-${song.songId || song.title}-${chartType}-${difficulty}-${idx}`,
+        title: song.title,
+        genre: isUtage ? 'UTAGE' : genreEn || 'maimai',
+        difficulty,
+        diffIndex: DIFF_TO_INDEX[difficulty],
+        chartType,
+        ...(utageType ? { utageType } : {}),
+        level: sh.level || '—',
+        levelValue,
+        achievement: 0,
+        rank: 'None',
+        fc: '',
+        fs: '',
+        dxScore: 0,
+        dxScoreMax,
+        dxStars: 0,
+        rating: 0,
+        isUnplayed: true,
+        artist: song.artist || undefined,
+        bpm: song.bpm ?? null,
+        version: sh.version || song.version || undefined,
+        releaseDate: song.releaseDate ?? null,
+        isLocked: song.isLocked,
+        comment: song.comment ?? null,
+        jacketUrl,
+        jacketFullUrl,
+        noteDesigner: sh.noteDesigner && sh.noteDesigner !== '-' ? sh.noteDesigner : undefined,
+        noteCounts: sh.noteCounts,
+        regions: sh.regions,
+        otherCharts,
+        zetarakuUrl,
+      });
+    }
+  }
+
+  cachedRegionCharts[region] = { loadedAt, charts };
+  return charts;
+}
+
+/**
+ * Load Zetaraku catalog charts for the given region and return only charts not present in playedSongs.
+ */
+export async function buildUnplayedCatalogCharts(
+  playedSongs: SongScore[],
+  region: 'intl' | 'jp' = 'intl'
+): Promise<SongScore[]> {
+  await ensureCatalogLoaded();
+  const catalogCharts = getRegionCatalogCharts(region);
+  if (catalogCharts.length === 0) return [];
+
+  const playedKeys = new Set<string>();
+  for (const s of playedSongs) {
+    const norm = normalizeTitle(s.title);
+    playedKeys.add(`${norm}::${s.difficulty}::${s.chartType}`);
+    if (s.chartType === 'UTAGE') {
+      playedKeys.add(`${normalizeTitle(stripUtagePrefix(s.title))}::UTAGE`);
+    }
+  }
+
+  return catalogCharts.filter((c) => {
+    const norm = normalizeTitle(c.title);
+    if (playedKeys.has(`${norm}::${c.difficulty}::${c.chartType}`)) return false;
+    if (c.chartType === 'UTAGE' && playedKeys.has(`${normalizeTitle(stripUtagePrefix(c.title))}::UTAGE`)) {
+      return false;
+    }
+    return true;
+  });
 }
