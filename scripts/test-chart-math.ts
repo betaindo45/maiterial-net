@@ -191,4 +191,29 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   assert.equal(detectActiveNewsMaintenance([restoredPost, scheduledPost], outsideDaily), null);
 }
 
+// Case 10: Real play from screenshot (97.5681%) -> Break splits (11-8) & (2-0-1), weights, and column totals
+{
+  const judgements: NoteJudgementRow[] = [
+    { type: 'Tap', critical: 290, perfect: 245, great: 67, good: 2, miss: 12 },
+    { type: 'Hold', critical: 12, perfect: 7, great: 1, good: 1, miss: 0 },
+    { type: 'Slide', critical: 163, perfect: 0, great: 1, good: 3, miss: 0 },
+    { type: 'Touch', critical: 0, perfect: 0, great: 0, good: 0, miss: 0 },
+    { type: 'Break', critical: 13, perfect: 19, great: 3, good: 0, miss: 1 },
+  ];
+  const res = computeJudgementLosses(judgements, 97.5681);
+  assert.ok(res);
+  assert.equal(res.breakSolved, true);
+  assert.deepEqual(res.rows.Break!.perfectSplit, [11, 8]);
+  assert.deepEqual(res.rows.Break!.greatSplit, [2, 0, 1]);
+  approx(res.rows.Tap!.weightPct, 46.0045, 1e-3);
+  approx(res.rows.Hold!.weightPct, 3.1367, 1e-3);
+  approx(res.rows.Slide!.weightPct, 37.4160, 1e-3);
+  approx(res.rows.Break!.weightPct, 14.4429, 1e-3);
+  // Column totals include Break Great (-1.0754% + -0.3861% = -1.4615%)
+  approx(res.columnTotals.perfect!.min, 0.1875, 1e-4);
+  approx(res.columnTotals.great!.min, 1.4615, 2e-4);
+  approx(res.columnTotals.good!.min, 0.4854, 2e-4);
+  approx(res.columnTotals.miss!.min, 1.2974, 2e-4);
+}
+
 console.log('All Phase 1 fix assertions (math, demo consistency, folder stats, maintenance detector) passed!');

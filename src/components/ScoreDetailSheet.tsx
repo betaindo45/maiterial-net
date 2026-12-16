@@ -341,24 +341,82 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
               <Table size="small">
                 <TableHead>
                   <TableRow>
-                    <TableCell sx={{ px: 0.5, fontWeight: 700, fontSize: '0.7rem' }}>Type</TableCell>
-                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#f59e0b' }}>
+                    <TableCell sx={{ px: 0.5, fontWeight: 700, fontSize: '0.7rem', verticalAlign: 'top' }}>
+                      Type
+                    </TableCell>
+                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#f59e0b', verticalAlign: 'top' }}>
                       CRIT
                     </TableCell>
-                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#fb923c' }}>
+                    <TableCell
+                      align="right"
+                      sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#fb923c', verticalAlign: 'top' }}
+                      title={formatLossCell(lossBreakdown?.columnTotals.perfect, 4) || undefined}
+                    >
                       PERF
+                      {lossBreakdown?.columnTotals.perfect && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          className="mono-num"
+                          sx={{ fontSize: '0.58rem', lineHeight: 1.15, fontWeight: 700, whiteSpace: 'nowrap' }}
+                        >
+                          {formatLossCell(lossBreakdown.columnTotals.perfect, 2)}
+                        </Typography>
+                      )}
                     </TableCell>
-                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#ec4899' }}>
+                    <TableCell
+                      align="right"
+                      sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#ec4899', verticalAlign: 'top' }}
+                      title={formatLossCell(lossBreakdown?.columnTotals.great, 4) || undefined}
+                    >
                       GRT
+                      {lossBreakdown?.columnTotals.great && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          className="mono-num"
+                          sx={{ fontSize: '0.58rem', lineHeight: 1.15, fontWeight: 700, whiteSpace: 'nowrap' }}
+                        >
+                          {formatLossCell(lossBreakdown.columnTotals.great, 2)}
+                        </Typography>
+                      )}
                     </TableCell>
-                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#22c55e' }}>
+                    <TableCell
+                      align="right"
+                      sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#22c55e', verticalAlign: 'top' }}
+                      title={formatLossCell(lossBreakdown?.columnTotals.good, 4) || undefined}
+                    >
                       GOOD
+                      {lossBreakdown?.columnTotals.good && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          className="mono-num"
+                          sx={{ fontSize: '0.58rem', lineHeight: 1.15, fontWeight: 700, whiteSpace: 'nowrap' }}
+                        >
+                          {formatLossCell(lossBreakdown.columnTotals.good, 2)}
+                        </Typography>
+                      )}
                     </TableCell>
-                    <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#94a3b8' }}>
+                    <TableCell
+                      align="right"
+                      sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: '#94a3b8', verticalAlign: 'top' }}
+                      title={formatLossCell(lossBreakdown?.columnTotals.miss, 4) || undefined}
+                    >
                       MISS
+                      {lossBreakdown?.columnTotals.miss && (
+                        <Typography
+                          component="span"
+                          display="block"
+                          className="mono-num"
+                          sx={{ fontSize: '0.58rem', lineHeight: 1.15, fontWeight: 700, whiteSpace: 'nowrap' }}
+                        >
+                          {formatLossCell(lossBreakdown.columnTotals.miss, 2)}
+                        </Typography>
+                      )}
                     </TableCell>
                     {lossBreakdown && (
-                      <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: 'error.main' }}>
+                      <TableCell align="right" sx={{ px: 0.45, fontWeight: 700, fontSize: '0.7rem', color: 'error.main', verticalAlign: 'top' }}>
                         LOST
                       </TableCell>
                     )}
@@ -372,10 +430,22 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                     const goodLoss = formatLossCell(rowLoss?.good, 4);
                     const missLoss = formatLossCell(rowLoss?.miss, 4);
                     const rowTotalText = formatLossCell(rowLoss?.rowTotal, 4);
+                    const perfSplit = rowLoss?.perfectSplit;
+                    const greatSplit = rowLoss?.greatSplit;
                     return (
                       <TableRow key={row.type}>
-                        <TableCell sx={{ px: 0.5, fontWeight: 600, fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+                        <TableCell sx={{ px: 0.5, fontWeight: 600, fontSize: '0.75rem', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
                           {row.type}
+                          {rowLoss && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.58rem', lineHeight: 1.15, color: 'text.secondary', fontWeight: 500 }}
+                            >
+                              ({rowLoss.weightPct.toFixed(2)}%)
+                            </Typography>
+                          )}
                         </TableCell>
                         <TableCell align="right" className="mono-num" sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}>
                           {row.critical}
@@ -384,8 +454,23 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                           align="right"
                           className="mono-num"
                           sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
+                          title={
+                            perfSplit
+                              ? `Break 2550: ${perfSplit[0]}, Break 2500: ${perfSplit[1]}`
+                              : undefined
+                          }
                         >
                           {row.perfect}
+                          {perfSplit && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.58rem', lineHeight: 1.15, color: '#fb923c', whiteSpace: 'nowrap' }}
+                            >
+                              ({perfSplit[0]}-{perfSplit[1]})
+                            </Typography>
+                          )}
                           {perfLoss && (
                             <Typography
                               component="span"
@@ -401,8 +486,23 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                           align="right"
                           className="mono-num"
                           sx={{ px: 0.45, fontSize: '0.75rem', verticalAlign: 'top' }}
+                          title={
+                            greatSplit
+                              ? `Break 2000: ${greatSplit[0]}, 1500: ${greatSplit[1]}, 1250: ${greatSplit[2]}`
+                              : undefined
+                          }
                         >
                           {row.great}
+                          {greatSplit && (
+                            <Typography
+                              component="span"
+                              display="block"
+                              className="mono-num"
+                              sx={{ fontSize: '0.58rem', lineHeight: 1.15, color: '#ec4899', whiteSpace: 'nowrap' }}
+                            >
+                              ({greatSplit[0]}-{greatSplit[1]}-{greatSplit[2]})
+                            </Typography>
+                          )}
                           {greatLoss && (
                             <Typography
                               component="span"

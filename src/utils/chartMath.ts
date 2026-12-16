@@ -13,11 +13,14 @@ export interface LossCell {
 
 export interface JudgementRowLoss {
   type: NoteJudgementRow['type'];
+  weightPct: number;
   perfect: LossCell | null;
   great: LossCell | null;
   good: LossCell | null;
   miss: LossCell | null;
   rowTotal: LossCell;
+  perfectSplit?: [number, number]; // [2550, 2500] when uniquely solved
+  greatSplit?: [number, number, number]; // [2000, 1500, 1250] when uniquely solved
 }
 
 export interface PlayLossBreakdown {
@@ -25,6 +28,12 @@ export interface PlayLossBreakdown {
   totalLost: number;
   breakSolved: boolean;
   rows: Partial<Record<NoteJudgementRow['type'], JudgementRowLoss>>;
+  columnTotals: {
+    perfect: LossCell | null;
+    great: LossCell | null;
+    good: LossCell | null;
+    miss: LossCell | null;
+  };
 }
 
 export interface ChartToleranceSummary {
@@ -89,6 +98,8 @@ function solveDiscreteBreakSplits(
   perfMax: number;
   greatMin: number;
   greatMax: number;
+  perfectSplit?: [number, number];
+  greatSplit?: [number, number, number];
 } {
   // Base losses for Break Great tiers: 2000 (-500), 1500 (-1000), 1250 (-1250)
   const g2000 = basePctPer500 + 0.6 * bBonus;
@@ -122,10 +133,40 @@ function solveDiscreteBreakSplits(
   let greatMax = -Infinity;
   let matchCount = 0;
 
+  let uniquePerf: [number, number] | null = null;
+  let perfMultiple = false;
+  let uniqueGreat: [number, number, number] | null = null;
+  let greatMultiple = false;
+
+  const recordSolution = (
+    pLoss: number,
+    gLoss: number,
+    pSplit: [number, number],
+    gSplit: [number, number, number]
+  ) => {
+    matchCount += 1;
+    if (pLoss < perfMin) perfMin = pLoss;
+    if (pLoss > perfMax) perfMax = pLoss;
+    if (gLoss < greatMin) greatMin = gLoss;
+    if (gLoss > greatMax) greatMax = gLoss;
+
+    if (!perfMultiple) {
+      if (!uniquePerf) uniquePerf = pSplit;
+      else if (uniquePerf[0] !== pSplit[0] || uniquePerf[1] !== pSplit[1]) perfMultiple = true;
+    }
+    if (!greatMultiple) {
+      if (!uniqueGreat) uniqueGreat = gSplit;
+      else if (
+        uniqueGreat[0] !== gSplit[0] ||
+        uniqueGreat[1] !== gSplit[1] ||
+        uniqueGreat[2] !== gSplit[2]
+      ) {
+        greatMultiple = true;
+      }
+    }
+  };
+
   // For any fixed (n2000, n1500, n1250), n2500 is uniquely determined algebraically!
-  // perfLoss = perfCnt * 0.25 * B + n2500 * 0.25 * B
-  // => n2500 = (targetResidual - greatLoss - perfCnt * 0.25 * B) / (0.25 * B)
-  // This makes search O(greatCnt^2) instead of O(perfCnt * greatCnt^2).
   const stepP = 0.25 * bBonus;
   const maxGreatIter = 120; // shortcut: caps O(G^2) search on extreme break-great plays, falls back to tightened bounds
 
@@ -140,11 +181,7 @@ function solveDiscreteBreakSplits(
 
         if (perfCnt === 0) {
           if (Math.abs(neededP) <= 0.00015) {
-            matchCount += 1;
-            perfMin = 0;
-            perfMax = 0;
-            if (gLoss < greatMin) greatMin = gLoss;
-            if (gLoss > greatMax) greatMax = gLoss;
+            recordSolution(0, gLoss, [0, 0], [n2000, n1500, n1250]);
           }
           continue;
         }
@@ -153,11 +190,7 @@ function solveDiscreteBreakSplits(
         for (let n2500 = Math.max(0, estN2500 - 1); n2500 <= Math.min(perfCnt, estN2500 + 1); n2500++) {
           const pLoss = pAbsMin + n2500 * stepP;
           if (Math.abs(pLoss + gLoss - targetResidual) <= 0.00015) {
-            matchCount += 1;
-            if (pLoss < perfMin) perfMin = pLoss;
-            if (pLoss > perfMax) perfMax = pLoss;
-            if (gLoss < greatMin) greatMin = gLoss;
-            if (gLoss > greatMax) greatMax = gLoss;
+            recordSolution(pLoss, gLoss, [perfCnt - n2500, n2500], [n2000, n1500, n1250]);
           }
         }
       }
@@ -165,7 +198,15 @@ function solveDiscreteBreakSplits(
   }
 
   if (matchCount > 0) {
-    return { solved: true, perfMin, perfMax, greatMin, greatMax };
+    return {
+      solved: true,
+      perfMin,
+      perfMax,
+      greatMin,
+      greatMax,
+      ...(perfCnt > 0 && !perfMultiple && uniquePerf ? { perfectSplit: uniquePerf } : {}),
+      ...(greatCnt > 0 && !greatMultiple && uniqueGreat ? { greatSplit: uniqueGreat } : {}),
+    };
   }
 
   // Fallback within valid physical bounds: tighten intervals against targetResidual
@@ -219,18 +260,31 @@ export function computeJudgementLosses(
 
   const rows: Partial<Record<NoteJudgementRow['type'], JudgementRowLoss>> = {};
   let nonBreakLost = 0;
+  let nonBreakGreatLost = 0;
+  let totalGoodLost = 0;
+  let totalMissLost = 0;
 
   for (const row of judgements) {
     if (row.type === 'Break') continue;
+    const count =
+      (row.critical || 0) +
+      (row.perfect || 0) +
+      (row.great || 0) +
+      (row.good || 0) +
+      (row.miss || 0);
     const w = BASE_WEIGHT[row.type];
     const greatLoss = (row.great || 0) * pct(w * 0.2);
     const goodLoss = (row.good || 0) * pct(w * 0.5);
     const missLoss = (row.miss || 0) * pct(w);
     const sum = greatLoss + goodLoss + missLoss;
     nonBreakLost += sum;
+    nonBreakGreatLost += greatLoss;
+    totalGoodLost += goodLoss;
+    totalMissLost += missLoss;
 
     rows[row.type] = {
       type: row.type,
+      weightPct: pct(count * w),
       perfect: null,
       great: exactCell(greatLoss),
       good: exactCell(goodLoss),
@@ -240,11 +294,14 @@ export function computeJudgementLosses(
   }
 
   let breakSolved = true;
+  let breakPerfCell: LossCell | null = null;
+  let breakGreatCell: LossCell | null = null;
   const breakRow = judgements.find((r) => r.type === 'Break');
   if (breakRow) {
     if (breakCount <= 0) {
       rows.Break = {
         type: 'Break',
+        weightPct: 0,
         perfect: null,
         great: null,
         good: null,
@@ -255,6 +312,9 @@ export function computeJudgementLosses(
       const bBonus = 1.0 / breakCount;
       const goodLoss = (breakRow.good || 0) * (pct(1500) + 0.7 * bBonus);
       const missLoss = (breakRow.miss || 0) * (pct(2500) + 1.0 * bBonus);
+      totalGoodLost += goodLoss;
+      totalMissLost += missLoss;
+
       const perfCnt = breakRow.perfect || 0;
       const greatCnt = breakRow.great || 0;
 
@@ -263,6 +323,8 @@ export function computeJudgementLosses(
 
       let perfCell: LossCell | null = null;
       let greatCell: LossCell | null = null;
+      let perfectSplit: [number, number] | undefined;
+      let greatSplit: [number, number, number] | undefined;
       let rowTotalCell: LossCell;
 
       if (perfCnt === 0 && greatCnt === 0) {
@@ -279,6 +341,8 @@ export function computeJudgementLosses(
         breakSolved = solved.solved;
         perfCell = perfCnt > 0 ? rangeCell(solved.perfMin, solved.perfMax) : null;
         greatCell = greatCnt > 0 ? rangeCell(solved.greatMin, solved.greatMax) : null;
+        perfectSplit = solved.perfectSplit;
+        greatSplit = solved.greatSplit;
 
         if (solved.solved) {
           rowTotalCell = { min: rawBreakTotal, max: rawBreakTotal, exact: true };
@@ -290,22 +354,38 @@ export function computeJudgementLosses(
         }
       }
 
+      breakPerfCell = perfCell;
+      breakGreatCell = greatCell;
+
       rows.Break = {
         type: 'Break',
+        weightPct: pct(breakCount * BASE_WEIGHT.Break) + 1.0,
         perfect: perfCell,
         great: greatCell,
         good: exactCell(goodLoss),
         miss: exactCell(missLoss),
         rowTotal: rowTotalCell,
+        ...(perfectSplit ? { perfectSplit } : {}),
+        ...(greatSplit ? { greatSplit } : {}),
       };
     }
   }
+
+  const totalGreatCell = breakGreatCell
+    ? rangeCell(nonBreakGreatLost + breakGreatCell.min, nonBreakGreatLost + breakGreatCell.max)
+    : exactCell(nonBreakGreatLost);
 
   return {
     maxAchievement,
     totalLost,
     breakSolved,
     rows,
+    columnTotals: {
+      perfect: breakPerfCell,
+      great: totalGreatCell,
+      good: exactCell(totalGoodLost),
+      miss: exactCell(totalMissLost),
+    },
   };
 }
 
