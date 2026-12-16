@@ -17,9 +17,12 @@ import {
   Snackbar,
   Stack,
   TextField,
+  Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
+import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
+import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import ShareRoundedIcon from '@mui/icons-material/ShareRounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
@@ -52,7 +55,13 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
   const theme = useTheme();
   const [filter, setFilter] = useState<FriendFilter>('all');
   const [sortBy, setSortBy] = useState<FriendSort>('rating');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [query, setQuery] = useState('');
+
+  const handleSortChange = (next: FriendSort) => {
+    setSortBy(next);
+    setSortDir(next === 'name' || next === 'delta' ? 'asc' : 'desc');
+  };
   const [snackMsg, setSnackMsg] = useState<string | null>(null);
 
   const pureFriendCode = (profile.friendCode || '').replace(/[^0-9]/g, '');
@@ -82,20 +91,24 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === 'name') return a.name.localeCompare(b.name);
-        if (sortBy === 'delta') {
-          return Math.abs(a.rating - profile.rating) - Math.abs(b.rating - profile.rating);
-        }
-        if (sortBy === 'winrate') {
+        const dir = sortDir === 'asc' ? 1 : -1;
+        let cmp = 0;
+        if (sortBy === 'name') {
+          cmp = a.name.localeCompare(b.name);
+        } else if (sortBy === 'delta') {
+          cmp = Math.abs(a.rating - profile.rating) - Math.abs(b.rating - profile.rating);
+        } else if (sortBy === 'winrate') {
           const totA = (a.vsWins || 0) + (a.vsLosses || 0);
           const totB = (b.vsWins || 0) + (b.vsLosses || 0);
           const wrA = totA > 0 ? (a.vsWins || 0) / totA : -1;
           const wrB = totB > 0 ? (b.vsWins || 0) / totB : -1;
-          return wrB - wrA || b.rating - a.rating;
+          cmp = wrA - wrB || a.rating - b.rating;
+        } else {
+          cmp = a.rating - b.rating;
         }
-        return b.rating - a.rating;
+        return cmp * dir;
       });
-  }, [friends, filter, sortBy, query, profile.rating]);
+  }, [friends, filter, sortBy, sortDir, query, profile.rating]);
 
   const handleCopyCode = async () => {
     if (!hasFriendCode) {
@@ -240,19 +253,41 @@ export function FriendsPage({ profile, friends }: FriendsPageProps) {
               }}
             />
 
-            <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 200 } }}>
-              <InputLabel>Sort Friends</InputLabel>
-              <Select
-                label="Sort Friends"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as FriendSort)}
-              >
-                <MenuItem value="rating">Rating (High → Low)</MenuItem>
-                <MenuItem value="delta">Closest to Your Rating</MenuItem>
-                <MenuItem value="winrate">VS Win Rate</MenuItem>
-                <MenuItem value="name">Player Name (A–Z)</MenuItem>
-              </Select>
-            </FormControl>
+            <Stack direction="row" spacing={0.8} alignItems="center" sx={{ width: { xs: '100%', sm: 'auto' } }}>
+              <FormControl size="small" sx={{ flex: 1, minWidth: { xs: 0, sm: 190 } }}>
+                <InputLabel>Sort Friends</InputLabel>
+                <Select
+                  label="Sort Friends"
+                  value={sortBy}
+                  onChange={(e) => handleSortChange(e.target.value as FriendSort)}
+                >
+                  <MenuItem value="rating">Rating</MenuItem>
+                  <MenuItem value="delta">Closest to Your Rating</MenuItem>
+                  <MenuItem value="winrate">VS Win Rate</MenuItem>
+                  <MenuItem value="name">Player Name</MenuItem>
+                </Select>
+              </FormControl>
+              <Tooltip title={sortDir === 'desc' ? 'Descending' : 'Ascending'}>
+                <IconButton
+                  size="small"
+                  aria-label="Toggle friend sort direction"
+                  onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+                  sx={{
+                    height: 40,
+                    width: 40,
+                    borderRadius: 2.5,
+                    border: `1px solid ${theme.m3.outlineVariant}`,
+                    flexShrink: 0,
+                  }}
+                >
+                  {sortDir === 'desc' ? (
+                    <ArrowDownwardRoundedIcon fontSize="small" />
+                  ) : (
+                    <ArrowUpwardRoundedIcon fontSize="small" />
+                  )}
+                </IconButton>
+              </Tooltip>
+            </Stack>
           </Stack>
 
           {/* Filter Chips */}

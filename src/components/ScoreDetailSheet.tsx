@@ -20,6 +20,8 @@ import {
   useTheme,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
+import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
@@ -41,6 +43,7 @@ import {
 } from '../utils/rating';
 import { maimaiApi } from '../services/api';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
+import { useGrindQueue } from '../utils/grindQueue';
 
 export type InspectableItem =
   | { kind: 'song'; data: SongScore }
@@ -65,6 +68,7 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
   const [simTarget, setSimTarget] = useState<number>(100.5);
   const [simAp, setSimAp] = useState<boolean>(false);
   const [liveDetail, setLiveDetail] = useState<Partial<PlayRecord> | null>(null);
+  const grindQueue = useGrindQueue();
 
   useEffect(() => {
     if (!item) return;
@@ -156,9 +160,30 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
               )}
             </Box>
           </Stack>
-          <IconButton onClick={onClose} aria-label="Close detail sheet">
-            <CloseRoundedIcon />
-          </IconButton>
+          <Stack direction="row" spacing={0.3} alignItems="center" sx={{ flexShrink: 0 }}>
+            <Tooltip
+              title={
+                grindQueue.isPinned(data) ? 'Remove from Grind List' : 'Pin to Grind List'
+              }
+            >
+              <IconButton
+                onClick={() => grindQueue.toggle(data)}
+                aria-label={
+                  grindQueue.isPinned(data) ? 'Remove from Grind List' : 'Pin to Grind List'
+                }
+                sx={{ color: grindQueue.isPinned(data) ? 'warning.main' : 'text.secondary' }}
+              >
+                {grindQueue.isPinned(data) ? (
+                  <BookmarkRoundedIcon />
+                ) : (
+                  <BookmarkBorderRoundedIcon />
+                )}
+              </IconButton>
+            </Tooltip>
+            <IconButton onClick={onClose} aria-label="Close detail sheet">
+              <CloseRoundedIcon />
+            </IconButton>
+          </Stack>
         </Stack>
 
         {/* Main Score Highlight */}

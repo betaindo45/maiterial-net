@@ -6,18 +6,22 @@ import {
   CardContent,
   Chip,
   Grid2 as Grid,
+  IconButton,
   Menu,
   MenuItem,
   Select,
   Stack,
   Tab,
   Tabs,
+  Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
+import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import type { PlayerProfile, RatingBreakdown, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -37,6 +41,7 @@ import {
   type RecommendationTarget,
 } from '../utils/ratingTools';
 import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
+import { useGrindQueue } from '../utils/grindQueue';
 import type { PlayerProgressData } from '../utils/progressHistory';
 
 interface RatingPageProps {
@@ -64,6 +69,7 @@ export function RatingPage({
   const [recTarget, setRecTarget] = useState<RecommendationTarget>('auto');
   const [recMaxGap, setRecMaxGap] = useState<number | 'any'>(2.0);
   const [recSort, setRecSort] = useState<RecommendationSort>('efficiency');
+  const grindQueue = useGrindQueue();
 
   const visibleSongs = useMemo(() => {
     if (tab === 'new') return rating.newSongs;
@@ -432,17 +438,51 @@ export function RatingPage({
                               {rec.bucket === 'new' ? 'NEW B15' : 'OLD B35'}
                               {rec.inCurrentB50 ? ' • IN B50' : ' • ENTRY'}
                             </Typography>
-                            <Chip
-                              size="small"
-                              label={`+${rec.netGain} RT`}
-                              className="mono-num"
-                              sx={{
-                                height: 22,
-                                fontWeight: 800,
-                                bgcolor: 'rgba(22, 163, 74, 0.16)',
-                                color: 'success.main',
-                              }}
-                            />
+                            <Stack direction="row" spacing={0.4} alignItems="center">
+                              <Tooltip
+                                title={
+                                  grindQueue.isPinned(rec.song)
+                                    ? 'Remove from Grind List'
+                                    : 'Pin to Grind List'
+                                }
+                              >
+                                <IconButton
+                                  size="small"
+                                  aria-label={
+                                    grindQueue.isPinned(rec.song)
+                                      ? 'Remove from Grind List'
+                                      : 'Pin to Grind List'
+                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    grindQueue.toggle(rec.song);
+                                  }}
+                                  sx={{
+                                    p: 0.3,
+                                    color: grindQueue.isPinned(rec.song)
+                                      ? 'warning.main'
+                                      : 'text.disabled',
+                                  }}
+                                >
+                                  {grindQueue.isPinned(rec.song) ? (
+                                    <BookmarkRoundedIcon sx={{ fontSize: 18 }} />
+                                  ) : (
+                                    <BookmarkBorderRoundedIcon sx={{ fontSize: 18 }} />
+                                  )}
+                                </IconButton>
+                              </Tooltip>
+                              <Chip
+                                size="small"
+                                label={`+${rec.netGain} RT`}
+                                className="mono-num"
+                                sx={{
+                                  height: 22,
+                                  fontWeight: 800,
+                                  bgcolor: 'rgba(22, 163, 74, 0.16)',
+                                  color: 'success.main',
+                                }}
+                              />
+                            </Stack>
                           </Stack>
                           <Typography variant="subtitle2" fontWeight={800} noWrap sx={{ mt: 0.3 }}>
                             {rec.song.title}

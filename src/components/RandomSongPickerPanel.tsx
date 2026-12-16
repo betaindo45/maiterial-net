@@ -5,8 +5,10 @@ import {
   Card,
   CardContent,
   Chip,
+  FormControl,
   Grid2 as Grid,
   IconButton,
+  InputLabel,
   MenuItem,
   Select,
   Slider,
@@ -22,6 +24,11 @@ import AutorenewRoundedIcon from '@mui/icons-material/AutorenewRounded';
 import type { Difficulty, SongScore } from '../types/maimai';
 import { ChartTypeBadge, DifficultyPill, ScoreBadges, SongArtThumb } from './RatingBadge';
 import type { InspectableItem } from './ScoreDetailSheet';
+import {
+  matchesLevelRange,
+  TRADITIONAL_LEVELS,
+  type LevelFilterMode,
+} from '../utils/levelFilter';
 
 type PracticeStatus = 'any' | 'under-sss' | 'under-sss+' | 'no-fc' | 'no-ap';
 
@@ -44,6 +51,9 @@ interface RandomSongPickerPanelProps {
 
 export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPanelProps) {
   const theme = useTheme();
+  const [levelMode, setLevelMode] = useState<LevelFilterMode>('level');
+  const [minLevel, setMinLevel] = useState<string>('12');
+  const [maxLevel, setMaxLevel] = useState<string>('14+');
   const [levelRange, setLevelRange] = useState<[number, number]>([12.0, 14.5]);
   const [difficulty, setDifficulty] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
@@ -63,8 +73,15 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
 
   const pool = useMemo(() => {
     const [minLv, maxLv] = levelRange;
+    const rangeCriteria = {
+      mode: levelMode,
+      minLevel,
+      maxLevel,
+      minConstant: minLv,
+      maxConstant: maxLv,
+    };
     return songs.filter((s) => {
-      if (s.levelValue < minLv || s.levelValue > maxLv) return false;
+      if (!matchesLevelRange(s, rangeCriteria)) return false;
       if (difficulty !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== difficulty)) return false;
       if (chartType !== 'ALL' && s.chartType !== chartType) return false;
       if (versionFilter !== 'all' && (s.version || '').trim() !== versionFilter) return false;
@@ -74,7 +91,7 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
       if (statusFilter === 'no-ap' && (s.fc === 'AP' || s.fc === 'AP+')) return false;
       return true;
     });
-  }, [songs, levelRange, difficulty, chartType, versionFilter, statusFilter]);
+  }, [songs, levelMode, minLevel, maxLevel, levelRange, difficulty, chartType, versionFilter, statusFilter]);
 
   const handleRollAll = () => {
     const prevSet = new Set(picked);
@@ -126,22 +143,71 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
 
           <Grid container spacing={2} alignItems="center">
             <Grid size={{ xs: 12, md: 5 }}>
-              <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.3 }}>
-                <Typography variant="caption" fontWeight={700} color="text.secondary">
-                  Chart Constant Range
-                </Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.6 }}>
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={levelMode}
+                  onChange={(_, v: LevelFilterMode | null) => v && setLevelMode(v)}
+                  aria-label="Random picker level mode"
+                >
+                  <ToggleButton value="level" sx={{ textTransform: 'none', fontWeight: 700, py: 0.25, px: 1.1, fontSize: '0.72rem' }}>
+                    Level
+                  </ToggleButton>
+                  <ToggleButton value="constant" sx={{ textTransform: 'none', fontWeight: 700, py: 0.25, px: 1.1, fontSize: '0.72rem' }}>
+                    Constant
+                  </ToggleButton>
+                </ToggleButtonGroup>
                 <Typography variant="caption" className="mono-num" fontWeight={800} color="primary.main">
-                  {levelRange[0].toFixed(1)} – {levelRange[1].toFixed(1)}
+                  {levelMode === 'level'
+                    ? `${minLevel || '1'} – ${maxLevel || '15'}`
+                    : `${levelRange[0].toFixed(1)} – ${levelRange[1].toFixed(1)}`}
                 </Typography>
               </Stack>
-              <Slider
-                value={levelRange}
-                min={1.0}
-                max={15.0}
-                step={0.1}
-                onChange={(_, v) => setLevelRange(v as [number, number])}
-                valueLabelDisplay="auto"
-              />
+
+              {levelMode === 'level' ? (
+                <Stack direction="row" spacing={1}>
+                  <FormControl size="small" sx={{ flex: 1 }}>
+                    <InputLabel>Min Lv</InputLabel>
+                    <Select
+                      label="Min Lv"
+                      value={minLevel}
+                      onChange={(e) => setMinLevel(e.target.value)}
+                    >
+                      <MenuItem value="">Any</MenuItem>
+                      {TRADITIONAL_LEVELS.map((lv) => (
+                        <MenuItem key={lv} value={lv}>
+                          {lv}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                  <FormControl size="small" sx={{ flex: 1 }}>
+                    <InputLabel>Max Lv</InputLabel>
+                    <Select
+                      label="Max Lv"
+                      value={maxLevel}
+                      onChange={(e) => setMaxLevel(e.target.value)}
+                    >
+                      <MenuItem value="">Any</MenuItem>
+                      {TRADITIONAL_LEVELS.map((lv) => (
+                        <MenuItem key={lv} value={lv}>
+                          {lv}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Stack>
+              ) : (
+                <Slider
+                  value={levelRange}
+                  min={1.0}
+                  max={15.0}
+                  step={0.1}
+                  onChange={(_, v) => setLevelRange(v as [number, number])}
+                  valueLabelDisplay="auto"
+                />
+              )}
             </Grid>
 
             <Grid size={{ xs: 6, sm: 4, md: 2.3 }}>

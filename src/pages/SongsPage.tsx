@@ -22,7 +22,9 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TableSortLabel,
   Tabs,
+  TextField,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
@@ -39,6 +41,10 @@ import FilterListRoundedIcon from '@mui/icons-material/FilterListRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
+import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
+import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
+import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
+import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import type { Difficulty, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -51,6 +57,14 @@ import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
 import { DIFFICULTY_META } from '../utils/rating';
 import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
+import {
+  computeFolderStats,
+  matchesLevelRange,
+  TRADITIONAL_LEVELS,
+  type LevelFilterMode,
+  type SortDirection,
+} from '../utils/levelFilter';
+import { useGrindQueue } from '../utils/grindQueue';
 
 interface SongsPageProps {
   songs: SongScore[];
@@ -74,11 +88,15 @@ const DIFFS: Array<'All' | Difficulty> = [
 
 const SongTableRow = memo(function SongTableRow({
   song,
+  pinned,
+  onTogglePin,
   onInspect,
   primaryContainer,
   onPrimaryContainer,
 }: {
   song: SongScore;
+  pinned: boolean;
+  onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryContainer: string;
   onPrimaryContainer: string;
@@ -92,6 +110,23 @@ const SongTableRow = memo(function SongTableRow({
     >
       <TableCell sx={{ py: 1.2, px: 1.5, overflow: 'hidden' }}>
         <Stack direction="row" spacing={1.2} alignItems="center" sx={{ minWidth: 0 }}>
+          <Tooltip title={pinned ? 'Remove from Grind List' : 'Pin to Grind List'}>
+            <IconButton
+              size="small"
+              aria-label={pinned ? 'Remove from Grind List' : 'Pin to Grind List'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePin(song);
+              }}
+              sx={{ p: 0.4, color: pinned ? 'warning.main' : 'text.disabled' }}
+            >
+              {pinned ? (
+                <BookmarkRoundedIcon fontSize="small" />
+              ) : (
+                <BookmarkBorderRoundedIcon fontSize="small" />
+              )}
+            </IconButton>
+          </Tooltip>
           <SongArtThumb
             title={song.title}
             difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
@@ -152,6 +187,8 @@ const SongTableRow = memo(function SongTableRow({
 
 const SongGridCard = memo(function SongGridCard({
   song,
+  pinned,
+  onTogglePin,
   onInspect,
   primaryMain,
   primaryContainer,
@@ -159,6 +196,8 @@ const SongGridCard = memo(function SongGridCard({
   outlineVariant,
 }: {
   song: SongScore;
+  pinned: boolean;
+  onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryMain: string;
   primaryContainer: string;
@@ -206,7 +245,24 @@ const SongGridCard = memo(function SongGridCard({
                 <ChartTypeBadge chartType={song.chartType} utageType={song.utageType} />
               </Stack>
             </Box>
-            <IconButton size="small" sx={{ pointerEvents: 'none' }}>
+            <Stack direction="row" spacing={0.2} alignItems="center">
+              <Tooltip title={pinned ? 'Remove from Grind List' : 'Pin to Grind List'}>
+                <IconButton
+                  size="small"
+                  aria-label={pinned ? 'Remove from Grind List' : 'Pin to Grind List'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePin(song);
+                  }}
+                  sx={{ color: pinned ? 'warning.main' : 'text.disabled' }}
+                >
+                  {pinned ? (
+                    <BookmarkRoundedIcon fontSize="small" />
+                  ) : (
+                    <BookmarkBorderRoundedIcon fontSize="small" />
+                  )}
+                </IconButton>
+              </Tooltip>
               <Chip
                 size="small"
                 label={song.chartType === 'UTAGE' ? '—' : song.rating}
@@ -217,7 +273,7 @@ const SongGridCard = memo(function SongGridCard({
                   color: onPrimaryContainer,
                 }}
               />
-            </IconButton>
+            </Stack>
           </Stack>
 
           <Stack
@@ -239,6 +295,8 @@ const SongGridCard = memo(function SongGridCard({
 
 const SongMobileListRow = memo(function SongMobileListRow({
   song,
+  pinned,
+  onTogglePin,
   onInspect,
   primaryContainer,
   onPrimaryContainer,
@@ -247,6 +305,8 @@ const SongMobileListRow = memo(function SongMobileListRow({
   isLast,
 }: {
   song: SongScore;
+  pinned: boolean;
+  onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryContainer: string;
   onPrimaryContainer: string;
@@ -318,19 +378,36 @@ const SongMobileListRow = memo(function SongMobileListRow({
           >
             {song.title}
           </Typography>
-          <Chip
-            size="small"
-            label={song.chartType === 'UTAGE' ? 'UTAGE' : `${song.rating} RT`}
-            className="mono-num"
-            sx={{
-              height: 21,
-              fontSize: '0.7rem',
-              fontWeight: 800,
-              flexShrink: 0,
-              bgcolor: primaryContainer,
-              color: onPrimaryContainer,
-            }}
-          />
+          <Stack direction="row" spacing={0.4} alignItems="center" sx={{ flexShrink: 0 }}>
+            <IconButton
+              size="small"
+              aria-label={pinned ? 'Remove from Grind List' : 'Pin to Grind List'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePin(song);
+              }}
+              sx={{ p: 0.35, color: pinned ? 'warning.main' : 'text.disabled' }}
+            >
+              {pinned ? (
+                <BookmarkRoundedIcon sx={{ fontSize: 18 }} />
+              ) : (
+                <BookmarkBorderRoundedIcon sx={{ fontSize: 18 }} />
+              )}
+            </IconButton>
+            <Chip
+              size="small"
+              label={song.chartType === 'UTAGE' ? 'UTAGE' : `${song.rating} RT`}
+              className="mono-num"
+              sx={{
+                height: 21,
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                flexShrink: 0,
+                bgcolor: primaryContainer,
+                color: onPrimaryContainer,
+              }}
+            />
+          </Stack>
         </Stack>
 
         {/* Row 2: Artist & BPM */}
@@ -409,26 +486,73 @@ export function SongsPage({
   const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
   const [medalFilter, setMedalFilter] = useState<string>('all');
-  const [minLevel, setMinLevel] = useState<number>(0);
+  const [levelMode, setLevelMode] = useState<LevelFilterMode>('level');
+  const [minLevel, setMinLevel] = useState<string>('');
+  const [maxLevel, setMaxLevel] = useState<string>('');
+  const [minConstantStr, setMinConstantStr] = useState<string>('');
+  const [maxConstantStr, setMaxConstantStr] = useState<string>('');
   const [genreFilter, setGenreFilter] = useState<string>('all');
+  const [versionFilter, setVersionFilter] = useState<string>('all');
+  const [pinnedOnly, setPinnedOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortKey>('rating');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const grindQueue = useGrindQueue();
+
+  const parsedMinConst = useMemo(() => {
+    const t = minConstantStr.trim();
+    if (!t) return null;
+    const n = Number(t);
+    return Number.isFinite(n) && n >= 1 && n <= 15.5 ? n : null;
+  }, [minConstantStr]);
+
+  const parsedMaxConst = useMemo(() => {
+    const t = maxConstantStr.trim();
+    if (!t) return null;
+    const n = Number(t);
+    return Number.isFinite(n) && n >= 1 && n <= 15.5 ? n : null;
+  }, [maxConstantStr]);
+
+  const hasLevelRangeFilter =
+    levelMode === 'level'
+      ? Boolean(minLevel || maxLevel)
+      : parsedMinConst !== null || parsedMaxConst !== null;
 
   const activeExtraFilterCount =
     (chartType !== 'ALL' ? 1 : 0) +
-    (minLevel > 0 ? 1 : 0) +
+    (hasLevelRangeFilter ? 1 : 0) +
     (genreFilter !== 'all' ? 1 : 0) +
-    (medalFilter !== 'all' ? 1 : 0);
+    (versionFilter !== 'all' ? 1 : 0) +
+    (medalFilter !== 'all' ? 1 : 0) +
+    (pinnedOnly ? 1 : 0);
 
   const handleResetExtraFilters = () => {
     setChartType('ALL');
-    setMinLevel(0);
+    setMinLevel('');
+    setMaxLevel('');
+    setMinConstantStr('');
+    setMaxConstantStr('');
     setGenreFilter('all');
+    setVersionFilter('all');
     setMedalFilter('all');
+    setPinnedOnly(false);
+  };
+
+  const handleSortFieldChange = (nextKey: SortKey) => {
+    setSortBy(nextKey);
+    setSortDir(nextKey === 'title' ? 'asc' : 'desc');
+  };
+
+  const handleTableHeaderSort = (key: SortKey) => {
+    if (sortBy === key) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      handleSortFieldChange(key);
+    }
   };
 
   const deferredQuery = useDeferredValue(searchQuery);
@@ -448,47 +572,113 @@ export function SongsPage({
     return ['all', ...Array.from(set)];
   }, [songs]);
 
+  const versions = useMemo(() => {
+    const set = new Set(
+      songs
+        .map((s) => (s.version || '').trim())
+        .filter((v) => v.length > 0)
+    );
+    return ['all', ...Array.from(set)];
+  }, [songs]);
+
   const filtered = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     const out: SongScore[] = [];
+    const rangeCriteria = {
+      mode: levelMode,
+      minLevel,
+      maxLevel,
+      minConstant: parsedMinConst,
+      maxConstant: parsedMaxConst,
+    };
     for (let i = 0; i < indexedSongs.length; i++) {
       const { song: s, hay } = indexedSongs[i];
       if (diffFilter !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== diffFilter)) continue;
       if (chartType !== 'ALL' && s.chartType !== chartType) continue;
-      if (minLevel > 0 && s.levelValue < minLevel) continue;
+      if (pinnedOnly && !grindQueue.isPinned(s)) continue;
+      if (!matchesLevelRange(s, rangeCriteria)) continue;
       if (genreFilter !== 'all' && s.genre !== genreFilter) continue;
+      if (versionFilter !== 'all' && (s.version || '').trim() !== versionFilter) continue;
       if (medalFilter === 'sss+' && s.rank !== 'SSS+') continue;
+      if (medalFilter === 'under-sss+' && s.achievement >= 100.5) continue;
+      if (medalFilter === 'near-sss+' && (s.achievement < 99.5 || s.achievement >= 100.5)) continue;
       if (medalFilter === 'under-sss' && s.achievement >= 100.0) continue;
       if (medalFilter === 'ap' && s.fc !== 'AP' && s.fc !== 'AP+') continue;
+      if (medalFilter === 'no-ap' && (s.fc === 'AP' || s.fc === 'AP+')) continue;
       if (medalFilter === 'fc' && !s.fc) continue;
       if (medalFilter === 'no-fc' && s.fc) continue;
+      if (medalFilter === 'fdx' && s.fs !== 'FDX' && s.fs !== 'FDX+') continue;
+      if (medalFilter === 'fs' && !s.fs) continue;
       if (q && !hay.includes(q)) continue;
       out.push(s);
     }
+    const dir = sortDir === 'asc' ? 1 : -1;
     return out.sort((a, b) => {
+      let cmp = 0;
       switch (sortBy) {
         case 'achievement':
-          return b.achievement - a.achievement;
+          cmp = a.achievement - b.achievement;
+          break;
         case 'level':
-          return b.levelValue - a.levelValue || b.achievement - a.achievement;
+          cmp = a.levelValue - b.levelValue || a.achievement - b.achievement;
+          break;
         case 'dxPct': {
           const pctA = a.dxScoreMax ? a.dxScore / a.dxScoreMax : 0;
           const pctB = b.dxScoreMax ? b.dxScore / b.dxScoreMax : 0;
-          return pctB - pctA;
+          cmp = pctA - pctB;
+          break;
         }
         case 'title':
-          return a.title.localeCompare(b.title);
+          cmp = a.title.localeCompare(b.title);
+          break;
         case 'rating':
         default:
-          return b.rating - a.rating || b.achievement - a.achievement;
+          cmp = a.rating - b.rating || a.achievement - b.achievement;
+          break;
       }
+      return cmp * dir;
     });
-  }, [indexedSongs, deferredQuery, diffFilter, chartType, minLevel, genreFilter, medalFilter, sortBy]);
+  }, [
+    indexedSongs,
+    deferredQuery,
+    diffFilter,
+    chartType,
+    pinnedOnly,
+    grindQueue,
+    levelMode,
+    minLevel,
+    maxLevel,
+    parsedMinConst,
+    parsedMaxConst,
+    genreFilter,
+    versionFilter,
+    medalFilter,
+    sortBy,
+    sortDir,
+  ]);
+
+  const folderStats = useMemo(() => computeFolderStats(filtered), [filtered]);
 
   // Reset progressive render window whenever filters or sort change
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [deferredQuery, diffFilter, chartType, minLevel, genreFilter, medalFilter, sortBy, viewMode]);
+  }, [
+    deferredQuery,
+    diffFilter,
+    chartType,
+    pinnedOnly,
+    levelMode,
+    minLevel,
+    maxLevel,
+    parsedMinConst,
+    parsedMaxConst,
+    genreFilter,
+    versionFilter,
+    medalFilter,
+    sortBy,
+    sortDir,
+    viewMode,
+  ]);
 
   const loadMore = useCallback(() => {
     setVisibleCount((prev) => Math.min(filtered.length, prev + PAGE_SIZE));
@@ -679,17 +869,12 @@ export function SongsPage({
             </Typography>
           </Box>
 
-          {/* Difficulty Filter Chips */}
-          <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+          {/* Difficulty Filter Chips + Grind List Pin Filter */}
+          <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mb: 2 }}>
             {DIFFS.map((d) => {
               const active = diffFilter === d;
               const diffColor = d === 'All' ? theme.palette.primary.main : DIFFICULTY_META[d].color;
-              const handleExport = async (format: ScoreExportFormat) => {
-    setExportAnchor(null);
-    await exportScoresFile(format, { songs });
-  };
-
-  return (
+              return (
                 <Chip
                   key={d}
                   label={d}
@@ -709,25 +894,66 @@ export function SongsPage({
                 />
               );
             })}
+            <Chip
+              icon={
+                pinnedOnly ? (
+                  <BookmarkRoundedIcon sx={{ fontSize: 16, color: '#fff !important' }} />
+                ) : (
+                  <BookmarkBorderRoundedIcon sx={{ fontSize: 16 }} />
+                )
+              }
+              label={`Grind List (${grindQueue.count})`}
+              onClick={() => setPinnedOnly((v) => !v)}
+              sx={{
+                borderRadius: 999,
+                fontWeight: 700,
+                bgcolor: pinnedOnly ? '#D97706' : theme.m3.surfaceContainerHigh,
+                color: pinnedOnly ? '#fff' : theme.m3.onSurfaceVariant,
+                '&:hover': {
+                  bgcolor: pinnedOnly ? '#B45309' : theme.m3.surfaceContainerHighest,
+                },
+              }}
+            />
           </Stack>
 
-          {/* Mobile Always-Visible Sort + Collapsible Filters Bar */}
+          {/* Mobile Always-Visible Sort + Asc/Desc + Collapsible Filters Bar */}
           {isMobile && (
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: mobileFiltersOpen ? 1.5 : 0 }}>
+            <Stack direction="row" spacing={0.8} alignItems="center" sx={{ mb: mobileFiltersOpen ? 1.5 : 0 }}>
               <FormControl size="small" sx={{ flex: 1, minWidth: 0 }}>
                 <InputLabel>Sort By</InputLabel>
                 <Select
                   label="Sort By"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  onChange={(e) => handleSortFieldChange(e.target.value as SortKey)}
                 >
-                  <MenuItem value="rating">DX Rating (High → Low)</MenuItem>
+                  <MenuItem value="rating">DX Rating</MenuItem>
                   <MenuItem value="achievement">Achievement %</MenuItem>
                   <MenuItem value="level">Chart Constant</MenuItem>
                   <MenuItem value="dxPct">DX Score %</MenuItem>
-                  <MenuItem value="title">Song Title (A–Z)</MenuItem>
+                  <MenuItem value="title">Song Title</MenuItem>
                 </Select>
               </FormControl>
+
+              <Tooltip title={sortDir === 'desc' ? 'Descending (High → Low)' : 'Ascending (Low → High)'}>
+                <IconButton
+                  size="small"
+                  aria-label="Toggle sort direction"
+                  onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+                  sx={{
+                    height: 40,
+                    width: 40,
+                    borderRadius: 2.5,
+                    border: `1px solid ${theme.m3.outlineVariant}`,
+                    flexShrink: 0,
+                  }}
+                >
+                  {sortDir === 'desc' ? (
+                    <ArrowDownwardRoundedIcon fontSize="small" />
+                  ) : (
+                    <ArrowUpwardRoundedIcon fontSize="small" />
+                  )}
+                </IconButton>
+              </Tooltip>
 
               <Button
                 size="small"
@@ -751,7 +977,7 @@ export function SongsPage({
           {/* Secondary Filter Controls (Collapsible on Mobile, Always Open on Tablet/Desktop) */}
           <Collapse in={!isMobile || mobileFiltersOpen} unmountOnExit={false}>
             <Grid container spacing={1.5} alignItems="center">
-              <Grid size={{ xs: 6, sm: 3, md: 2.2 }}>
+              <Grid size={{ xs: 6, sm: 4, md: 2 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>Chart Type</InputLabel>
                   <Select
@@ -771,26 +997,103 @@ export function SongsPage({
                 </FormControl>
               </Grid>
 
-              <Grid size={{ xs: 6, sm: 3, md: 2.2 }}>
-                <FormControl fullWidth size="small">
-                  <InputLabel>Min Level</InputLabel>
-                  <Select
-                    label="Min Level"
-                    value={minLevel}
-                    onChange={(e) => setMinLevel(Number(e.target.value))}
+              {/* Level vs Chart Constant Mode + Min/Max */}
+              <Grid size={{ xs: 12, sm: 8, md: 4.5 }}>
+                <Stack direction="row" spacing={0.8} alignItems="center">
+                  <ToggleButtonGroup
+                    size="small"
+                    exclusive
+                    value={levelMode}
+                    onChange={(_, v: LevelFilterMode | null) => v && setLevelMode(v)}
+                    aria-label="Level filter mode"
+                    sx={{ flexShrink: 0 }}
                   >
-                    <MenuItem value={0}>Any Level</MenuItem>
-                    <MenuItem value={12}>12+</MenuItem>
-                    <MenuItem value={13}>13+</MenuItem>
-                    <MenuItem value={13.6}>13+ (13.6+)</MenuItem>
-                    <MenuItem value={14}>14+</MenuItem>
-                    <MenuItem value={14.6}>14+ (14.6+)</MenuItem>
-                    <MenuItem value={15}>15 Only</MenuItem>
+                    <ToggleButton value="level" sx={{ textTransform: 'none', fontWeight: 700, px: 1.1, py: 0.85 }}>
+                      Level
+                    </ToggleButton>
+                    <ToggleButton value="constant" sx={{ textTransform: 'none', fontWeight: 700, px: 1.1, py: 0.85 }}>
+                      Constant
+                    </ToggleButton>
+                  </ToggleButtonGroup>
+
+                  {levelMode === 'level' ? (
+                    <>
+                      <FormControl size="small" sx={{ flex: 1, minWidth: 0 }}>
+                        <InputLabel>Min Lv</InputLabel>
+                        <Select
+                          label="Min Lv"
+                          value={minLevel}
+                          onChange={(e) => setMinLevel(e.target.value)}
+                        >
+                          <MenuItem value="">Any</MenuItem>
+                          {TRADITIONAL_LEVELS.map((lv) => (
+                            <MenuItem key={lv} value={lv}>
+                              {lv}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                      <FormControl size="small" sx={{ flex: 1, minWidth: 0 }}>
+                        <InputLabel>Max Lv</InputLabel>
+                        <Select
+                          label="Max Lv"
+                          value={maxLevel}
+                          onChange={(e) => setMaxLevel(e.target.value)}
+                        >
+                          <MenuItem value="">Any</MenuItem>
+                          {TRADITIONAL_LEVELS.map((lv) => (
+                            <MenuItem key={lv} value={lv}>
+                              {lv}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                    </>
+                  ) : (
+                    <>
+                      <TextField
+                        size="small"
+                        type="number"
+                        label="Min CC"
+                        placeholder="1.0"
+                        value={minConstantStr}
+                        onChange={(e) => setMinConstantStr(e.target.value)}
+                        slotProps={{ htmlInput: { min: 1, max: 15.5, step: 0.1 } }}
+                        sx={{ flex: 1, minWidth: 0 }}
+                      />
+                      <TextField
+                        size="small"
+                        type="number"
+                        label="Max CC"
+                        placeholder="15.0"
+                        value={maxConstantStr}
+                        onChange={(e) => setMaxConstantStr(e.target.value)}
+                        slotProps={{ htmlInput: { min: 1, max: 15.5, step: 0.1 } }}
+                        sx={{ flex: 1, minWidth: 0 }}
+                      />
+                    </>
+                  )}
+                </Stack>
+              </Grid>
+
+              <Grid size={{ xs: 6, sm: 4, md: 1.8 }}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>Version</InputLabel>
+                  <Select
+                    label="Version"
+                    value={versionFilter}
+                    onChange={(e) => setVersionFilter(e.target.value)}
+                  >
+                    {versions.map((v) => (
+                      <MenuItem key={v} value={v}>
+                        {v === 'all' ? 'All Versions' : v}
+                      </MenuItem>
+                    ))}
                   </Select>
                 </FormControl>
               </Grid>
 
-              <Grid size={{ xs: 6, sm: 3, md: 2.6 }}>
+              <Grid size={{ xs: 6, sm: 4, md: 1.7 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>Genre</InputLabel>
                   <Select
@@ -807,40 +1110,77 @@ export function SongsPage({
                 </FormControl>
               </Grid>
 
-              <Grid size={{ xs: 6, sm: 3, md: 2.5 }}>
+              <Grid size={{ xs: 12, sm: 4, md: 2 }}>
                 <FormControl fullWidth size="small">
-                  <InputLabel>Medal / Status</InputLabel>
+                  <InputLabel>Medal / Target</InputLabel>
                   <Select
-                    label="Medal / Status"
+                    label="Medal / Target"
                     value={medalFilter}
                     onChange={(e) => setMedalFilter(e.target.value)}
                   >
                     <MenuItem value="all">All Scores</MenuItem>
                     <MenuItem value="sss+">SSS+ Only</MenuItem>
-                    <MenuItem value="under-sss">Under SSS (Targets)</MenuItem>
+                    <MenuItem value="under-sss+">Under SSS+ (&lt;100.5%)</MenuItem>
+                    <MenuItem value="near-sss+">Near SSS+ (99.5–100.49%)</MenuItem>
+                    <MenuItem value="under-sss">Under SSS (&lt;100%)</MenuItem>
                     <MenuItem value="ap">AP / AP+ Clears</MenuItem>
+                    <MenuItem value="no-ap">Not Yet AP</MenuItem>
                     <MenuItem value="fc">Full Combo+</MenuItem>
                     <MenuItem value="no-fc">Not Yet FC</MenuItem>
+                    <MenuItem value="fdx">FDX / FDX+</MenuItem>
+                    <MenuItem value="fs">Any Sync (FS / FDX)</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>
 
               {!isMobile && (
-                <Grid size={{ xs: 12, sm: 12, md: 2.5 }}>
-                  <FormControl fullWidth size="small">
-                    <InputLabel>Sort By</InputLabel>
-                    <Select
-                      label="Sort By"
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as SortKey)}
-                    >
-                      <MenuItem value="rating">DX Rating (High → Low)</MenuItem>
-                      <MenuItem value="achievement">Achievement %</MenuItem>
-                      <MenuItem value="level">Chart Constant</MenuItem>
-                      <MenuItem value="dxPct">DX Score %</MenuItem>
-                      <MenuItem value="title">Song Title (A–Z)</MenuItem>
-                    </Select>
-                  </FormControl>
+                <Grid size={{ xs: 12, md: 12 }}>
+                  <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
+                    <Stack direction="row" spacing={0.8} alignItems="center">
+                      <FormControl size="small" sx={{ minWidth: 190 }}>
+                        <InputLabel>Sort By</InputLabel>
+                        <Select
+                          label="Sort By"
+                          value={sortBy}
+                          onChange={(e) => handleSortFieldChange(e.target.value as SortKey)}
+                        >
+                          <MenuItem value="rating">DX Rating</MenuItem>
+                          <MenuItem value="achievement">Achievement %</MenuItem>
+                          <MenuItem value="level">Chart Constant</MenuItem>
+                          <MenuItem value="dxPct">DX Score %</MenuItem>
+                          <MenuItem value="title">Song Title</MenuItem>
+                        </Select>
+                      </FormControl>
+                      <Tooltip title={sortDir === 'desc' ? 'Descending (High → Low)' : 'Ascending (Low → High)'}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+                          startIcon={
+                            sortDir === 'desc' ? (
+                              <ArrowDownwardRoundedIcon fontSize="small" />
+                            ) : (
+                              <ArrowUpwardRoundedIcon fontSize="small" />
+                            )
+                          }
+                          sx={{ height: 40, fontWeight: 700, textTransform: 'none', px: 1.5 }}
+                        >
+                          {sortDir === 'desc' ? 'Desc' : 'Asc'}
+                        </Button>
+                      </Tooltip>
+                    </Stack>
+
+                    {activeExtraFilterCount > 0 && (
+                      <Button
+                        size="small"
+                        color="inherit"
+                        startIcon={<ClearRoundedIcon fontSize="small" />}
+                        onClick={handleResetExtraFilters}
+                      >
+                        Reset Filters ({activeExtraFilterCount})
+                      </Button>
+                    )}
+                  </Stack>
                 </Grid>
               )}
 
@@ -861,6 +1201,57 @@ export function SongsPage({
         </CardContent>
       </Card>
 
+      {/* Filtered Folder Stats Bar */}
+      {filtered.length > 0 && (
+        <Card sx={{ bgcolor: theme.m3.surfaceContainerLow }}>
+          <CardContent sx={{ py: 1.25, px: 2, '&:last-child': { pb: 1.25 } }}>
+            <Stack
+              direction="row"
+              spacing={1.2}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              justifyContent="space-between"
+            >
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Chip
+                  size="small"
+                  label={`${folderStats.count.toLocaleString()} Charts`}
+                  className="mono-num"
+                  sx={{ fontWeight: 800, bgcolor: theme.m3.primaryContainer, color: theme.m3.onPrimaryContainer }}
+                />
+                <Chip
+                  size="small"
+                  label={`Avg ${folderStats.avgAchievement.toFixed(4)}%`}
+                  className="mono-num"
+                  sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                />
+                <Chip
+                  size="small"
+                  label={`SSS ${folderStats.sssCount} • SSS+ ${folderStats.sssPlusCount}`}
+                  className="mono-num"
+                  sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                />
+                <Chip
+                  size="small"
+                  label={`FC ${folderStats.fcCount} • AP ${folderStats.apCount}`}
+                  className="mono-num"
+                  sx={{ fontWeight: 700, bgcolor: theme.m3.surfaceContainerHigh }}
+                />
+                {folderStats.avgRating > 0 && (
+                  <Chip
+                    size="small"
+                    label={`Avg ${folderStats.avgRating} RT`}
+                    className="mono-num"
+                    sx={{ fontWeight: 700, bgcolor: theme.m3.secondaryContainer, color: theme.m3.onSecondaryContainer }}
+                  />
+                )}
+              </Stack>
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Results */}
       {filtered.length === 0 ? (
         <Card>
@@ -879,6 +1270,8 @@ export function SongsPage({
             <SongMobileListRow
               key={song.id}
               song={song}
+              pinned={grindQueue.isPinned(song)}
+              onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
               primaryContainer={theme.m3.primaryContainer}
               onPrimaryContainer={theme.m3.onPrimaryContainer}
@@ -902,17 +1295,51 @@ export function SongsPage({
               </colgroup>
               <TableHead>
                 <TableRow sx={{ bgcolor: theme.m3.surfaceContainerHigh }}>
-                  <TableCell sx={{ fontWeight: 800, py: 1.4, px: 1.5 }}>Song</TableCell>
-                  <TableCell sx={{ fontWeight: 800, px: 1 }}>Chart</TableCell>
+                  <TableCell sx={{ fontWeight: 800, py: 1.4, px: 1.5 }}>
+                    <TableSortLabel
+                      active={sortBy === 'title'}
+                      direction={sortBy === 'title' ? sortDir : 'asc'}
+                      onClick={() => handleTableHeaderSort('title')}
+                    >
+                      Song
+                    </TableSortLabel>
+                  </TableCell>
+                  <TableCell sx={{ fontWeight: 800, px: 1 }}>
+                    <TableSortLabel
+                      active={sortBy === 'level'}
+                      direction={sortBy === 'level' ? sortDir : 'desc'}
+                      onClick={() => handleTableHeaderSort('level')}
+                    >
+                      Chart
+                    </TableSortLabel>
+                  </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800, px: 1 }}>
-                    Achievement
+                    <TableSortLabel
+                      active={sortBy === 'achievement'}
+                      direction={sortBy === 'achievement' ? sortDir : 'desc'}
+                      onClick={() => handleTableHeaderSort('achievement')}
+                    >
+                      Achievement
+                    </TableSortLabel>
                   </TableCell>
                   <TableCell sx={{ fontWeight: 800, px: 1 }}>Medals</TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800, px: 1 }}>
-                    DX Score
+                    <TableSortLabel
+                      active={sortBy === 'dxPct'}
+                      direction={sortBy === 'dxPct' ? sortDir : 'desc'}
+                      onClick={() => handleTableHeaderSort('dxPct')}
+                    >
+                      DX Score
+                    </TableSortLabel>
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800, px: 1.5 }}>
-                    Rating
+                    <TableSortLabel
+                      active={sortBy === 'rating'}
+                      direction={sortBy === 'rating' ? sortDir : 'desc'}
+                      onClick={() => handleTableHeaderSort('rating')}
+                    >
+                      Rating
+                    </TableSortLabel>
                   </TableCell>
                 </TableRow>
               </TableHead>
@@ -921,6 +1348,8 @@ export function SongsPage({
                   <SongTableRow
                     key={song.id}
                     song={song}
+                    pinned={grindQueue.isPinned(song)}
+                    onTogglePin={grindQueue.toggle}
                     onInspect={onInspect}
                     primaryContainer={theme.m3.primaryContainer}
                     onPrimaryContainer={theme.m3.onPrimaryContainer}
@@ -936,6 +1365,8 @@ export function SongsPage({
             <SongGridCard
               key={song.id}
               song={song}
+              pinned={grindQueue.isPinned(song)}
+              onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
               primaryMain={theme.palette.primary.main}
               primaryContainer={theme.m3.primaryContainer}
