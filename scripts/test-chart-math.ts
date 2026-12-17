@@ -21,6 +21,7 @@ import {
   summarizeRivalComparison,
 } from '../src/utils/rivalCompare.js';
 import { generateQrMatrix } from '../src/utils/qrCode.js';
+import { parseLocalBackupText } from '../src/utils/localBackup.js';
 import type { NewsArticleItem, NoteJudgementRow, SongScore } from '../src/types/maimai.js';
 
 function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
@@ -336,4 +337,37 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   assert.equal(grid[17][8], true);
 }
 
-console.log('All Phase 1 + Phase 2 + Phase 3 assertions passed!');
+// Case 16: Local Backup JSON validation & prototype-pollution guard
+{
+  const validRaw = JSON.stringify({
+    app: 'Maiterial Net',
+    kind: 'local-backup',
+    version: 1,
+    exportedAt: '2026-12-17T00:00:00.000Z',
+    grindQueue: ['song a::Master::DX', ''],
+    chartNotes: { 'song a::Master::DX': 'mirror + slide +0.5', __proto__: 'evil' },
+    sessionTiming: {
+      '2026/12/17 12:00::Song A::Master::100.5000': { fastCount: 12, lateCount: 9, updatedAt: '2026-12-17T00:00:00Z' },
+    },
+    progressHistory: {
+      PLAYER: {
+        playerName: 'PLAYER',
+        snapshots: [{ timestamp: '2026-12-17T00:00:00Z', totalRating: 15200, newTotal: 4500, oldTotal: 10700, playCount: 120, b50: {} }],
+        gains: [],
+      },
+    },
+    preferences: { mode: 'dark', seedId: 'master', startupAnimationEnabled: false },
+  });
+  const parsed = parseLocalBackupText(validRaw);
+  assert.equal(parsed.summary.grindCount, 1);
+  assert.equal(parsed.summary.notesCount, 1);
+  assert.equal(parsed.summary.timingCount, 1);
+  assert.equal(parsed.summary.historySnapshots, 1);
+  assert.equal(parsed.backup.preferences.mode, 'dark');
+  assert.equal(parsed.backup.preferences.seedId, 'master');
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed.backup.chartNotes, '__proto__'), false);
+
+  assert.throws(() => parseLocalBackupText(JSON.stringify({ app: 'Other', kind: 'local-backup' })));
+}
+
+console.log('All Phase 1 + Phase 2 + Phase 3 + Phase 4 assertions passed!');

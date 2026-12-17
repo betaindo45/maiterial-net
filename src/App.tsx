@@ -1378,6 +1378,21 @@ export function App() {
         onChangeSeed={handleChangeSeed}
         startupAnimationEnabled={startupAnimEnabled}
         onToggleStartupAnimation={handleToggleStartupAnimation}
+        onBackupRestored={(prefs) => {
+          if (prefs.mode && prefs.mode !== mode) {
+            setMode(prefs.mode);
+            localStorage.setItem('mdxm_mode', prefs.mode);
+          }
+          if (prefs.seedId) {
+            handleChangeSeed(prefs.seedId);
+          }
+          if (typeof prefs.startupAnimationEnabled === 'boolean') {
+            handleToggleStartupAnimation(prefs.startupAnimationEnabled);
+          }
+          if (profile?.name) {
+            setProgressHistory(loadProgressHistory(profile.name));
+          }
+        }}
       />
 
       <StartupSplash

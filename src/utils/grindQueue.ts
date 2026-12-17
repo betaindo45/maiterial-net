@@ -95,6 +95,21 @@ export function clearGrindQueue(): void {
   notify();
 }
 
+export function replaceGrindQueue(rawKeys: unknown): void {
+  const next = new Set<string>();
+  if (Array.isArray(rawKeys)) {
+    for (const k of rawKeys) {
+      if (next.size >= MAX_PINNED_CHARTS) break;
+      if (typeof k === 'string' && k.trim().length > 0) {
+        next.add(k.trim());
+      }
+    }
+  }
+  cache = next;
+  writeToStorage(cache);
+  notify();
+}
+
 export function useGrindQueue(): {
   keys: Set<string>;
   count: number;

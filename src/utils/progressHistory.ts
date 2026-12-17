@@ -112,6 +112,59 @@ export function clearProgressHistory(playerName: string): void {
   writeStore(store);
 }
 
+export function exportAllProgressHistory(): Record<string, PlayerProgressData> {
+  return readStore();
+}
+
+export function importAllProgressHistory(
+  incoming: Record<string, PlayerProgressData>,
+  strategy: 'merge' | 'replace'
+): void {
+  const base: ProgressStore = strategy === 'merge' ? readStore() : {};
+  for (const [playerKey, data] of Object.entries(incoming)) {
+    if (!playerKey || playerKey === '__proto__' || playerKey === 'constructor' || playerKey === 'prototype') {
+      continue;
+    }
+    if (!data || typeof data !== 'object' || !Array.isArray(data.snapshots)) continue;
+    if (strategy === 'replace' || !base[playerKey]) {
+      base[playerKey] = {
+        playerName: typeof data.playerName === 'string' && data.playerName ? data.playerName : playerKey,
+        snapshots: data.snapshots.slice(-MAX_SNAPSHOTS_PER_PLAYER),
+        gains: Array.isArray(data.gains) ? data.gains.slice(0, MAX_GAINS_PER_PLAYER) : [],
+      };
+      continue;
+    }
+
+    // Merge snapshots deduplicated by timestamp, sorted oldest -> newest
+    const snapMap = new Map<string, RatingSnapshot>();
+    for (const s of base[playerKey].snapshots) snapMap.set(s.timestamp, s);
+    for (const s of data.snapshots) {
+      if (s && typeof s.timestamp === 'string' && typeof s.totalRating === 'number') {
+        snapMap.set(s.timestamp, s);
+      }
+    }
+    const mergedSnaps = Array.from(snapMap.values())
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+      .slice(-MAX_SNAPSHOTS_PER_PLAYER);
+
+    const gainMap = new Map<string, ProgressGainItem>();
+    for (const g of base[playerKey].gains) gainMap.set(g.id, g);
+    for (const g of Array.isArray(data.gains) ? data.gains : []) {
+      if (g && typeof g.id === 'string') gainMap.set(g.id, g);
+    }
+    const mergedGains = Array.from(gainMap.values())
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, MAX_GAINS_PER_PLAYER);
+
+    base[playerKey] = {
+      playerName: base[playerKey].playerName || playerKey,
+      snapshots: mergedSnaps,
+      gains: mergedGains,
+    };
+  }
+  writeStore(base);
+}
+
 export function recordProgressSnapshot(
   profile: PlayerProfile,
   rating: RatingBreakdown

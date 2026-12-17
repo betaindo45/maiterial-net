@@ -1,5 +1,9 @@
+import { useRef, useState } from 'react';
 import {
+  Alert,
   Box,
+  Button,
+  Divider,
   Drawer,
   IconButton,
   Stack,
@@ -12,7 +16,20 @@ import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
 import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
 import MotionPhotosAutoRoundedIcon from '@mui/icons-material/MotionPhotosAutoRounded';
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
+import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
+import BackupRoundedIcon from '@mui/icons-material/BackupRounded';
 import { M3_SEEDS, type M3SeedId } from '../theme/m3Theme';
+import {
+  applyLocalBackup,
+  exportLocalBackupFile,
+  parseLocalBackupText,
+  type BackupPreferences,
+  type ParsedBackupPreview,
+} from '../utils/localBackup';
+import { useGrindQueue } from '../utils/grindQueue';
+import { useChartNotes } from '../utils/chartNotes';
+import { useSessionTimingCache } from '../utils/sessionTimingCache';
 
 interface ThemeDrawerProps {
   open: boolean;
@@ -23,6 +40,7 @@ interface ThemeDrawerProps {
   onChangeSeed: (seed: M3SeedId) => void;
   startupAnimationEnabled: boolean;
   onToggleStartupAnimation: (enabled: boolean) => void;
+  onBackupRestored?: (prefs: BackupPreferences) => void;
 }
 
 export function ThemeDrawer({
@@ -34,8 +52,73 @@ export function ThemeDrawer({
   onChangeSeed,
   startupAnimationEnabled,
   onToggleStartupAnimation,
+  onBackupRestored,
 }: ThemeDrawerProps) {
   const theme = useTheme();
+  const grindQueue = useGrindQueue();
+  const chartNotes = useChartNotes();
+  const sessionTiming = useSessionTimingCache();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<ParsedBackupPreview | null>(null);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    severity: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const notesCount = Object.keys(chartNotes.notes).length;
+  const timingCount = Object.keys(sessionTiming.timings).length;
+
+  const handleExportBackup = async () => {
+    setBackupFeedback(null);
+    try {
+      const saved = await exportLocalBackupFile({
+        mode,
+        seedId,
+        startupAnimationEnabled,
+      });
+      setBackupFeedback({
+        severity: 'success',
+        message: `Backup exported (${saved}).`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        severity: 'error',
+        message: err instanceof Error ? err.message : 'Unable to export backup JSON.',
+      });
+    }
+  };
+
+  const handleSelectBackupFile = async (file: File | undefined) => {
+    if (!file) return;
+    setBackupFeedback(null);
+    try {
+      const text = await file.text();
+      const parsed = parseLocalBackupText(text);
+      setPendingRestore(parsed);
+    } catch (err) {
+      setPendingRestore(null);
+      setBackupFeedback({
+        severity: 'error',
+        message: err instanceof Error ? err.message : 'Invalid backup file.',
+      });
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleApplyRestore = (strategy: 'merge' | 'replace') => {
+    if (!pendingRestore) return;
+    const restoredPrefs = applyLocalBackup(pendingRestore.backup, strategy);
+    onBackupRestored?.(restoredPrefs);
+    setPendingRestore(null);
+    setBackupFeedback({
+      severity: 'success',
+      message:
+        strategy === 'merge'
+          ? 'Backup merged into your local data.'
+          : 'Local data replaced from backup.',
+    });
+  };
 
   return (
     <Drawer
@@ -185,6 +268,99 @@ export function ThemeDrawer({
               );
             })}
           </Stack>
+        </Box>
+
+        <Divider />
+
+        {/* Local Backup & Restore JSON */}
+        <Box>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.6 }}>
+            <BackupRoundedIcon fontSize="small" color="primary" />
+            <Typography variant="subtitle2" fontWeight={800}>
+              Local Backup &amp; Restore
+            </Typography>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.4 }}>
+            Grind List ({grindQueue.count}) • Notes ({notesCount}) • Timing ({timingCount}) • History &amp; Theme
+          </Typography>
+
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              variant="contained"
+              fullWidth
+              startIcon={<DownloadRoundedIcon fontSize="small" />}
+              onClick={() => void handleExportBackup()}
+            >
+              Export JSON
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              fullWidth
+              startIcon={<UploadFileRoundedIcon fontSize="small" />}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Import JSON
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleSelectBackupFile(e.target.files?.[0])}
+            />
+          </Stack>
+
+          {pendingRestore && (
+            <Box
+              sx={{
+                mt: 1.5,
+                p: 1.5,
+                borderRadius: 3.5,
+                bgcolor: theme.m3.surfaceContainerHigh,
+                border: `1px solid ${theme.palette.primary.main}66`,
+              }}
+            >
+              <Typography variant="caption" fontWeight={800} display="block" sx={{ mb: 0.4 }}>
+                Ready to restore backup ({pendingRestore.backup.exportedAt.slice(0, 10)})
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.2 }}>
+                {pendingRestore.summary.grindCount} pinned • {pendingRestore.summary.notesCount} notes •{' '}
+                {pendingRestore.summary.timingCount} timings • {pendingRestore.summary.historySnapshots} rating snapshots
+              </Typography>
+              <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>
+                <Button
+                  size="small"
+                  variant="contained"
+                  onClick={() => handleApplyRestore('merge')}
+                >
+                  Merge
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="warning"
+                  onClick={() => handleApplyRestore('replace')}
+                >
+                  Replace All
+                </Button>
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => setPendingRestore(null)}
+                >
+                  Cancel
+                </Button>
+              </Stack>
+            </Box>
+          )}
+
+          {backupFeedback && (
+            <Alert severity={backupFeedback.severity} sx={{ mt: 1.4, borderRadius: 3, py: 0.2 }}>
+              {backupFeedback.message}
+            </Alert>
+          )}
         </Box>
       </Stack>
     </Drawer>
