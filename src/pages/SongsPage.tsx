@@ -62,6 +62,7 @@ import {
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
+import { SkillProfilePanel } from '../components/SkillProfilePanel';
 import { DIFFICULTY_META, getNextDxStarInfo, isNearNextDxStar } from '../utils/rating';
 import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
 import {
@@ -599,7 +600,7 @@ export function SongsPage({
 }: SongsPageProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const [subMode, setSubMode] = useState<'library' | 'plates' | 'random'>('library');
+  const [subMode, setSubMode] = useState<'library' | 'plates' | 'random' | 'skill'>('library');
   const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
   const [medalFilter, setMedalFilter] = useState<string>('all');
@@ -944,12 +945,15 @@ export function SongsPage({
           }}
         >
           <Tab value="library" label="Score Library" />
+          <Tab value="skill" label="Skill Profile" />
           <Tab value="plates" label="Plate Tracker" />
           <Tab value="random" label="Random Picker" />
         </Tabs>
       </Box>
 
-      {subMode === 'plates' ? (
+      {subMode === 'skill' ? (
+        <SkillProfilePanel songs={songs} />
+      ) : subMode === 'plates' ? (
         <PlateTrackerPanel songs={songs} onInspect={onInspect} />
       ) : subMode === 'random' ? (
         <RandomSongPickerPanel songs={songs} onInspect={onInspect} />

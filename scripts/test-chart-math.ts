@@ -11,7 +11,7 @@ import {
   detectMaintenanceCause,
   isDailySegaMaintenanceWindow,
 } from '../src/utils/maintenanceDetector.js';
-import { buildDemoRecords } from '../server/demoData.js';
+import { buildDemoAllSongs, buildDemoRatingBreakdown, buildDemoRecords } from '../server/demoData.js';
 import { parseFriendVsPage, parseMusicDetail } from '../server/parser.js';
 import { getNextDxStarInfo, isNearNextDxStar } from '../src/utils/rating.js';
 import { summarizeSessionTiming } from '../src/utils/sessionTimingCache.js';
@@ -22,6 +22,8 @@ import {
 } from '../src/utils/rivalCompare.js';
 import { generateQrMatrix } from '../src/utils/qrCode.js';
 import { parseLocalBackupText } from '../src/utils/localBackup.js';
+import { buildSkillProfile } from '../src/utils/skillProfile.js';
+import { buildGoalRatingPlan, getDefaultGoalRating } from '../src/utils/goalPlanner.js';
 import type { NewsArticleItem, NoteJudgementRow, SongScore } from '../src/types/maimai.js';
 
 function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
@@ -415,4 +417,22 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   assert.equal(parsedJp.canToggleFavorite, true);
 }
 
-console.log('All Phase 1-4 + Batch A assertions passed!');
+// Case 18: Level Mastery Skill Profile & Goal Rating Planner
+{
+  const demoSongs = buildDemoAllSongs();
+  const sp = buildSkillProfile(demoSongs);
+  assert.ok(sp.totalPlayed > 0);
+  assert.ok(sp.levelRows.length > 0);
+  assert.ok(sp.constantRows.length > 0);
+  assert.ok(sp.levelRows[0].sortOrder >= sp.levelRows[sp.levelRows.length - 1].sortOrder);
+
+  const demoRating = buildDemoRatingBreakdown();
+  const nextGoal = getDefaultGoalRating(demoRating.totalRating);
+  assert.ok(nextGoal > demoRating.totalRating);
+  const plan = buildGoalRatingPlan(demoRating, nextGoal);
+  assert.equal(plan.neededTotal, nextGoal - demoRating.totalRating);
+  assert.equal(plan.requiredPerChartAvg, Math.ceil(nextGoal / 50));
+  assert.ok(plan.benchmarks.length > 0);
+}
+
+console.log('All Phase 1-4 + Batch A + Batch B assertions passed!');

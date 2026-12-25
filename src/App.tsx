@@ -1463,6 +1463,7 @@ export function App() {
         item={inspectItem}
         onClose={() => setInspectItem(null)}
         b50Floor={b50Floor}
+        profile={profile}
         onFavoriteChanged={handleFavoriteChanged}
         onNotify={(message, severity = 'info') => setToast({ message, severity })}
       />

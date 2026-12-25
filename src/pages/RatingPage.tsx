@@ -33,6 +33,7 @@ import {
 import { B50ImageDialog } from '../components/B50ImageDialog';
 import { ProgressHistoryCard } from '../components/ProgressHistoryCard';
 import { RatingSimulatorCard } from '../components/RatingSimulatorCard';
+import { GoalRatingPlannerCard } from '../components/GoalRatingPlannerCard';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import {
   buildRatingRecommendations,
@@ -62,7 +63,7 @@ export function RatingPage({
   onInspect,
 }: RatingPageProps) {
   const theme = useTheme();
-  const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend' | 'simulator'>('new');
+  const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend' | 'planner' | 'simulator'>('new');
   const [b50ImageOpen, setB50ImageOpen] = useState(false);
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [recBucket, setRecBucket] = useState<RecommendationBucket>('all');
@@ -196,7 +197,7 @@ export function RatingPage({
       </Card>
 
       {/* Recommended Rating-Up Targets Banner */}
-      {tab !== 'recommend' && tab !== 'simulator' && topRecommendations.length > 0 && (
+      {tab !== 'recommend' && tab !== 'simulator' && tab !== 'planner' && topRecommendations.length > 0 && (
         <Card
           sx={{
             bgcolor: theme.m3.primaryContainer,
@@ -314,12 +315,15 @@ export function RatingPage({
           <Tab value="old" label={`Best 35 Old`} />
           <Tab value="all" label={`All 50`} />
           <Tab value="recommend" label="What to Play Next" />
+          <Tab value="planner" label="Goal Planner" />
           <Tab value="simulator" label="What-If Simulator" />
         </Tabs>
       </Box>
 
-      {/* What-If Rating Simulator */}
-      {tab === 'simulator' ? (
+      {/* Goal Rating Planner & What-If Rating Simulator */}
+      {tab === 'planner' ? (
+        <GoalRatingPlannerCard rating={rating} onInspect={onInspect} />
+      ) : tab === 'simulator' ? (
         <RatingSimulatorCard rating={rating} allSongs={allSongs} />
       ) : tab === 'recommend' ? (
         <Stack spacing={2}>

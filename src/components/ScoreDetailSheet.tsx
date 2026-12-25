@@ -38,7 +38,9 @@ import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
-import type { Difficulty, PlayRecord, SongDetailInfo, SongScore } from '../types/maimai';
+import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import type { Difficulty, PlayerProfile, PlayRecord, SongDetailInfo, SongScore } from '../types/maimai';
+import { PlayCardDialog } from './PlayCardDialog';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -79,6 +81,7 @@ interface ScoreDetailSheetProps {
   item: InspectableItem | null;
   onClose: () => void;
   b50Floor?: number;
+  profile?: PlayerProfile | null;
   onFavoriteChanged?: (title: string, isFavorite: boolean) => void;
   onNotify?: (message: string, severity?: 'success' | 'info' | 'warning') => void;
 }
@@ -95,6 +98,7 @@ export function ScoreDetailSheet({
   item,
   onClose,
   b50Floor = 300,
+  profile,
   onFavoriteChanged,
   onNotify,
 }: ScoreDetailSheetProps) {
@@ -109,6 +113,7 @@ export function ScoreDetailSheet({
   const [songDetail, setSongDetail] = useState<SongDetailInfo | null>(null);
   const [loadingSongDetail, setLoadingSongDetail] = useState(false);
   const [togglingFavorite, setTogglingFavorite] = useState(false);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
   const grindQueue = useGrindQueue();
   const chartNotes = useChartNotes();
   const playCountCache = useSongPlayCountCache();
@@ -311,6 +316,17 @@ export function ScoreDetailSheet({
             </Box>
           </Stack>
           <Stack direction="row" spacing={0.3} alignItems="center" sx={{ flexShrink: 0 }}>
+            {!isUnplayed && (
+              <Tooltip title="Share Play Card PNG">
+                <IconButton
+                  onClick={() => setShareCardOpen(true)}
+                  aria-label="Share Play Card PNG"
+                  sx={{ color: 'primary.main' }}
+                >
+                  <ImageRoundedIcon />
+                </IconButton>
+              </Tooltip>
+            )}
             {item.kind === 'song' && !isUnplayed && songDetail?.canToggleFavorite && (
               <Tooltip
                 title={
@@ -1365,6 +1381,14 @@ export function ScoreDetailSheet({
         </Box>
         )}
       </Stack>
+
+      <PlayCardDialog
+        open={shareCardOpen}
+        onClose={() => setShareCardOpen(false)}
+        data={data}
+        record={record}
+        profile={profile}
+      />
     </Drawer>
   );
 }
