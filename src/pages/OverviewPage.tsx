@@ -40,6 +40,7 @@ import {
 } from '../components/RatingBadge';
 import type { NavSection } from '../components/AppShell';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
+import { MarqueeText } from '../components/MarqueeText';
 import { DIFFICULTY_META, getTitleRarityColors } from '../utils/rating';
 import { getLatestRatingDelta, type PlayerProgressData } from '../utils/progressHistory';
 import { maimaiApi } from '../services/api';
@@ -490,10 +491,10 @@ export function OverviewPage({
                       size={48}
                     />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Stack direction="row" spacing={0.8} alignItems="center" sx={{ mb: 0.3 }}>
-                        <Typography variant="subtitle2" fontWeight={700} noWrap>
+                      <Stack direction="row" spacing={0.8} alignItems="center" sx={{ mb: 0.3, minWidth: 0 }}>
+                        <MarqueeText variant="subtitle2" fontWeight={700}>
                           {rec.title}
-                        </Typography>
+                        </MarqueeText>
                         {rec.isNewRecord && (
                           <Chip
                             label="NEW"
@@ -502,6 +503,7 @@ export function OverviewPage({
                               height: 18,
                               fontSize: '0.62rem',
                               fontWeight: 800,
+                              flexShrink: 0,
                               bgcolor: '#ef4444',
                               color: '#fff',
                               '& .MuiChip-label': { px: 0.7 },
@@ -672,10 +674,10 @@ export function OverviewPage({
                           jacketUrl={song.jacketUrl}
                           size={42}
                         />
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography variant="subtitle2" fontWeight={700} noWrap>
+                        <Box sx={{ minWidth: 0, flex: 1 }}>
+                          <MarqueeText variant="subtitle2" fontWeight={700}>
                             {song.title}
-                          </Typography>
+                          </MarqueeText>
                           <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.3 }}>
                             <DifficultyPill difficulty={song.difficulty} level={song.level} />
                             <Typography variant="caption" className="mono-num" color="text.secondary">

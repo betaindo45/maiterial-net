@@ -26,6 +26,7 @@ import {
   SongArtThumb,
 } from '../components/RatingBadge';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
+import { MarqueeText } from '../components/MarqueeText';
 import { SessionRecapDialog } from '../components/SessionRecapDialog';
 import { groupRecordsBySession, type ArcadeSessionGroup } from '../utils/levelFilter';
 import {
@@ -173,9 +174,9 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
               size={58}
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography variant="subtitle1" fontWeight={800} noWrap>
+              <MarqueeText variant="subtitle1" fontWeight={800}>
                 {rec.title}
-              </Typography>
+              </MarqueeText>
               <Stack direction="row" spacing={0.7} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
                 <DifficultyPill
                   difficulty={rec.chartType === 'UTAGE' ? 'Utage' : rec.difficulty}

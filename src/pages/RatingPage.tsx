@@ -35,6 +35,7 @@ import { ProgressHistoryCard } from '../components/ProgressHistoryCard';
 import { RatingSimulatorCard } from '../components/RatingSimulatorCard';
 import { GoalRatingPlannerCard } from '../components/GoalRatingPlannerCard';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
+import { MarqueeText } from '../components/MarqueeText';
 import {
   buildRatingRecommendations,
   type RecommendationBucket,
@@ -250,15 +251,16 @@ export function RatingPage({
                     }}
                   >
                     <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                      <Typography variant="subtitle2" fontWeight={700} noWrap>
+                      <MarqueeText variant="subtitle2" fontWeight={700}>
                         {rec.song.title}
-                      </Typography>
+                      </MarqueeText>
                       <Chip
                         size="small"
                         label={`+${rec.netGain} RT`}
                         className="mono-num"
                         sx={{
                           fontWeight: 800,
+                          flexShrink: 0,
                           bgcolor: 'rgba(22, 163, 74, 0.16)',
                           color: 'success.main',
                         }}
@@ -490,9 +492,9 @@ export function RatingPage({
                               />
                             </Stack>
                           </Stack>
-                          <Typography variant="subtitle2" fontWeight={800} noWrap sx={{ mt: 0.3 }}>
+                          <MarqueeText variant="subtitle2" fontWeight={800} sx={{ mt: 0.3 }}>
                             {rec.song.title}
-                          </Typography>
+                          </MarqueeText>
                           <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
                             <DifficultyPill difficulty={rec.song.difficulty} level={rec.song.level} />
                             <ChartTypeBadge chartType={rec.song.chartType} />
@@ -583,9 +585,9 @@ export function RatingPage({
                       />
                     </Stack>
 
-                    <Typography variant="subtitle2" fontWeight={800} noWrap sx={{ mt: 0.3 }}>
+                    <MarqueeText variant="subtitle2" fontWeight={800} sx={{ mt: 0.3 }}>
                       {song.title}
-                    </Typography>
+                    </MarqueeText>
 
                     <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.6 }}>
                       <DifficultyPill difficulty={song.difficulty} level={song.level} />

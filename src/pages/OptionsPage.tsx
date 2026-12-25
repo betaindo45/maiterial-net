@@ -33,6 +33,7 @@ import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
+import { MarqueeText } from '../components/MarqueeText';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import SystemUpdateRoundedIcon from '@mui/icons-material/SystemUpdateRounded';
 import GitHubIcon from '@mui/icons-material/GitHub';
@@ -426,14 +427,14 @@ export function OptionsPage({
                         size={52}
                       />
                       <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography variant="subtitle2" fontWeight={800} noWrap>
+                        <MarqueeText variant="subtitle2" fontWeight={800}>
                           {fav.title}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" noWrap display="block">
+                        </MarqueeText>
+                        <MarqueeText variant="caption" color="text.secondary">
                           {fav.artist || fav.genre}
                           {fav.bpm ? ` • ${fav.bpm} BPM` : ''}
                           {fav.version ? ` • ${fav.version}` : ''}
-                        </Typography>
+                        </MarqueeText>
                         <Chip
                           size="small"
                           label={fav.genre}

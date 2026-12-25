@@ -28,6 +28,7 @@ import {
   type PlateGoal,
 } from '../utils/plateTracker';
 import { ChartTypeBadge, DifficultyPill, ScoreBadges, SongArtThumb } from './RatingBadge';
+import { MarqueeText } from './MarqueeText';
 import type { InspectableItem } from './ScoreDetailSheet';
 
 interface PlateTrackerPanelProps {
@@ -301,9 +302,9 @@ export function PlateTrackerPanel({ songs, onInspect }: PlateTrackerPanelProps) 
                           size={40}
                         />
                         <Box sx={{ minWidth: 0, flex: 1 }}>
-                          <Typography variant="subtitle2" fontWeight={700} noWrap>
+                          <MarqueeText variant="subtitle2" fontWeight={700}>
                             {chart.title}
-                          </Typography>
+                          </MarqueeText>
                           <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
                             <DifficultyPill difficulty={chart.difficulty} level={chart.level} />
                             <ChartTypeBadge chartType={chart.chartType} />

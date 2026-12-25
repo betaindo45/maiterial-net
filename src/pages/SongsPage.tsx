@@ -60,6 +60,7 @@ import {
   SongArtThumb,
 } from '../components/RatingBadge';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
+import { MarqueeText } from '../components/MarqueeText';
 import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
 import { SkillProfilePanel } from '../components/SkillProfilePanel';
@@ -161,20 +162,20 @@ const SongTableRow = memo(function SongTableRow({
           />
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-              <Typography variant="subtitle2" fontWeight={700} noWrap>
+              <MarqueeText variant="subtitle2" fontWeight={700}>
                 {song.title}
-              </Typography>
+              </MarqueeText>
               {note && (
                 <Tooltip title={note}>
                   <StickyNote2RoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
                 </Tooltip>
               )}
             </Stack>
-            <Typography variant="caption" color="text.secondary" noWrap display="block">
+            <MarqueeText variant="caption" color="text.secondary">
               {song.artist ? `${song.artist}` : song.genre}
               {song.bpm ? ` • ${song.bpm} BPM` : ''}
               {playCountLabel ? ` • ${playCountLabel}` : ''}
-            </Typography>
+            </MarqueeText>
           </Box>
         </Stack>
       </TableCell>
@@ -299,20 +300,20 @@ const SongGridCard = memo(function SongGridCard({
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-                <Typography variant="subtitle2" fontWeight={800} noWrap>
+                <MarqueeText variant="subtitle2" fontWeight={800}>
                   {song.title}
-                </Typography>
+                </MarqueeText>
                 {note && (
                   <Tooltip title={note}>
                     <StickyNote2RoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
                   </Tooltip>
                 )}
               </Stack>
-              <Typography variant="caption" color="text.secondary" noWrap display="block">
+              <MarqueeText variant="caption" color="text.secondary">
                 {song.artist || song.genre}
                 {song.bpm ? ` • ${song.bpm} BPM` : ''}
                 {playCountLabel ? ` • ${playCountLabel}` : ''}
-              </Typography>
+              </MarqueeText>
               <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6 }}>
                 <DifficultyPill
                   difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}
@@ -462,14 +463,13 @@ const SongMobileListRow = memo(function SongMobileListRow({
         {/* Row 1: Title + Rating */}
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
           <Stack direction="row" spacing={0.4} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
-            <Typography
+            <MarqueeText
               variant="subtitle2"
               fontWeight={800}
-              noWrap
               sx={{ minWidth: 0, lineHeight: 1.25 }}
             >
               {song.title}
-            </Typography>
+            </MarqueeText>
             {note && (
               <Tooltip title={note}>
                 <StickyNote2RoundedIcon sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
@@ -520,18 +520,16 @@ const SongMobileListRow = memo(function SongMobileListRow({
         </Stack>
 
         {/* Row 2: Artist & BPM & Cached Playcount */}
-        <Typography
+        <MarqueeText
           variant="caption"
           color="text.secondary"
-          noWrap
-          display="block"
           sx={{ fontSize: '0.72rem', mt: 0.15 }}
         >
           {song.artist || song.genre}
           {song.bpm ? ` • ${song.bpm} BPM` : ''}
           {song.version ? ` • ${song.version}` : ''}
           {playCountLabel ? ` • ${playCountLabel}` : ''}
-        </Typography>
+        </MarqueeText>
 
         {/* Row 3: Difficulty + DX/STD + Achievement % */}
         <Stack

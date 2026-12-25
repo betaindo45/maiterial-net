@@ -33,6 +33,7 @@ import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CheckBoxOutlinedIcon from '@mui/icons-material/CheckBoxOutlined';
 import SelectAllRoundedIcon from '@mui/icons-material/SelectAllRounded';
 import ZoomInRoundedIcon from '@mui/icons-material/ZoomInRounded';
+import { MarqueeText } from '../components/MarqueeText';
 import LocationOnRoundedIcon from '@mui/icons-material/LocationOnRounded';
 import type { AlbumData, AlbumPhotoItem } from '../types/maimai';
 import {
@@ -538,9 +539,9 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
 
                   {/* Card Footer */}
                   <CardContent sx={{ p: { xs: 1.75, sm: 2 }, flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    <Typography variant="subtitle2" fontWeight={800} noWrap sx={{ mb: 0.7 }}>
+                    <MarqueeText variant="subtitle2" fontWeight={800} sx={{ mb: 0.7 }}>
                       {photo.title}
-                    </Typography>
+                    </MarqueeText>
 
                     <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 1.4 }}>
                       {photo.difficulty === 'Utage' || photo.chartType === 'UTAGE' ? (

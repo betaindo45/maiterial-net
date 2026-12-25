@@ -23,6 +23,7 @@ import CasinoRoundedIcon from '@mui/icons-material/CasinoRounded';
 import AutorenewRoundedIcon from '@mui/icons-material/AutorenewRounded';
 import type { Difficulty, SongScore } from '../types/maimai';
 import { ChartTypeBadge, DifficultyPill, ScoreBadges, SongArtThumb } from './RatingBadge';
+import { MarqueeText } from './MarqueeText';
 import type { InspectableItem } from './ScoreDetailSheet';
 import {
   matchesLevelRange,
@@ -386,12 +387,12 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
                         size={56}
                       />
                       <Box sx={{ minWidth: 0, flex: 1 }}>
-                        <Typography variant="subtitle1" fontWeight={800} noWrap>
+                        <MarqueeText variant="subtitle1" fontWeight={800}>
                           {song.title}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" noWrap display="block">
+                        </MarqueeText>
+                        <MarqueeText variant="caption" color="text.secondary">
                           {song.artist || song.genre}
-                        </Typography>
+                        </MarqueeText>
                         <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.6 }}>
                           <DifficultyPill
                             difficulty={song.chartType === 'UTAGE' ? 'Utage' : song.difficulty}

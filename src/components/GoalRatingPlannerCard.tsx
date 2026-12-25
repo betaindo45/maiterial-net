@@ -20,6 +20,7 @@ import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded
 import type { RatingBreakdown } from '../types/maimai';
 import type { InspectableItem } from './ScoreDetailSheet';
 import { DifficultyPill, SongArtThumb } from './RatingBadge';
+import { MarqueeText } from './MarqueeText';
 import {
   buildGoalRatingPlan,
   getDefaultGoalRating,
@@ -104,9 +105,9 @@ export function GoalRatingPlannerCard({ rating, onInspect }: GoalRatingPlannerCa
                       size={40}
                     />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography variant="subtitle2" fontWeight={800} noWrap>
+                      <MarqueeText variant="subtitle2" fontWeight={800}>
                         #{slot.slotNumber} {slot.song.title}
-                      </Typography>
+                      </MarqueeText>
                       <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.3 }}>
                         <DifficultyPill difficulty={slot.song.difficulty} level={slot.song.level} />
                         <Typography variant="caption" className="mono-num" color="text.secondary">

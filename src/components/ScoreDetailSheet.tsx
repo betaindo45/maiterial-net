@@ -48,6 +48,7 @@ import type {
   SongScore,
 } from '../types/maimai';
 import { PlayCardDialog } from './PlayCardDialog';
+import { MarqueeText } from './MarqueeText';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -459,15 +460,20 @@ export function ScoreDetailSheet({
     >
       <Stack spacing={2.5}>
         {/* Header with High-Res Jacket Artwork */}
-        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
-          <Stack direction="row" spacing={1.8} alignItems="center" sx={{ minWidth: 0 }}>
+        <Stack
+          direction={{ xs: 'column-reverse', sm: 'row' }}
+          justifyContent="space-between"
+          alignItems={{ xs: 'stretch', sm: 'flex-start' }}
+          spacing={{ xs: 1, sm: 1.5 }}
+        >
+          <Stack direction="row" spacing={1.8} alignItems="center" sx={{ minWidth: 0, flex: 1 }}>
             <SongArtThumb
               title={data.title}
               difficulty={data.chartType === 'UTAGE' ? 'Utage' : data.difficulty}
               jacketUrl={data.jacketFullUrl || data.jacketUrl}
               size={78}
             />
-            <Box sx={{ minWidth: 0 }}>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
               <Stack direction="row" spacing={0.8} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mb: 0.6 }}>
                 <DifficultyPill
                   difficulty={data.chartType === 'UTAGE' ? 'Utage' : data.difficulty}
@@ -480,13 +486,13 @@ export function ScoreDetailSheet({
                   </Typography>
                 )}
               </Stack>
-              <Typography variant="h6" fontWeight={800} sx={{ lineHeight: 1.2 }}>
+              <MarqueeText variant="h6" fontWeight={800} sx={{ lineHeight: 1.25 }}>
                 {data.title}
-              </Typography>
+              </MarqueeText>
               {data.artist && (
-                <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.2 }}>
+                <MarqueeText variant="caption" color="text.secondary" sx={{ mt: 0.2 }}>
                   {data.artist}
-                </Typography>
+                </MarqueeText>
               )}
               {record?.playedAt && (
                 <Typography variant="caption" color="text.secondary" display="block">
@@ -495,7 +501,13 @@ export function ScoreDetailSheet({
               )}
             </Box>
           </Stack>
-          <Stack direction="row" spacing={0.3} alignItems="center" sx={{ flexShrink: 0 }}>
+          <Stack
+            direction="row"
+            spacing={0.3}
+            alignItems="center"
+            justifyContent="flex-end"
+            sx={{ flexShrink: 0 }}
+          >
             {!isUnplayed && (
               <Tooltip title="Share Play Card PNG">
                 <IconButton
