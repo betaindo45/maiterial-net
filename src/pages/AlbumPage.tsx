@@ -771,9 +771,6 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
             </DialogContent>
 
             <DialogActions sx={{ px: 3, py: 1.8, justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-              <Button onClick={() => setLightboxIdx(null)} color="inherit">
-                Close
-              </Button>
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                 <Button
                   variant="outlined"
