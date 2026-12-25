@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -37,9 +37,16 @@ import StickyNote2OutlinedIcon from '@mui/icons-material/StickyNote2Outlined';
 import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
-import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
-import type { Difficulty, PlayerProfile, PlayRecord, SongDetailInfo, SongScore } from '../types/maimai';
+import type {
+  ChartType,
+  Difficulty,
+  DifficultyIndex,
+  PlayerProfile,
+  PlayRecord,
+  SongDetailInfo,
+  SongScore,
+} from '../types/maimai';
 import { PlayCardDialog } from './PlayCardDialog';
 import {
   ChartTypeBadge,
@@ -73,6 +80,26 @@ const TOLERANCE_TARGETS = [
   { value: 97.0, label: '97.0% (S)' },
 ] as const;
 
+const DIFF_TO_INDEX: Record<Difficulty, DifficultyIndex> = {
+  Basic: 0,
+  Advanced: 1,
+  Expert: 2,
+  Master: 3,
+  'Re:MASTER': 4,
+};
+
+function normalizeSongTitle(title: string): string {
+  return title.normalize('NFKC').trim().toLowerCase();
+}
+
+function parseLevelNumber(level?: string): number {
+  if (!level) return 0;
+  const cleaned = level.trim();
+  const base = Number.parseFloat(cleaned.replace('+', ''));
+  if (!Number.isFinite(base)) return 0;
+  return cleaned.endsWith('+') ? base + 0.6 : base;
+}
+
 export type InspectableItem =
   | { kind: 'song'; data: SongScore }
   | { kind: 'record'; data: PlayRecord };
@@ -80,6 +107,8 @@ export type InspectableItem =
 interface ScoreDetailSheetProps {
   item: InspectableItem | null;
   onClose: () => void;
+  allSongs?: SongScore[];
+  onSelectItem?: (next: InspectableItem) => void;
   b50Floor?: number;
   profile?: PlayerProfile | null;
   onFavoriteChanged?: (title: string, isFavorite: boolean) => void;
@@ -97,6 +126,8 @@ const NOTE_TYPE_COLORS = [
 export function ScoreDetailSheet({
   item,
   onClose,
+  allSongs = [],
+  onSelectItem,
   b50Floor = 300,
   profile,
   onFavoriteChanged,
@@ -111,6 +142,7 @@ export function ScoreDetailSheet({
   const [noteDraft, setNoteDraft] = useState<string>('');
   const [liveDetail, setLiveDetail] = useState<Partial<PlayRecord> | null>(null);
   const [songDetail, setSongDetail] = useState<SongDetailInfo | null>(null);
+  const songDetailKeyRef = useRef<string | null>(null);
   const [loadingSongDetail, setLoadingSongDetail] = useState(false);
   const [togglingFavorite, setTogglingFavorite] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
@@ -119,7 +151,11 @@ export function ScoreDetailSheet({
   const playCountCache = useSongPlayCountCache();
 
   useEffect(() => {
-    if (!item) return;
+    if (!item) {
+      songDetailKeyRef.current = null;
+      setSongDetail(null);
+      return;
+    }
     let cancelled = false;
     const isUnplayedItem = item.kind === 'song' && Boolean(item.data.isUnplayed);
     const baseAch = item.data.achievement;
@@ -132,9 +168,15 @@ export function ScoreDetailSheet({
     setToleranceTarget(isUnplayedItem || baseAch < 99.5 ? 100.0 : 100.5);
     setNoteDraft(chartNotes.getNote(item.data));
     setLiveDetail(null);
-    setSongDetail(null);
-    setLoadingSongDetail(false);
     setTogglingFavorite(false);
+
+    const nextSongKey = `${normalizeSongTitle(item.data.title)}::${item.data.chartType}`;
+    const sameSongDetailLoaded = songDetailKeyRef.current === nextSongKey;
+    if (!sameSongDetailLoaded) {
+      songDetailKeyRef.current = null;
+      setSongDetail(null);
+    }
+    setLoadingSongDetail(false);
 
     if (item.kind === 'record' && item.data.idx && !item.data.judgements) {
       const targetRec = item.data;
@@ -150,7 +192,7 @@ export function ScoreDetailSheet({
         .catch(() => {});
     }
 
-    if (item.kind === 'song' && !isUnplayedItem && item.data.idx) {
+    if (item.kind === 'song' && !isUnplayedItem && item.data.idx && !sameSongDetailLoaded) {
       const targetSong = item.data;
       const idx = item.data.idx;
       setLoadingSongDetail(true);
@@ -158,6 +200,7 @@ export function ScoreDetailSheet({
         .getSongDetail(idx, targetSong.title)
         .then((d) => {
           if (cancelled) return;
+          songDetailKeyRef.current = nextSongKey;
           setSongDetail(d);
           saveSongPlayCount(targetSong, d);
         })
@@ -259,6 +302,143 @@ export function ScoreDetailSheet({
   const noteCounts = data.noteCounts;
   const regions = data.regions;
   const otherCharts = data.otherCharts;
+
+  const resolveChartTarget = (
+    targetDiff: Difficulty,
+    targetChartType: ChartType = data.chartType,
+    allowUnplayed = false
+  ): SongScore | null => {
+    const normTitle = normalizeSongTitle(data.title);
+    const fromLibrary = allSongs.find(
+      (s) =>
+        normalizeSongTitle(s.title) === normTitle &&
+        s.chartType === targetChartType &&
+        s.difficulty === targetDiff &&
+        !s.isUnplayed
+    );
+    const meta = otherCharts?.find(
+      (c) => c.type === targetChartType && c.difficulty === targetDiff
+    );
+    const baseGenre = item.kind === 'song' ? item.data.genre : 'maimai';
+
+    if (fromLibrary) {
+      return {
+        ...fromLibrary,
+        artist: fromLibrary.artist || data.artist,
+        bpm: fromLibrary.bpm ?? data.bpm,
+        version: fromLibrary.version || meta?.version || data.version,
+        jacketUrl: fromLibrary.jacketUrl || data.jacketUrl,
+        jacketFullUrl: fromLibrary.jacketFullUrl || data.jacketFullUrl,
+        noteDesigner: fromLibrary.noteDesigner || meta?.noteDesigner,
+        noteCounts: fromLibrary.noteCounts || meta?.noteCounts,
+        regions: fromLibrary.regions || meta?.regions || data.regions,
+        otherCharts: fromLibrary.otherCharts || data.otherCharts,
+        zetarakuUrl: fromLibrary.zetarakuUrl || data.zetarakuUrl,
+        idx: fromLibrary.idx || (targetChartType === data.chartType ? data.idx : undefined),
+      };
+    }
+
+    const detailScore =
+      targetChartType === data.chartType
+        ? songDetail?.scoresByDifficulty?.[targetDiff]
+        : undefined;
+    if (detailScore && detailScore.achievement > 0) {
+      const level = detailScore.level || meta?.level || '—';
+      const levelValue =
+        meta?.internalLevel ?? meta?.levelValue ?? parseLevelNumber(level);
+      const fc = detailScore.fc ?? '';
+      const fs = detailScore.fs ?? '';
+      const dxScoreMax =
+        detailScore.dxScoreMax ?? (meta?.noteCounts?.total ? meta.noteCounts.total * 3 : 0);
+      return {
+        id: `detail-${targetChartType}-${targetDiff}-${data.title}`,
+        title: data.title,
+        genre: baseGenre,
+        difficulty: targetDiff,
+        diffIndex: DIFF_TO_INDEX[targetDiff],
+        chartType: targetChartType,
+        level,
+        levelValue,
+        achievement: detailScore.achievement,
+        rank: getRankFromAchievement(detailScore.achievement),
+        fc,
+        fs,
+        dxScore: detailScore.dxScore ?? 0,
+        dxScoreMax,
+        dxStars: detailScore.dxStars ?? 0,
+        rating:
+          targetChartType === 'UTAGE'
+            ? 0
+            : computeSingleSongRating(
+                levelValue,
+                detailScore.achievement,
+                fc === 'AP' || fc === 'AP+'
+              ),
+        idx: data.idx,
+        artist: data.artist,
+        bpm: data.bpm,
+        version: meta?.version || data.version,
+        releaseDate: data.releaseDate,
+        jacketUrl: data.jacketUrl,
+        jacketFullUrl: data.jacketFullUrl,
+        noteDesigner: meta?.noteDesigner,
+        noteCounts: meta?.noteCounts,
+        regions: meta?.regions || data.regions,
+        otherCharts: data.otherCharts,
+        zetarakuUrl: data.zetarakuUrl,
+      };
+    }
+
+    if (allowUnplayed && meta) {
+      const levelValue = meta.internalLevel ?? meta.levelValue;
+      return {
+        id: `unplayed-${targetChartType}-${targetDiff}-${data.title}`,
+        title: data.title,
+        genre: baseGenre,
+        difficulty: targetDiff,
+        diffIndex: DIFF_TO_INDEX[targetDiff],
+        chartType: targetChartType,
+        level: meta.level,
+        levelValue,
+        achievement: 0,
+        rank: 'None',
+        fc: '',
+        fs: '',
+        dxScore: 0,
+        dxScoreMax: meta.noteCounts?.total ? meta.noteCounts.total * 3 : 0,
+        dxStars: 0,
+        rating: 0,
+        isUnplayed: true,
+        idx: targetChartType === data.chartType ? data.idx : undefined,
+        artist: data.artist,
+        bpm: data.bpm,
+        version: meta.version || data.version,
+        releaseDate: data.releaseDate,
+        jacketUrl: data.jacketUrl,
+        jacketFullUrl: data.jacketFullUrl,
+        noteDesigner: meta.noteDesigner,
+        noteCounts: meta.noteCounts,
+        regions: meta.regions || data.regions,
+        otherCharts: data.otherCharts,
+        zetarakuUrl: data.zetarakuUrl,
+      };
+    }
+
+    return null;
+  };
+
+  const handleSwitchChart = (
+    targetDiff: Difficulty,
+    targetChartType: ChartType = data.chartType,
+    allowUnplayed = false
+  ) => {
+    if (!onSelectItem) return;
+    if (targetDiff === data.difficulty && targetChartType === data.chartType) return;
+    const next = resolveChartTarget(targetDiff, targetChartType, allowUnplayed);
+    if (next) {
+      onSelectItem({ kind: 'song', data: next });
+    }
+  };
 
   return (
     <Drawer
@@ -453,7 +633,7 @@ export function ScoreDetailSheet({
           )}
 
           {/* Song Play Count Summary (fetched on-demand from /record/musicDetail/ & cached) */}
-          {!isUnplayed && (totalSongPlays > 0 || loadingSongDetail) && (
+          {(!isUnplayed || totalSongPlays > 0) && (totalSongPlays > 0 || loadingSongDetail) && (
             <Box
               sx={{
                 mt: 1.8,
@@ -470,7 +650,6 @@ export function ScoreDetailSheet({
                 useFlexGap
               >
                 <Stack direction="row" spacing={0.7} alignItems="center">
-                  <ReplayRoundedIcon sx={{ fontSize: 15, color: 'primary.main' }} />
                   <Typography variant="caption" color="text.secondary" fontWeight={700}>
                     PLAY COUNT
                   </Typography>
@@ -486,22 +665,32 @@ export function ScoreDetailSheet({
               </Stack>
 
               {Object.keys(effectivePlayCountsByDiff).length > 1 && (
-                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 0.9 }}>
+                <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
                   {(['Basic', 'Advanced', 'Expert', 'Master', 'Re:MASTER'] as Difficulty[]).map(
                     (d) => {
                       const cnt = effectivePlayCountsByDiff[d];
                       if (cnt === undefined) return null;
                       const short = d === 'Re:MASTER' ? 'Re:M' : d.slice(0, 3).toUpperCase();
-                      const isCurrent = d === data.difficulty;
+                      const isCurrent = d === data.difficulty && !isUnplayed;
+                      const canSwitch =
+                        Boolean(onSelectItem) &&
+                        !isCurrent &&
+                        Boolean(resolveChartTarget(d, data.chartType, false));
                       return (
                         <Chip
                           key={d}
                           size="small"
+                          clickable={canSwitch}
+                          onClick={
+                            canSwitch ? () => handleSwitchChart(d, data.chartType, false) : undefined
+                          }
+                          aria-label={canSwitch ? `Switch to ${d} difficulty` : undefined}
                           label={`${short} ${cnt}`}
                           className="mono-num"
                           sx={{
-                            height: 20,
-                            fontSize: '0.68rem',
+                            minHeight: 28,
+                            height: 28,
+                            fontSize: '0.72rem',
                             fontWeight: 700,
                             bgcolor: isCurrent
                               ? theme.m3.primaryContainer
@@ -509,6 +698,18 @@ export function ScoreDetailSheet({
                             color: isCurrent
                               ? theme.m3.onPrimaryContainer
                               : theme.m3.onSurfaceVariant,
+                            border: isCurrent
+                              ? `1px solid ${theme.palette.primary.main}55`
+                              : `1px solid ${theme.m3.outlineVariant}88`,
+                            ...(canSwitch
+                              ? {
+                                  cursor: 'pointer',
+                                  '&:hover': {
+                                    bgcolor: theme.m3.secondaryContainer,
+                                    color: theme.m3.onSecondaryContainer,
+                                  },
+                                }
+                              : {}),
                           }}
                         />
                       );
@@ -1253,11 +1454,36 @@ export function ScoreDetailSheet({
                 {otherCharts.map((ch, idx) => {
                   const isCurrent =
                     ch.type === data.chartType && ch.difficulty === data.difficulty;
+                  const canSwitchRow = Boolean(onSelectItem) && !isCurrent;
                   return (
                     <TableRow
                       key={`${ch.type}-${ch.difficulty}-${idx}`}
+                      hover={canSwitchRow}
+                      onClick={
+                        canSwitchRow
+                          ? () => handleSwitchChart(ch.difficulty, ch.type, true)
+                          : undefined
+                      }
+                      onKeyDown={
+                        canSwitchRow
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleSwitchChart(ch.difficulty, ch.type, true);
+                              }
+                            }
+                          : undefined
+                      }
+                      tabIndex={canSwitchRow ? 0 : undefined}
+                      role={canSwitchRow ? 'button' : undefined}
+                      aria-label={
+                        canSwitchRow
+                          ? `Inspect ${ch.type} ${ch.difficulty} chart`
+                          : undefined
+                      }
                       sx={{
                         bgcolor: isCurrent ? `${theme.palette.primary.main}18` : 'transparent',
+                        cursor: canSwitchRow ? 'pointer' : 'default',
                       }}
                     >
                       <TableCell sx={{ px: 0.6 }}>

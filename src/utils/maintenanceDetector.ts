@@ -1,5 +1,7 @@
 import type { NewsArticleItem } from '../types/maimai.js';
 
+export type MaintenanceRegion = 'intl' | 'jp';
+
 export interface ActiveMaintenanceInfo {
   kind: 'portal' | 'news' | 'daily';
   title: string;
@@ -8,6 +10,8 @@ export interface ActiveMaintenanceInfo {
 }
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+// Official maimai DX International ver. schedule change effective 2026-09-01 00:00 JST
+const INTL_NEW_SCHEDULE_START_MS = Date.UTC(2026, 8, 1, 0, 0, 0) - JST_OFFSET_MS;
 
 const RESTORED_RE =
   /\b(?:service\s+(?:is\s+)?(?:restored|resumed)|maintenance\s+(?:has\s+)?(?:ended|completed|finished)|back\s+online|issue\s+(?:has\s+been\s+)?resolved)\b|復旧|メンテナンス終了|再開いたしました/i;
@@ -27,12 +31,20 @@ const MONTH_MAP: Record<string, number> = {
   dec: 12,
 };
 
-function toJstParts(date: Date): { year: number; month: number; day: number; hour: number; minute: number } {
+function toJstParts(date: Date): {
+  year: number;
+  month: number;
+  day: number;
+  dayOfWeek: number;
+  hour: number;
+  minute: number;
+} {
   const j = new Date(date.getTime() + JST_OFFSET_MS);
   return {
     year: j.getUTCFullYear(),
     month: j.getUTCMonth() + 1,
     day: j.getUTCDate(),
+    dayOfWeek: j.getUTCDay(),
     hour: j.getUTCHours(),
     minute: j.getUTCMinutes(),
   };
@@ -42,18 +54,37 @@ function isoDateKey(year: number, month: number, day: number): string {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export function isDailySegaMaintenanceWindow(now = new Date()): {
+export function isDailySegaMaintenanceWindow(
+  now = new Date(),
+  region: MaintenanceRegion = 'intl'
+): {
   active: boolean;
   minutesRemaining: number;
+  windowLabel: string;
 } {
   const jst = toJstParts(now);
   const mins = jst.hour * 60 + jst.minute;
-  const start = 4 * 60; // 04:00 JST
-  const end = 7 * 60; // 07:00 JST
-  if (mins >= start && mins < end) {
-    return { active: true, minutesRemaining: end - mins };
+
+  let start = 4 * 60; // 04:00 JST
+  let end = 7 * 60; // 07:00 JST
+  let windowLabel = '04:00-07:00 JST';
+
+  if (region === 'intl' && now.getTime() >= INTL_NEW_SCHEDULE_START_MS) {
+    start = 1 * 60; // 01:00 JST
+    if (jst.dayOfWeek === 3) {
+      // Wednesday extended maintenance on INTL
+      end = 4 * 60; // 04:00 JST
+      windowLabel = 'Wed 01:00-04:00 JST';
+    } else {
+      end = 2 * 60; // 02:00 JST
+      windowLabel = '01:00-02:00 JST';
+    }
   }
-  return { active: false, minutesRemaining: 0 };
+
+  if (mins >= start && mins < end) {
+    return { active: true, minutesRemaining: end - mins, windowLabel };
+  }
+  return { active: false, minutesRemaining: 0, windowLabel };
 }
 
 interface ParsedDateYMD {
@@ -283,23 +314,24 @@ export function detectActiveNewsMaintenance(
 
 /**
  * Determine whether a Live Mode sync failure is explained by SEGA NET maintenance
- * (live portal notice, dated News maintenance post, or daily 04:00-07:00 JST window).
+ * (live portal notice, dated News maintenance post, or region-specific daily window).
  */
 export function detectMaintenanceCause(
   newsItems: NewsArticleItem[],
-  now = new Date()
+  now = new Date(),
+  region: MaintenanceRegion = 'intl'
 ): ActiveMaintenanceInfo | null {
   const fromNews = detectActiveNewsMaintenance(newsItems, now);
   if (fromNews) return fromNews;
 
-  const daily = isDailySegaMaintenanceWindow(now);
+  const daily = isDailySegaMaintenanceWindow(now, region);
   if (daily.active) {
     const hrs = Math.floor(daily.minutesRemaining / 60);
     const mins = daily.minutesRemaining % 60;
     const remText = hrs > 0 ? `~${hrs}h ${mins}m remaining` : `~${mins}m remaining`;
     return {
       kind: 'daily',
-      title: 'SEGA NET Daily Maintenance (04:00–07:00 JST)',
+      title: `SEGA NET Daily Maintenance (${daily.windowLabel})`,
       detail: `maimai DX NET is offline for daily maintenance (${remText}).`,
     };
   }

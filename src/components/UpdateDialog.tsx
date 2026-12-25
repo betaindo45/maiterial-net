@@ -27,6 +27,7 @@ import {
   type UpdateDownloadProgress,
   type UpdateReleaseInfo,
 } from '../native/appUpdater';
+import { isCapacitorNative } from '../native/nativeHttp';
 import { useBackHandler } from '../native/backNavigation';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
 
@@ -105,6 +106,13 @@ export function UpdateDialog({ open, release, onClose }: UpdateDialogProps) {
   };
 
   const totalSize = progress.totalBytes || release.apkSize;
+  const native = isCapacitorNative();
+  const safeReleaseUrl =
+    toSafeExternalHttpUrl(release.htmlUrl, ['github.com']) ||
+    'https://github.com/betaindo45/maiterial-net/releases';
+  const safeApkDownloadUrl = release.apkUrl
+    ? toSafeExternalHttpUrl(release.apkUrl, ['github.com'])
+    : null;
 
   return (
     <Dialog
@@ -256,22 +264,45 @@ export function UpdateDialog({ open, release, onClose }: UpdateDialogProps) {
           <Button onClick={handleSkip} color="inherit" size="small" disabled={phase === 'downloading'}>
             Skip Version
           </Button>
-          <Button
-            size="small"
-            color="inherit"
-            endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-            href={
-              toSafeExternalHttpUrl(release.htmlUrl, ['github.com']) ||
-              'https://github.com/betaindo45/maiterial-net/releases'
-            }
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            GitHub
-          </Button>
+          {native ? (
+            <Button
+              size="small"
+              color="inherit"
+              endIcon={<OpenInNewRoundedIcon fontSize="small" />}
+              href={safeReleaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub
+            </Button>
+          ) : (
+            safeApkDownloadUrl && (
+              <Button
+                size="small"
+                color="inherit"
+                startIcon={<DownloadRoundedIcon fontSize="small" />}
+                href={safeApkDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download APK
+              </Button>
+            )
+          )}
         </Stack>
 
-        {phase === 'needs_permission' || phase === 'installing' ? (
+        {!native ? (
+          <Button
+            variant="contained"
+            endIcon={<OpenInNewRoundedIcon />}
+            href={safeReleaseUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            sx={{ whiteSpace: 'nowrap' }}
+          >
+            Open Release Page
+          </Button>
+        ) : phase === 'needs_permission' || phase === 'installing' ? (
           <Button
             variant="contained"
             startIcon={<InstallMobileRoundedIcon />}

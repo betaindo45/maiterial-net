@@ -852,6 +852,7 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
   const chartType = detectChartTypeFromNode($, $('.basic_block').first()) || undefined;
 
   const playCountsByDifficulty: Partial<Record<Difficulty, number>> = {};
+  const scoresByDifficulty: NonNullable<SongDetailInfo['scoresByDifficulty']> = {};
   const diffSelectors = [
     '.music_basic_score_back',
     '.music_advanced_score_back',
@@ -865,10 +866,42 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
   $(diffSelectors).each((_, el) => {
     const $block = $(el);
     const diff = detectDiffFromBlock($, $block);
-    if (!diff || playCountsByDifficulty[diff] !== undefined) return;
-    const count = extractPlayCountFromText($block.text());
-    if (count !== null) {
-      playCountsByDifficulty[diff] = count;
+    if (!diff) return;
+    const blockText = $block.text();
+    if (playCountsByDifficulty[diff] === undefined) {
+      const count = extractPlayCountFromText(blockText);
+      if (count !== null) {
+        playCountsByDifficulty[diff] = count;
+      }
+    }
+    if (!scoresByDifficulty[diff]) {
+      const scoreText = $block.find('.music_score_block').first().text() || blockText;
+      const achievement = parseAchievement(scoreText);
+      if (achievement > 0) {
+        const dxSource =
+          $block.find('.music_score_block.w_190').text() ||
+          $block.find('.music_score_block').text() ||
+          blockText;
+        const dxPair = parseDxScorePair(dxSource);
+        const imgs = $block
+          .find('img')
+          .map((__, img) => $(img).attr('src') || '')
+          .get();
+        const fc = detectFcFromImgs(imgs);
+        const fs = detectFsFromImgs(imgs);
+        const dxStars = dxPair.dxStars || detectDxStarsFromImgs(imgs);
+        const level = $block.find('.music_lv_block').first().text().trim() || undefined;
+        scoresByDifficulty[diff] = {
+          achievement,
+          ...(dxPair.dxScoreMax > 0
+            ? { dxScore: dxPair.dxScore, dxScoreMax: dxPair.dxScoreMax }
+            : {}),
+          ...(fc ? { fc } : {}),
+          ...(fs ? { fs } : {}),
+          ...(dxStars ? { dxStars } : {}),
+          ...(level ? { level } : {}),
+        };
+      }
     }
   });
 
@@ -928,6 +961,7 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
     title,
     chartType,
     playCountsByDifficulty,
+    ...(Object.keys(scoresByDifficulty).length > 0 ? { scoresByDifficulty } : {}),
     totalPlayCount,
     lastPlayedAt,
     isFavorite,

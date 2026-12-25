@@ -161,16 +161,40 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   approx(stats.avgAchievement, 100.5, 1e-6);
 }
 
-// Case 9: Maintenance detection (daily JST window + dated news post + restored suppression)
+// Case 9: Maintenance detection (region-aware daily JST windows + dated news post + restored suppression)
 {
-  // 2026-12-17 05:30 JST == 2026-12-16 20:30 UTC
-  const duringDaily = new Date('2026-12-16T20:30:00Z');
-  assert.equal(isDailySegaMaintenanceWindow(duringDaily).active, true);
-  assert.equal(detectMaintenanceCause([], duringDaily)?.kind, 'daily');
+  // Before 2026-09-01 JST (2026-08-31 05:30 JST == 2026-08-30 20:30 UTC): INTL still uses 04:00-07:00 JST
+  const preCutoffDaily = new Date('2026-08-30T20:30:00Z');
+  assert.equal(isDailySegaMaintenanceWindow(preCutoffDaily, 'intl').active, true);
+  assert.equal(isDailySegaMaintenanceWindow(preCutoffDaily, 'intl').windowLabel, '04:00-07:00 JST');
 
-  // 2026-12-17 10:00 JST == 2026-12-17 01:00 UTC (outside daily 04:00-07:00 JST)
+  // After 2026-09-01 JST (Thu 2026-12-17 01:30 JST == 2026-12-16 16:30 UTC): INTL daily 01:00-02:00 JST
+  const intlRegularWindow = new Date('2026-12-16T16:30:00Z');
+  assert.equal(isDailySegaMaintenanceWindow(intlRegularWindow, 'intl').active, true);
+  assert.equal(isDailySegaMaintenanceWindow(intlRegularWindow, 'intl').windowLabel, '01:00-02:00 JST');
+  assert.equal(detectMaintenanceCause([], intlRegularWindow, 'intl')?.kind, 'daily');
+  assert.equal(isDailySegaMaintenanceWindow(intlRegularWindow, 'jp').active, false);
+
+  // Thu 2026-12-17 03:00 JST == 2026-12-16 18:00 UTC: NOT Wednesday -> INTL inactive
+  const intlThu3am = new Date('2026-12-16T18:00:00Z');
+  assert.equal(isDailySegaMaintenanceWindow(intlThu3am, 'intl').active, false);
+
+  // Wed 2026-12-16 03:00 JST == 2026-12-15 18:00 UTC: Wednesday extended 01:00-04:00 JST on INTL
+  const intlWed3am = new Date('2026-12-15T18:00:00Z');
+  assert.equal(isDailySegaMaintenanceWindow(intlWed3am, 'intl').active, true);
+  assert.equal(isDailySegaMaintenanceWindow(intlWed3am, 'intl').windowLabel, 'Wed 01:00-04:00 JST');
+  assert.equal(detectMaintenanceCause([], intlWed3am, 'intl')?.title.includes('Wed 01:00-04:00 JST'), true);
+
+  // 2026-12-17 05:30 JST == 2026-12-16 20:30 UTC: JP still uses 04:00-07:00 JST, INTL is online
+  const jpDailyWindow = new Date('2026-12-16T20:30:00Z');
+  assert.equal(isDailySegaMaintenanceWindow(jpDailyWindow, 'jp').active, true);
+  assert.equal(detectMaintenanceCause([], jpDailyWindow, 'jp')?.kind, 'daily');
+  assert.equal(isDailySegaMaintenanceWindow(jpDailyWindow, 'intl').active, false);
+
+  // 2026-12-17 10:00 JST == 2026-12-17 01:00 UTC (outside all daily windows)
   const outsideDaily = new Date('2026-12-17T01:00:00Z');
-  assert.equal(isDailySegaMaintenanceWindow(outsideDaily).active, false);
+  assert.equal(isDailySegaMaintenanceWindow(outsideDaily, 'intl').active, false);
+  assert.equal(isDailySegaMaintenanceWindow(outsideDaily, 'jp').active, false);
 
   const scheduledPost: NewsArticleItem = {
     id: 'fb-maint-1',
@@ -372,7 +396,7 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   assert.throws(() => parseLocalBackupText(JSON.stringify({ app: 'Other', kind: 'local-backup' })));
 }
 
-// Case 17: parseMusicDetail extracts per-difficulty playcounts (INTL + JP) and favorite toggle form
+// Case 17: parseMusicDetail extracts per-difficulty playcounts, scores (including Basic/Advanced), and favorite toggle form
 {
   const intlHtml = `
     <div class="basic_block">
@@ -383,18 +407,40 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
         <input type="hidden" name="token" value="tok999" />
       </form>
     </div>
+    <div class="music_basic_score_back">
+      <div class="music_lv_block">5</div>
+      <div class="music_score_block">100.8500%</div>
+      <div class="music_score_block w_190">610 / 630</div>
+      <img src="/maimai-mobile/img/music_icon_ap.png" />
+      <div>Play Count：1 times</div>
+    </div>
     <div class="music_expert_score_back">
+      <div class="music_lv_block">12+</div>
+      <div class="music_score_block">100.4200%</div>
+      <div class="music_score_block w_190">1,820 / 2,010</div>
+      <img src="/maimai-mobile/img/music_icon_fcp.png" />
       <div>Play Count：3 times</div>
     </div>
     <div class="music_master_score_back">
+      <div class="music_lv_block">14+</div>
+      <div class="music_score_block">100.1234%</div>
       <div>Play Count：19 times</div>
     </div>
   `;
   const parsedIntl = parseMusicDetail(intlHtml, 'abc123');
   assert.equal(parsedIntl.title, 'Xaleid◆scopiX');
+  assert.equal(parsedIntl.playCountsByDifficulty.Basic, 1);
   assert.equal(parsedIntl.playCountsByDifficulty.Expert, 3);
   assert.equal(parsedIntl.playCountsByDifficulty.Master, 19);
-  assert.equal(parsedIntl.totalPlayCount, 22);
+  assert.equal(parsedIntl.totalPlayCount, 23);
+  assert.equal(parsedIntl.scoresByDifficulty?.Basic?.achievement, 100.85);
+  assert.equal(parsedIntl.scoresByDifficulty?.Basic?.fc, 'AP');
+  assert.equal(parsedIntl.scoresByDifficulty?.Basic?.level, '5');
+  assert.equal(parsedIntl.scoresByDifficulty?.Expert?.achievement, 100.42);
+  assert.equal(parsedIntl.scoresByDifficulty?.Expert?.dxScore, 1820);
+  assert.equal(parsedIntl.scoresByDifficulty?.Expert?.dxScoreMax, 2010);
+  assert.equal(parsedIntl.scoresByDifficulty?.Expert?.fc, 'FC+');
+  assert.equal(parsedIntl.scoresByDifficulty?.Master?.achievement, 100.1234);
   assert.equal(parsedIntl.isFavorite, true);
   assert.equal(parsedIntl.canToggleFavorite, true);
   assert.equal(parsedIntl.favoriteFields?.token, 'tok999');

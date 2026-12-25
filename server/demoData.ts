@@ -240,13 +240,46 @@ export function buildDemoSongDetail(
     playCountsByDifficulty.Advanced = (seed % 5) + 1;
   }
   const totalPlayCount = Object.values(playCountsByDifficulty).reduce((a, b) => a + (b || 0), 0);
+  const targetChartType = matched?.chartType || 'DX';
+  const scoresByDifficulty: NonNullable<SongDetailInfo['scoresByDifficulty']> = {};
+
+  for (const diff of Object.keys(playCountsByDifficulty) as Difficulty[]) {
+    const existing = all.find(
+      (s) => s.title === title && s.chartType === targetChartType && s.difficulty === diff
+    );
+    if (existing) {
+      scoresByDifficulty[diff] = {
+        achievement: existing.achievement,
+        dxScore: existing.dxScore,
+        dxScoreMax: existing.dxScoreMax,
+        fc: existing.fc,
+        fs: existing.fs,
+        dxStars: existing.dxStars,
+        level: existing.level,
+      };
+    } else {
+      const offset = diff === 'Basic' ? 0.45 : diff === 'Advanced' ? 0.35 : diff === 'Expert' ? 0.18 : 0.05;
+      const ach = Number(
+        Math.min(100.85, Math.max(98.2, (matched?.achievement ?? 100.1) + offset - ((seed % 17) * 0.02))).toFixed(4)
+      );
+      scoresByDifficulty[diff] = {
+        achievement: ach,
+        dxScore: 1480 + (seed % 180),
+        dxScoreMax: 1650 + (seed % 180),
+        fc: ach >= 100.4 ? 'FC+' : ach >= 99.8 ? 'FC' : '',
+        fs: '',
+        dxStars: ach >= 100.4 ? 3 : 2,
+      };
+    }
+  }
 
   return {
     source: 'demo',
     idx,
     title,
-    chartType: matched?.chartType || 'DX',
+    chartType: targetChartType,
     playCountsByDifficulty,
+    scoresByDifficulty,
     totalPlayCount,
     lastPlayedAt: '2026/12/05 14:20',
     isFavorite: favoriteTitles.has(title.toLowerCase()),

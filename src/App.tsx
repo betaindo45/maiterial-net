@@ -261,9 +261,9 @@ export function App() {
   const checkLiveMaintenance = useCallback(async (region: 'intl' | 'jp') => {
     try {
       const newsRes = await maimaiApi.getNews(region);
-      return detectMaintenanceCause(newsRes?.items || [], new Date());
+      return detectMaintenanceCause(newsRes?.items || [], new Date(), region);
     } catch {
-      return detectMaintenanceCause([], new Date());
+      return detectMaintenanceCause([], new Date(), region);
     }
   }, []);
 
@@ -321,11 +321,15 @@ export function App() {
   }, [appVersion]);
 
   useEffect(() => {
-    if (!isNativeApp()) return;
     let cancelled = false;
     void getInstalledAppVersion().then((v) => {
       if (!cancelled) setAppVersion(v.versionName);
     });
+    if (!isNativeApp()) {
+      return () => {
+        cancelled = true;
+      };
+    }
     const timer = window.setTimeout(() => {
       void checkForAppUpdate({ manual: false })
         .then((info) => {
@@ -407,6 +411,28 @@ export function App() {
     }
     return set;
   }, [optionsData]);
+
+  const knownSongs = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: SongScore[] = [];
+    const lists = [
+      songs,
+      rating?.newSongs || [],
+      rating?.oldSongs || [],
+      rating?.newCandidates || [],
+      rating?.oldCandidates || [],
+    ];
+    for (const list of lists) {
+      for (const s of list) {
+        const key = `${s.title.normalize('NFKC').trim().toLowerCase()}::${s.chartType}::${s.difficulty}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(s);
+        }
+      }
+    }
+    return merged;
+  }, [songs, rating]);
 
   const handleLoadFavorites = useCallback(async () => {
     try {
@@ -1462,6 +1488,8 @@ export function App() {
       <ScoreDetailSheet
         item={inspectItem}
         onClose={() => setInspectItem(null)}
+        allSongs={knownSongs}
+        onSelectItem={setInspectItem}
         b50Floor={b50Floor}
         profile={profile}
         onFavoriteChanged={handleFavoriteChanged}

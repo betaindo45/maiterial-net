@@ -132,12 +132,23 @@ export interface SongScore extends SongCatalogMetadata {
   idx?: string;
 }
 
+export interface SongDetailDifficultyScore {
+  achievement: number;
+  dxScore?: number;
+  dxScoreMax?: number;
+  fc?: FcStatus;
+  fs?: FsStatus;
+  dxStars?: number;
+  level?: string;
+}
+
 export interface SongDetailInfo {
   source: 'live' | 'demo';
   idx: string;
   title?: string;
   chartType?: ChartType;
   playCountsByDifficulty: Partial<Record<Difficulty, number>>;
+  scoresByDifficulty?: Partial<Record<Difficulty, SongDetailDifficultyScore>>;
   totalPlayCount: number;
   lastPlayedAt?: string;
   isFavorite: boolean;

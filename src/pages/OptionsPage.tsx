@@ -198,7 +198,7 @@ export function OptionsPage({
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              {isNativeApp() && onCheckForUpdates && (
+              {onCheckForUpdates && (
                 <Button
                   size="small"
                   variant="contained"
@@ -544,22 +544,13 @@ export function OptionsPage({
                       </Typography>
                     </Stack>
                     <Typography variant="body2" color="text.secondary">
-                      {isNativeApp() ? (
-                        <>
-                          Installed version:{' '}
-                          <strong className="mono-num">v{appVersion || '1.0.0'}</strong> • Open-source
-                          project on <code>betaindo45/maiterial-net</code>.
-                        </>
-                      ) : (
-                        <>
-                          Open-source Material You UI wrapper hosted at{' '}
-                          <code>github.com/betaindo45/maiterial-net</code>.
-                        </>
-                      )}
+                      {isNativeApp() ? 'Installed version: ' : 'Current version: '}
+                      <strong className="mono-num">v{appVersion || '1.0.0'}</strong> • Open-source
+                      project on <code>betaindo45/maiterial-net</code>.
                     </Typography>
                   </Box>
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
-                    {isNativeApp() && onCheckForUpdates && (
+                    {onCheckForUpdates && (
                       <Button
                         variant="contained"
                         startIcon={<SystemUpdateRoundedIcon />}

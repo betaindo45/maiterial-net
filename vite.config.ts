@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
@@ -5,6 +6,10 @@ import react from '@vitejs/plugin-react';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const pkgJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
+  version?: string;
+};
+const APP_VERSION = process.env.APP_VERSION_NAME || pkgJson.version || '1.0.0';
 
 const BROWSER_SONG_CATALOG = path.resolve(__dirname, 'src/native/browserSongCatalog.ts');
 const BROWSER_CHIHO_CATALOG = path.resolve(__dirname, 'src/native/browserChihoCatalog.ts');
@@ -33,6 +38,9 @@ function browserCatalogShim(): Plugin {
 }
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(APP_VERSION),
+  },
   plugins: [browserCatalogShim(), react()],
   server: {
     port: 5173,
