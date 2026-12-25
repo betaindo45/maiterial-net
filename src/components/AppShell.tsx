@@ -54,19 +54,27 @@ export type { NavSection };
 const GITHUB_REPO_URL = 'https://github.com/betaindo45/maiterial-net';
 const PULL_THRESHOLD_PX = 64;
 
-const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: ReactNode; mobileQuick?: boolean }> = [
-  { id: 'overview', label: 'Overview', icon: <DashboardRoundedIcon />, mobileQuick: true },
+const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: ReactNode }> = [
+  { id: 'overview', label: 'Overview', icon: <DashboardRoundedIcon /> },
   { id: 'news', label: 'News', icon: <NewspaperRoundedIcon /> },
-  { id: 'rating', label: 'B50 Rating', icon: <TrendingUpRoundedIcon />, mobileQuick: true },
-  { id: 'songs', label: 'Songs', icon: <LibraryMusicRoundedIcon />, mobileQuick: true },
+  { id: 'rating', label: 'B50 Rating', icon: <TrendingUpRoundedIcon /> },
+  { id: 'songs', label: 'Songs', icon: <LibraryMusicRoundedIcon /> },
   { id: 'records', label: 'Recent', icon: <HistoryRoundedIcon /> },
   { id: 'album', label: 'Album', icon: <PhotoLibraryRoundedIcon /> },
-  { id: 'events', label: 'Events', icon: <ExploreRoundedIcon />, mobileQuick: true },
+  { id: 'events', label: 'Events', icon: <ExploreRoundedIcon /> },
   { id: 'shop', label: 'Shop', icon: <StorefrontRoundedIcon /> },
-  { id: 'circle', label: 'Circle', icon: <GroupsRoundedIcon />, mobileQuick: true },
+  { id: 'circle', label: 'Circle', icon: <GroupsRoundedIcon /> },
   { id: 'friends', label: 'Friends', icon: <GroupRoundedIcon /> },
   { id: 'collections', label: 'Collection', icon: <WorkspacePremiumRoundedIcon /> },
   { id: 'options', label: 'Options', icon: <TuneRoundedIcon /> },
+];
+
+const MOBILE_QUICK_ITEMS: Array<{ id: NavSection; label: string; icon: ReactNode }> = [
+  { id: 'songs', label: 'Songs', icon: <LibraryMusicRoundedIcon /> },
+  { id: 'records', label: 'Recent', icon: <HistoryRoundedIcon /> },
+  { id: 'overview', label: 'Overview', icon: <DashboardRoundedIcon /> },
+  { id: 'rating', label: 'B50', icon: <TrendingUpRoundedIcon /> },
+  { id: 'album', label: 'Album', icon: <PhotoLibraryRoundedIcon /> },
 ];
 
 interface AppShellProps {
@@ -859,7 +867,7 @@ export function AppShell({
           }}
         >
           <Stack direction="row" justifyContent="space-around" alignItems="center">
-            {NAV_ITEMS.filter((i) => i.mobileQuick).map((item) => {
+            {MOBILE_QUICK_ITEMS.map((item) => {
               const active = section === item.id;
               return (
                 <Box

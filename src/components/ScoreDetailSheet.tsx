@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Chip,
+  CircularProgress,
   Divider,
   Drawer,
   Grid2 as Grid,
@@ -34,7 +35,10 @@ import LayersRoundedIcon from '@mui/icons-material/LayersRounded';
 import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded';
 import StickyNote2OutlinedIcon from '@mui/icons-material/StickyNote2Outlined';
 import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
-import type { PlayRecord, SongScore } from '../types/maimai';
+import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
+import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
+import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
+import type { Difficulty, PlayRecord, SongDetailInfo, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -57,6 +61,7 @@ import {
 } from '../utils/chartMath';
 import { useChartNotes } from '../utils/chartNotes';
 import { savePlayTiming } from '../utils/sessionTimingCache';
+import { saveSongPlayCount, useSongPlayCountCache } from '../utils/songPlayCountCache';
 
 const TOLERANCE_TARGETS = [
   { value: 100.5, label: '100.5% (SSS+)' },
@@ -74,6 +79,8 @@ interface ScoreDetailSheetProps {
   item: InspectableItem | null;
   onClose: () => void;
   b50Floor?: number;
+  onFavoriteChanged?: (title: string, isFavorite: boolean) => void;
+  onNotify?: (message: string, severity?: 'success' | 'info' | 'warning') => void;
 }
 
 const NOTE_TYPE_COLORS = [
@@ -84,7 +91,13 @@ const NOTE_TYPE_COLORS = [
   { key: 'break' as const, label: 'Break', color: '#f97316' },
 ];
 
-export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailSheetProps) {
+export function ScoreDetailSheet({
+  item,
+  onClose,
+  b50Floor = 300,
+  onFavoriteChanged,
+  onNotify,
+}: ScoreDetailSheetProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const lossDecimals = isMobile ? 2 : 4;
@@ -93,11 +106,16 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
   const [toleranceTarget, setToleranceTarget] = useState<number>(100.5);
   const [noteDraft, setNoteDraft] = useState<string>('');
   const [liveDetail, setLiveDetail] = useState<Partial<PlayRecord> | null>(null);
+  const [songDetail, setSongDetail] = useState<SongDetailInfo | null>(null);
+  const [loadingSongDetail, setLoadingSongDetail] = useState(false);
+  const [togglingFavorite, setTogglingFavorite] = useState(false);
   const grindQueue = useGrindQueue();
   const chartNotes = useChartNotes();
+  const playCountCache = useSongPlayCountCache();
 
   useEffect(() => {
     if (!item) return;
+    let cancelled = false;
     const isUnplayedItem = item.kind === 'song' && Boolean(item.data.isUnplayed);
     const baseAch = item.data.achievement;
     setSimTarget(
@@ -109,6 +127,9 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
     setToleranceTarget(isUnplayedItem || baseAch < 99.5 ? 100.0 : 100.5);
     setNoteDraft(chartNotes.getNote(item.data));
     setLiveDetail(null);
+    setSongDetail(null);
+    setLoadingSongDetail(false);
+    setTogglingFavorite(false);
 
     if (item.kind === 'record' && item.data.idx && !item.data.judgements) {
       const targetRec = item.data;
@@ -116,11 +137,34 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
       maimaiApi
         .getRecordDetail(idx)
         .then((d) => {
-          setLiveDetail(d);
-          savePlayTiming(targetRec, d);
+          if (!cancelled) {
+            setLiveDetail(d);
+            savePlayTiming(targetRec, d);
+          }
         })
         .catch(() => {});
     }
+
+    if (item.kind === 'song' && !isUnplayedItem && item.data.idx) {
+      const targetSong = item.data;
+      const idx = item.data.idx;
+      setLoadingSongDetail(true);
+      maimaiApi
+        .getSongDetail(idx, targetSong.title)
+        .then((d) => {
+          if (cancelled) return;
+          setSongDetail(d);
+          saveSongPlayCount(targetSong, d);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setLoadingSongDetail(false);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [item]);
 
   const itemData = item?.data ?? null;
@@ -150,6 +194,49 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
   const savedNote = chartNotes.getNote(data);
   const noteDirty = noteDraft.trim() !== savedNote;
   const youtubeSearchUrl = buildYouTubeChartSearchUrl(data.title, data.difficulty, data.chartType);
+
+  const cachedCounts = playCountCache.getForSong(data);
+  const effectivePlayCountsByDiff =
+    songDetail && Object.keys(songDetail.playCountsByDifficulty).length > 0
+      ? songDetail.playCountsByDifficulty
+      : cachedCounts?.byDifficulty || {};
+  const totalSongPlays = songDetail?.totalPlayCount || cachedCounts?.total || 0;
+  const thisChartPlays = effectivePlayCountsByDiff[data.difficulty];
+
+  const handleToggleFavorite = async () => {
+    if (!songDetail || !songDetail.canToggleFavorite || togglingFavorite) return;
+    setTogglingFavorite(true);
+    try {
+      const res = await maimaiApi.toggleFavoriteSong({
+        title: data.title,
+        artist: data.artist,
+        genre: item.kind === 'song' ? item.data.genre : undefined,
+        isFavorite: songDetail.isFavorite,
+        favoriteAction: songDetail.favoriteAction,
+        favoriteFields: songDetail.favoriteFields,
+      });
+      setSongDetail((prev) => (prev ? { ...prev, isFavorite: res.isFavorite } : prev));
+      onFavoriteChanged?.(data.title, res.isFavorite);
+      onNotify?.(res.message, 'success');
+      // Refresh song detail to obtain a fresh CSRF token for any subsequent toggle
+      if (item.kind === 'song' && item.data.idx) {
+        maimaiApi
+          .getSongDetail(item.data.idx, data.title)
+          .then((fresh) => {
+            setSongDetail(fresh);
+            saveSongPlayCount(data, fresh);
+          })
+          .catch(() => {});
+      }
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Unable to update SEGA NET Favorites.',
+        'warning'
+      );
+    } finally {
+      setTogglingFavorite(false);
+    }
+  };
 
   const dxPct = getDxStarRatio(data.dxScore, data.dxScoreMax);
   const simulatedRating = computeSingleSongRating(data.levelValue, simTarget, simAp);
@@ -224,6 +311,34 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
             </Box>
           </Stack>
           <Stack direction="row" spacing={0.3} alignItems="center" sx={{ flexShrink: 0 }}>
+            {item.kind === 'song' && !isUnplayed && songDetail?.canToggleFavorite && (
+              <Tooltip
+                title={
+                  songDetail.isFavorite
+                    ? 'Remove from SEGA NET Favorites'
+                    : 'Add to SEGA NET Favorites'
+                }
+              >
+                <IconButton
+                  onClick={() => void handleToggleFavorite()}
+                  disabled={togglingFavorite}
+                  aria-label={
+                    songDetail.isFavorite
+                      ? 'Remove from SEGA NET Favorites'
+                      : 'Add to SEGA NET Favorites'
+                  }
+                  sx={{ color: songDetail.isFavorite ? '#ec4899' : 'text.secondary' }}
+                >
+                  {togglingFavorite ? (
+                    <CircularProgress size={18} color="inherit" />
+                  ) : songDetail.isFavorite ? (
+                    <FavoriteRoundedIcon />
+                  ) : (
+                    <FavoriteBorderRoundedIcon />
+                  )}
+                </IconButton>
+              </Tooltip>
+            )}
             <Tooltip
               title={
                 grindQueue.isPinned(data) ? 'Remove from Grind List' : 'Pin to Grind List'
@@ -318,6 +433,73 @@ export function ScoreDetailSheet({ item, onClose, b50Floor = 300 }: ScoreDetailS
                   bgcolor: theme.m3.surfaceContainerLowest,
                 }}
               />
+            </Box>
+          )}
+
+          {/* Song Play Count Summary (fetched on-demand from /record/musicDetail/ & cached) */}
+          {!isUnplayed && (totalSongPlays > 0 || loadingSongDetail) && (
+            <Box
+              sx={{
+                mt: 1.8,
+                pt: 1.4,
+                borderTop: `1px solid ${theme.m3.outlineVariant}55`,
+              }}
+            >
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                spacing={1}
+                flexWrap="wrap"
+                useFlexGap
+              >
+                <Stack direction="row" spacing={0.7} alignItems="center">
+                  <ReplayRoundedIcon sx={{ fontSize: 15, color: 'primary.main' }} />
+                  <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                    PLAY COUNT
+                  </Typography>
+                  {loadingSongDetail && totalSongPlays === 0 && <CircularProgress size={12} />}
+                </Stack>
+                {totalSongPlays > 0 && (
+                  <Typography variant="caption" className="mono-num" fontWeight={800}>
+                    {thisChartPlays !== undefined
+                      ? `${data.difficulty}: ${thisChartPlays} • Total: ${totalSongPlays}`
+                      : `Total: ${totalSongPlays} plays`}
+                  </Typography>
+                )}
+              </Stack>
+
+              {Object.keys(effectivePlayCountsByDiff).length > 1 && (
+                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 0.9 }}>
+                  {(['Basic', 'Advanced', 'Expert', 'Master', 'Re:MASTER'] as Difficulty[]).map(
+                    (d) => {
+                      const cnt = effectivePlayCountsByDiff[d];
+                      if (cnt === undefined) return null;
+                      const short = d === 'Re:MASTER' ? 'Re:M' : d.slice(0, 3).toUpperCase();
+                      const isCurrent = d === data.difficulty;
+                      return (
+                        <Chip
+                          key={d}
+                          size="small"
+                          label={`${short} ${cnt}`}
+                          className="mono-num"
+                          sx={{
+                            height: 20,
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            bgcolor: isCurrent
+                              ? theme.m3.primaryContainer
+                              : theme.m3.surfaceContainerLowest,
+                            color: isCurrent
+                              ? theme.m3.onPrimaryContainer
+                              : theme.m3.onSurfaceVariant,
+                          }}
+                        />
+                      );
+                    }
+                  )}
+                </Stack>
+              )}
             </Box>
           )}
         </Box>

@@ -10,6 +10,7 @@ import {
   parseFriendVsPage,
   parseGenericMaimaiPage,
   parseHomeAndPlayerData,
+  parseMusicDetail,
   parseMusicList,
   parsePhotoAlbum,
   parsePlaylogDetail,
@@ -27,6 +28,7 @@ import {
   buildDemoProfile,
   buildDemoRatingBreakdown,
   buildDemoRecords,
+  buildDemoSongDetail,
   DEMO_CIRCLE,
   DEMO_COLLECTIONS,
   DEMO_EVENTS,
@@ -208,6 +210,7 @@ interface OnDeviceState {
   demoPlayerNameOverride?: string;
   demoFriendRegistOverride?: string;
   demoRemovedFavorites: Set<string>;
+  demoAddedFavorites: Map<string, { id: string; title: string; artist?: string; genre: string }>;
   demoEquipped: Map<string, string>;
 }
 
@@ -232,6 +235,7 @@ const state: OnDeviceState = {
   demoMilesDelta: 0,
   demoOptionOverrides: {},
   demoRemovedFavorites: new Set(),
+  demoAddedFavorites: new Map(),
   demoEquipped: new Map(),
 };
 
@@ -1708,6 +1712,94 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
     return unwrapAssetUrlsDeep({ source: 'live', songs: collected }) as unknown as T;
   }
 
+  // Individual song detail (per-difficulty play counts + favorite form)
+  if (pathname === '/api/songs/detail') {
+    await ensureCatalogLoaded();
+    const idx = (qp.get('idx') || '').trim();
+    const titleHint = (qp.get('title') || '').trim();
+    if (!idx || /[\r\n\s]/.test(idx)) {
+      throw new Error('Invalid song idx');
+    }
+    if (state.mode !== 'live' || !state.authenticated) {
+      const favTitles = new Set<string>();
+      for (const s of buildDemoAllSongs().slice(0, 6)) {
+        if (!state.demoRemovedFavorites.has(`fav-${s.id}`) && !state.demoRemovedFavorites.has(s.title.toLowerCase())) {
+          favTitles.add(s.title.toLowerCase());
+        }
+      }
+      for (const f of state.demoAddedFavorites.values()) {
+        favTitles.add(f.title.toLowerCase());
+      }
+      return unwrapAssetUrlsDeep(buildDemoSongDetail(idx, favTitles, titleHint)) as unknown as T;
+    }
+    try {
+      const html = await fetchMaimaiPage(
+        `/maimai-mobile/record/musicDetail/?idx=${encodeURIComponent(idx)}`,
+        { optional: true }
+      );
+      return unwrapAssetUrlsDeep(parseMusicDetail(html, idx)) as unknown as T;
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SESSION_EXPIRED') throw err;
+      return {
+        source: 'live',
+        idx,
+        playCountsByDifficulty: {},
+        totalPlayCount: 0,
+        isFavorite: false,
+        canToggleFavorite: false,
+      } as unknown as T;
+    }
+  }
+
+  if (pathname === '/api/songs/favorite' && method === 'POST') {
+    const title = String(body.title || '').trim();
+    const artist = String(body.artist || '').trim() || undefined;
+    const genre = String(body.genre || 'maimai').trim() || 'maimai';
+    const currentlyFavorite = Boolean(body.isFavorite);
+    const rawAction = String(body.favoriteAction || '').trim();
+    const rawFields = body.favoriteFields;
+
+    if (state.mode !== 'live' || !state.authenticated) {
+      const key = title.toLowerCase();
+      if (currentlyFavorite) {
+        state.demoAddedFavorites.delete(key);
+        if (key) state.demoRemovedFavorites.add(key);
+        return { ok: true, isFavorite: false, message: `Removed "${title}" from Favorites (Demo).` } as unknown as T;
+      }
+      state.demoRemovedFavorites.delete(key);
+      if (title && state.demoAddedFavorites.size < 100) {
+        state.demoAddedFavorites.set(key, { id: `fav-demo-${Date.now()}`, title, artist, genre });
+      }
+      return { ok: true, isFavorite: true, message: `Added "${title}" to Favorites (Demo).` } as unknown as T;
+    }
+
+    if (!rawAction.startsWith('/maimai-mobile/') || !/favorite/i.test(rawAction)) {
+      throw new Error('Invalid favorite form action');
+    }
+    const fields: Record<string, string> = {};
+    if (rawFields && typeof rawFields === 'object' && !Array.isArray(rawFields)) {
+      for (const [k, v] of Object.entries(rawFields as Record<string, unknown>)) {
+        if (typeof k === 'string' && k.length > 0 && k.length <= 64 && typeof v === 'string') {
+          fields[k] = v.slice(0, 512);
+        }
+      }
+    }
+    await postMaimaiForm(
+      rawAction,
+      fields,
+      '/maimai-mobile/record/musicDetail/',
+      '/maimai-mobile/record/musicDetail/'
+    );
+    invalidateCache('/maimai-mobile/home/userOption/favorite/');
+    return {
+      ok: true,
+      isFavorite: !currentlyFavorite,
+      message: currentlyFavorite
+        ? `Removed "${title}" from SEGA NET Favorites.`
+        : `Added "${title}" to SEGA NET Favorites!`,
+    } as unknown as T;
+  }
+
   // Recent Records & Detail
   if (pathname === '/api/records') {
     await ensureCatalogLoaded();
@@ -2247,20 +2339,27 @@ export async function handleOnDeviceApi<T>(rawUrl: string, init?: RequestInit): 
   if (pathname === '/api/options') {
     await ensureCatalogLoaded();
     if (state.mode !== 'live' || !state.authenticated) {
-      const demoFavs = buildDemoAllSongs()
-        .slice(0, 6)
-        .filter((s) => !state.demoRemovedFavorites.has(`fav-${s.id}`))
-        .map((s) =>
-          enrichFavoriteSong({
-            id: `fav-${s.id}`,
-            title: s.title,
-            genre: s.genre,
-            artist: s.artist,
-            bpm: s.bpm,
-            version: s.version,
-            jacketUrl: s.jacketUrl,
-          })
-        );
+      const demoFavs = [
+        ...buildDemoAllSongs()
+          .slice(0, 6)
+          .filter(
+            (s) =>
+              !state.demoRemovedFavorites.has(`fav-${s.id}`) &&
+              !state.demoRemovedFavorites.has(s.title.toLowerCase())
+          )
+          .map((s) =>
+            enrichFavoriteSong({
+              id: `fav-${s.id}`,
+              title: s.title,
+              genre: s.genre,
+              artist: s.artist,
+              bpm: s.bpm,
+              version: s.version,
+              jacketUrl: s.jacketUrl,
+            })
+          ),
+        ...Array.from(state.demoAddedFavorites.values()).map(enrichFavoriteSong),
+      ];
       return unwrapAssetUrlsDeep({
         ...DEMO_OPTIONS,
         playerName: state.demoPlayerNameOverride || buildDemoProfile().name,

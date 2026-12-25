@@ -400,6 +400,46 @@ export function App() {
   const [optionsData, setOptionsData] = useState<GameOptionsData | null>(null);
   const [routes, setRoutes] = useState<MaimaiRouteInfo[]>([]);
 
+  const favoriteTitles = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of optionsData?.favoriteSongs || []) {
+      if (f.title) set.add(f.title.trim().toLowerCase());
+    }
+    return set;
+  }, [optionsData]);
+
+  const handleLoadFavorites = useCallback(async () => {
+    try {
+      const opts = await maimaiApi.getOptions();
+      setOptionsData(opts);
+      loadedSectionsRef.current.add('options');
+    } catch {
+      // ignore if session expired or unavailable
+    }
+  }, []);
+
+  const handleFavoriteChanged = useCallback((title: string, nextFav: boolean) => {
+    setOptionsData((prev) => {
+      if (!prev) return prev;
+      const key = title.trim().toLowerCase();
+      const existing = prev.favoriteSongs || [];
+      if (nextFav) {
+        if (existing.some((f) => f.title.trim().toLowerCase() === key)) return prev;
+        return {
+          ...prev,
+          favoriteSongs: [
+            ...existing,
+            { id: `fav-local-${Date.now()}`, title, genre: 'maimai' },
+          ],
+        };
+      }
+      return {
+        ...prev,
+        favoriteSongs: existing.filter((f) => f.title.trim().toLowerCase() !== key),
+      };
+    });
+  }, []);
+
   const loadedSectionsRef = useRef<Set<NavSection>>(new Set());
 
   const triggerSessionExpiredPrompt = useCallback(() => {
@@ -1229,6 +1269,9 @@ export function App() {
               <SongsPage
                 songs={songs}
                 activeServerId={serverState?.activeServerId}
+                favoriteTitles={favoriteTitles}
+                favoritesLoaded={Boolean(optionsData)}
+                onLoadFavorites={handleLoadFavorites}
                 searchQuery={globalSearch}
                 onClearSearch={() => setGlobalSearch('')}
                 onInspect={setInspectItem}
@@ -1420,6 +1463,8 @@ export function App() {
         item={inspectItem}
         onClose={() => setInspectItem(null)}
         b50Floor={b50Floor}
+        onFavoriteChanged={handleFavoriteChanged}
+        onNotify={(message, severity = 'info') => setToast({ message, severity })}
       />
 
       <UpdateDialog

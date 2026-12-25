@@ -132,6 +132,20 @@ export interface SongScore extends SongCatalogMetadata {
   idx?: string;
 }
 
+export interface SongDetailInfo {
+  source: 'live' | 'demo';
+  idx: string;
+  title?: string;
+  chartType?: ChartType;
+  playCountsByDifficulty: Partial<Record<Difficulty, number>>;
+  totalPlayCount: number;
+  lastPlayedAt?: string;
+  isFavorite: boolean;
+  canToggleFavorite: boolean;
+  favoriteAction?: string;
+  favoriteFields?: Record<string, string>;
+}
+
 export interface NoteJudgementRow {
   type: 'Tap' | 'Hold' | 'Slide' | 'Touch' | 'Break';
   critical: number;

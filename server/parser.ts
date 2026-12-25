@@ -36,6 +36,7 @@ import type {
   RivalComparisonEntry,
   ShopData,
   ShopItem,
+  SongDetailInfo,
   SongScore,
   StampCardItem,
   TitleRarity,
@@ -799,6 +800,141 @@ export function parseMusicList(html: string, diffIndex: DifficultyIndex | 10): S
     });
 
   return songs;
+}
+
+const DIFF_CLASS_MAP: Array<[RegExp, Difficulty]> = [
+  [/remaster|re_master|diff_remaster/i, 'Re:MASTER'],
+  [/master|diff_master/i, 'Master'],
+  [/expert|diff_expert/i, 'Expert'],
+  [/advanced|diff_advanced/i, 'Advanced'],
+  [/basic|diff_basic/i, 'Basic'],
+];
+
+function detectDiffFromBlock($: cheerio.CheerioAPI, $block: cheerio.Cheerio<any>): Difficulty | null {
+  const cls = $block.attr('class') || '';
+  for (const [re, diff] of DIFF_CLASS_MAP) {
+    if (re.test(cls)) return diff;
+  }
+  const imgSrcs = $block
+    .find('img')
+    .map((_, img) => $(img).attr('src') || '')
+    .get()
+    .join(' ');
+  for (const [re, diff] of DIFF_CLASS_MAP) {
+    if (re.test(imgSrcs)) return diff;
+  }
+  return null;
+}
+
+function extractPlayCountFromText(text: string): number | null {
+  if (!text) return null;
+  const labeled = text.match(/(?:Play\s*Count|プレイ回数)\s*[:：]?\s*([0-9,]+)\s*(?:times?|回)?/i);
+  if (labeled) {
+    const n = parseInt(labeled[1].replace(/,/g, ''), 10);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  const suffixed = text.match(/(?:^|\s)([0-9,]+)\s*(?:times|回)(?:\s|$)/i);
+  if (suffixed) {
+    const n = parseInt(suffixed[1].replace(/,/g, ''), 10);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+/**
+ * Parse SEGA NET /maimai-mobile/record/musicDetail/?idx=<idx> for per-difficulty play counts,
+ * total song play count, last played timestamp, and favorite toggle form.
+ */
+export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
+  const $ = cheerio.load(html || '');
+  const title =
+    $('.m_5.f_15.break, .music_name_block, .basic_block .f_15').first().text().trim() || undefined;
+  const chartType = detectChartTypeFromNode($, $('.basic_block').first()) || undefined;
+
+  const playCountsByDifficulty: Partial<Record<Difficulty, number>> = {};
+  const diffSelectors = [
+    '.music_basic_score_back',
+    '.music_advanced_score_back',
+    '.music_expert_score_back',
+    '.music_master_score_back',
+    '.music_remaster_score_back',
+    '.music_box',
+    '.music_detail_table tr',
+  ].join(', ');
+
+  $(diffSelectors).each((_, el) => {
+    const $block = $(el);
+    const diff = detectDiffFromBlock($, $block);
+    if (!diff || playCountsByDifficulty[diff] !== undefined) return;
+    const count = extractPlayCountFromText($block.text());
+    if (count !== null) {
+      playCountsByDifficulty[diff] = count;
+    }
+  });
+
+  // Fallback: scan parent cards around any "Play Count" / "プレイ回数" label
+  if (Object.keys(playCountsByDifficulty).length === 0) {
+    $('.musicdata_score_title, .play_musicdata_title, td, div').each((_, el) => {
+      const $el = $(el);
+      if ($el.children().length > 2) return;
+      const txt = $el.text().trim();
+      if (!/Play\s*Count|プレイ回数/i.test(txt)) return;
+      const $container = $el.closest('[class*="score_back"], .music_box, tr, .basic_block');
+      if (!$container.length) return;
+      const diff = detectDiffFromBlock($, $container);
+      const count = extractPlayCountFromText($container.text());
+      if (diff && count !== null && playCountsByDifficulty[diff] === undefined) {
+        playCountsByDifficulty[diff] = count;
+      }
+    });
+  }
+
+  let totalPlayCount = Object.values(playCountsByDifficulty).reduce((sum, n) => sum + (n || 0), 0);
+  if (totalPlayCount === 0) {
+    const pageCount = extractPlayCountFromText($('body').text());
+    if (pageCount !== null) totalPlayCount = pageCount;
+  }
+
+  const lastPlayedMatch = $('body').text().match(/(20\d{2}\/\d{2}\/\d{2}\s+\d{2}:\d{2})/);
+  const lastPlayedAt = lastPlayedMatch ? lastPlayedMatch[1] : undefined;
+
+  const $favForm = $('form[action*="favorite" i]').first();
+  let isFavorite = false;
+  let canToggleFavorite = false;
+  let favoriteAction: string | undefined;
+  let favoriteFields: Record<string, string> | undefined;
+
+  if ($favForm.length > 0) {
+    const rawAction = $favForm.attr('action') || '';
+    favoriteAction = sanitizeMaimaiFormAction(rawAction, '/maimai-mobile/record/musicDetail/');
+    const fields = extractHiddenFields($, $favForm);
+    favoriteFields = Object.keys(fields).length > 0 ? fields : undefined;
+    canToggleFavorite = Boolean(favoriteAction);
+
+    const formHtml = ($favForm.html() || '').toLowerCase();
+    const formText = $favForm.text().toLowerCase();
+    isFavorite =
+      /drop|remove|delete|favoriteoff/i.test(rawAction) ||
+      formHtml.includes('favorite_on') ||
+      formHtml.includes('btn_favorite_off') ||
+      formText.includes('remove') ||
+      formText.includes('解除') ||
+      formText.includes('削除');
+  }
+
+  return {
+    source: 'live',
+    idx,
+    title,
+    chartType,
+    playCountsByDifficulty,
+    totalPlayCount,
+    lastPlayedAt,
+    isFavorite,
+    canToggleFavorite,
+    favoriteAction,
+    favoriteFields,
+  };
 }
 
 /**

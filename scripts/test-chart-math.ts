@@ -12,7 +12,7 @@ import {
   isDailySegaMaintenanceWindow,
 } from '../src/utils/maintenanceDetector.js';
 import { buildDemoRecords } from '../server/demoData.js';
-import { parseFriendVsPage } from '../server/parser.js';
+import { parseFriendVsPage, parseMusicDetail } from '../server/parser.js';
 import { getNextDxStarInfo, isNearNextDxStar } from '../src/utils/rating.js';
 import { summarizeSessionTiming } from '../src/utils/sessionTimingCache.js';
 import {
@@ -370,4 +370,49 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   assert.throws(() => parseLocalBackupText(JSON.stringify({ app: 'Other', kind: 'local-backup' })));
 }
 
-console.log('All Phase 1 + Phase 2 + Phase 3 + Phase 4 assertions passed!');
+// Case 17: parseMusicDetail extracts per-difficulty playcounts (INTL + JP) and favorite toggle form
+{
+  const intlHtml = `
+    <div class="basic_block">
+      <div class="m_5 f_15 break">Xaleid◆scopiX</div>
+      <img src="/maimai-mobile/img/music_dx.png" />
+      <form action="/maimai-mobile/record/musicDetail/favoriteDrop/">
+        <input type="hidden" name="idx" value="abc123" />
+        <input type="hidden" name="token" value="tok999" />
+      </form>
+    </div>
+    <div class="music_expert_score_back">
+      <div>Play Count：3 times</div>
+    </div>
+    <div class="music_master_score_back">
+      <div>Play Count：19 times</div>
+    </div>
+  `;
+  const parsedIntl = parseMusicDetail(intlHtml, 'abc123');
+  assert.equal(parsedIntl.title, 'Xaleid◆scopiX');
+  assert.equal(parsedIntl.playCountsByDifficulty.Expert, 3);
+  assert.equal(parsedIntl.playCountsByDifficulty.Master, 19);
+  assert.equal(parsedIntl.totalPlayCount, 22);
+  assert.equal(parsedIntl.isFavorite, true);
+  assert.equal(parsedIntl.canToggleFavorite, true);
+  assert.equal(parsedIntl.favoriteFields?.token, 'tok999');
+
+  const jpHtml = `
+    <div class="basic_block">
+      <div class="m_5 f_15 break">ゴーストルール</div>
+      <form action="/maimai-mobile/record/musicDetail/favoriteAdd/">
+        <input type="hidden" name="idx" value="jp1" />
+      </form>
+    </div>
+    <div class="music_master_score_back">プレイ回数：12回</div>
+    <div class="music_remaster_score_back">プレイ回数：8回</div>
+  `;
+  const parsedJp = parseMusicDetail(jpHtml, 'jp1');
+  assert.equal(parsedJp.playCountsByDifficulty.Master, 12);
+  assert.equal(parsedJp.playCountsByDifficulty['Re:MASTER'], 8);
+  assert.equal(parsedJp.totalPlayCount, 20);
+  assert.equal(parsedJp.isFavorite, false);
+  assert.equal(parsedJp.canToggleFavorite, true);
+}
+
+console.log('All Phase 1-4 + Batch A assertions passed!');

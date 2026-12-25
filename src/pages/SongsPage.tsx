@@ -50,6 +50,8 @@ import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import StickyNote2RoundedIcon from '@mui/icons-material/StickyNote2Rounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
+import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
+import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
 import type { Difficulty, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -71,10 +73,14 @@ import {
 } from '../utils/levelFilter';
 import { useGrindQueue } from '../utils/grindQueue';
 import { useChartNotes } from '../utils/chartNotes';
+import { useSongPlayCountCache } from '../utils/songPlayCountCache';
 
 interface SongsPageProps {
   songs: SongScore[];
   activeServerId?: ServerId;
+  favoriteTitles?: Set<string>;
+  favoritesLoaded?: boolean;
+  onLoadFavorites?: () => Promise<void>;
   searchQuery: string;
   onClearSearch: () => void;
   onInspect: (item: InspectableItem) => void;
@@ -97,6 +103,7 @@ const SongTableRow = memo(function SongTableRow({
   song,
   pinned,
   note,
+  playCountLabel,
   showNextStarDelta,
   onTogglePin,
   onInspect,
@@ -106,6 +113,7 @@ const SongTableRow = memo(function SongTableRow({
   song: SongScore;
   pinned: boolean;
   note?: string;
+  playCountLabel?: string;
   showNextStarDelta?: boolean;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
@@ -164,6 +172,7 @@ const SongTableRow = memo(function SongTableRow({
             <Typography variant="caption" color="text.secondary" noWrap display="block">
               {song.artist ? `${song.artist}` : song.genre}
               {song.bpm ? ` • ${song.bpm} BPM` : ''}
+              {playCountLabel ? ` • ${playCountLabel}` : ''}
             </Typography>
           </Box>
         </Stack>
@@ -242,6 +251,7 @@ const SongGridCard = memo(function SongGridCard({
   song,
   pinned,
   note,
+  playCountLabel,
   onTogglePin,
   onInspect,
   primaryMain,
@@ -252,6 +262,7 @@ const SongGridCard = memo(function SongGridCard({
   song: SongScore;
   pinned: boolean;
   note?: string;
+  playCountLabel?: string;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
   primaryMain: string;
@@ -299,6 +310,7 @@ const SongGridCard = memo(function SongGridCard({
               <Typography variant="caption" color="text.secondary" noWrap display="block">
                 {song.artist || song.genre}
                 {song.bpm ? ` • ${song.bpm} BPM` : ''}
+                {playCountLabel ? ` • ${playCountLabel}` : ''}
               </Typography>
               <Stack direction="row" spacing={0.6} alignItems="center" sx={{ mt: 0.6 }}>
                 <DifficultyPill
@@ -367,6 +379,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
   song,
   pinned,
   note,
+  playCountLabel,
   showNextStarDelta,
   onTogglePin,
   onInspect,
@@ -379,6 +392,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
   song: SongScore;
   pinned: boolean;
   note?: string;
+  playCountLabel?: string;
   showNextStarDelta?: boolean;
   onTogglePin: (song: SongScore) => void;
   onInspect: (item: InspectableItem) => void;
@@ -504,7 +518,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
           </Stack>
         </Stack>
 
-        {/* Row 2: Artist & BPM */}
+        {/* Row 2: Artist & BPM & Cached Playcount */}
         <Typography
           variant="caption"
           color="text.secondary"
@@ -515,6 +529,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
           {song.artist || song.genre}
           {song.bpm ? ` • ${song.bpm} BPM` : ''}
           {song.version ? ` • ${song.version}` : ''}
+          {playCountLabel ? ` • ${playCountLabel}` : ''}
         </Typography>
 
         {/* Row 3: Difficulty + DX/STD + Achievement % */}
@@ -575,6 +590,9 @@ const SongMobileListRow = memo(function SongMobileListRow({
 export function SongsPage({
   songs,
   activeServerId = 'intl',
+  favoriteTitles,
+  favoritesLoaded = false,
+  onLoadFavorites,
   searchQuery,
   onClearSearch,
   onInspect,
@@ -593,6 +611,8 @@ export function SongsPage({
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [versionFilter, setVersionFilter] = useState<string>('all');
   const [pinnedOnly, setPinnedOnly] = useState<boolean>(false);
+  const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [loadingFavorites, setLoadingFavorites] = useState<boolean>(false);
   const [nearDxStarOnly, setNearDxStarOnly] = useState<boolean>(false);
   const [showUnplayed, setShowUnplayed] = useState<boolean>(false);
   const [unplayedCharts, setUnplayedCharts] = useState<SongScore[]>([]);
@@ -606,7 +626,35 @@ export function SongsPage({
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const grindQueue = useGrindQueue();
   const chartNotes = useChartNotes();
+  const playCountCache = useSongPlayCountCache();
   const catalogRegion: 'intl' | 'jp' = activeServerId === 'jp' ? 'jp' : 'intl';
+
+  const getPlayCountLabel = useCallback(
+    (song: SongScore): string | undefined => {
+      if (song.isUnplayed) return undefined;
+      const cached = playCountCache.getForSong(song);
+      if (!cached || cached.total <= 0) return undefined;
+      const chartCnt = cached.byDifficulty[song.difficulty];
+      if (chartCnt !== undefined && chartCnt !== cached.total) {
+        return `${chartCnt} plays (${cached.total} total)`;
+      }
+      return `${cached.total} ${cached.total === 1 ? 'play' : 'plays'}`;
+    },
+    [playCountCache]
+  );
+
+  const handleToggleFavoritesFilter = async () => {
+    const next = !favoritesOnly;
+    setFavoritesOnly(next);
+    if (next && !favoritesLoaded && onLoadFavorites) {
+      setLoadingFavorites(true);
+      try {
+        await onLoadFavorites();
+      } finally {
+        setLoadingFavorites(false);
+      }
+    }
+  };
 
   useEffect(() => {
     if (!showUnplayed) return;
@@ -664,6 +712,7 @@ export function SongsPage({
     (versionFilter !== 'all' ? 1 : 0) +
     (medalFilter !== 'all' ? 1 : 0) +
     (pinnedOnly ? 1 : 0) +
+    (favoritesOnly ? 1 : 0) +
     (nearDxStarOnly ? 1 : 0);
 
   const handleResetExtraFilters = () => {
@@ -676,6 +725,7 @@ export function SongsPage({
     setVersionFilter('all');
     setMedalFilter('all');
     setPinnedOnly(false);
+    setFavoritesOnly(false);
     setNearDxStarOnly(false);
     setShowUnplayed(false);
   };
@@ -734,6 +784,7 @@ export function SongsPage({
       if (diffFilter !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== diffFilter)) continue;
       if (chartType !== 'ALL' && s.chartType !== chartType) continue;
       if (pinnedOnly && !grindQueue.isPinned(s)) continue;
+      if (favoritesOnly && (!favoriteTitles || !favoriteTitles.has(s.title.trim().toLowerCase()))) continue;
       if (nearDxStarOnly && (s.isUnplayed || !isNearNextDxStar(s.dxScore, s.dxScoreMax))) continue;
       if (!matchesLevelRange(s, rangeCriteria)) continue;
       if (genreFilter !== 'all' && s.genre !== genreFilter) continue;
@@ -793,6 +844,8 @@ export function SongsPage({
     diffFilter,
     chartType,
     pinnedOnly,
+    favoritesOnly,
+    favoriteTitles,
     nearDxStarOnly,
     grindQueue,
     levelMode,
@@ -817,6 +870,7 @@ export function SongsPage({
     diffFilter,
     chartType,
     pinnedOnly,
+    favoritesOnly,
     nearDxStarOnly,
     levelMode,
     minLevel,
@@ -983,28 +1037,30 @@ export function SongsPage({
                   DXRating.net Format (JSON)
                 </MenuItem>
               </Menu>
-              <ToggleButtonGroup
-                size="small"
-                exclusive
-                value={viewMode}
-                onChange={(_, v) => v && setViewMode(v)}
-                sx={{
-                  bgcolor: theme.m3.surfaceContainerHigh,
-                  borderRadius: 999,
-                  '& .MuiToggleButton-root': { border: 'none', borderRadius: 999, px: 1.5 },
-                }}
-              >
-                <ToggleButton value="table" aria-label="Table view">
-                  <Tooltip title="Compact Table">
-                    <ViewListRoundedIcon fontSize="small" />
-                  </Tooltip>
-                </ToggleButton>
-                <ToggleButton value="grid" aria-label="Grid view">
-                  <Tooltip title="Visual Cards">
-                    <GridViewRoundedIcon fontSize="small" />
-                  </Tooltip>
-                </ToggleButton>
-              </ToggleButtonGroup>
+              {!isMobile && (
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={viewMode}
+                  onChange={(_, v) => v && setViewMode(v)}
+                  sx={{
+                    bgcolor: theme.m3.surfaceContainerHigh,
+                    borderRadius: 999,
+                    '& .MuiToggleButton-root': { border: 'none', borderRadius: 999, px: 1.5 },
+                  }}
+                >
+                  <ToggleButton value="table" aria-label="Table view">
+                    <Tooltip title="Compact Table">
+                      <ViewListRoundedIcon fontSize="small" />
+                    </Tooltip>
+                  </ToggleButton>
+                  <ToggleButton value="grid" aria-label="Grid view">
+                    <Tooltip title="Visual Cards">
+                      <GridViewRoundedIcon fontSize="small" />
+                    </Tooltip>
+                  </ToggleButton>
+                </ToggleButtonGroup>
+              )}
             </Stack>
           </Stack>
 
@@ -1096,6 +1152,32 @@ export function SongsPage({
                 color: pinnedOnly ? '#fff' : theme.m3.onSurfaceVariant,
                 '&:hover': {
                   bgcolor: pinnedOnly ? '#B45309' : theme.m3.surfaceContainerHighest,
+                },
+              }}
+            />
+            <Chip
+              icon={
+                loadingFavorites ? (
+                  <CircularProgress size={14} color="inherit" />
+                ) : favoritesOnly ? (
+                  <FavoriteRoundedIcon sx={{ fontSize: 16, color: '#fff !important' }} />
+                ) : (
+                  <FavoriteBorderRoundedIcon sx={{ fontSize: 16, color: '#ec4899' }} />
+                )
+              }
+              label={
+                favoritesLoaded && favoriteTitles
+                  ? `Favorites (${favoriteTitles.size})`
+                  : 'Favorites'
+              }
+              onClick={() => void handleToggleFavoritesFilter()}
+              sx={{
+                borderRadius: 999,
+                fontWeight: 700,
+                bgcolor: favoritesOnly ? '#EC4899' : theme.m3.surfaceContainerHigh,
+                color: favoritesOnly ? '#fff' : theme.m3.onSurfaceVariant,
+                '&:hover': {
+                  bgcolor: favoritesOnly ? '#DB2777' : theme.m3.surfaceContainerHighest,
                 },
               }}
             />
@@ -1488,7 +1570,7 @@ export function SongsPage({
             </Typography>
           </CardContent>
         </Card>
-      ) : viewMode === 'table' && isMobile ? (
+      ) : isMobile ? (
         <Card sx={{ overflow: 'hidden' }}>
           {visibleSongs.map((song, idx) => (
             <SongMobileListRow
@@ -1496,6 +1578,7 @@ export function SongsPage({
               song={song}
               pinned={grindQueue.isPinned(song)}
               note={chartNotes.getNote(song)}
+              playCountLabel={getPlayCountLabel(song)}
               showNextStarDelta={sortBy === 'dxNextStar' || nearDxStarOnly}
               onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
@@ -1576,6 +1659,7 @@ export function SongsPage({
                     song={song}
                     pinned={grindQueue.isPinned(song)}
                     note={chartNotes.getNote(song)}
+                    playCountLabel={getPlayCountLabel(song)}
                     showNextStarDelta={sortBy === 'dxNextStar' || nearDxStarOnly}
                     onTogglePin={grindQueue.toggle}
                     onInspect={onInspect}
@@ -1595,6 +1679,7 @@ export function SongsPage({
               song={song}
               pinned={grindQueue.isPinned(song)}
               note={chartNotes.getNote(song)}
+              playCountLabel={getPlayCountLabel(song)}
               onTogglePin={grindQueue.toggle}
               onInspect={onInspect}
               primaryMain={theme.palette.primary.main}

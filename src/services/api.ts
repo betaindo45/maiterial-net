@@ -22,6 +22,7 @@ import type {
   ServerId,
   ServerState,
   ShopData,
+  SongDetailInfo,
   SongScore,
 } from '../types/maimai';
 
@@ -375,6 +376,24 @@ export const maimaiApi = {
 
   getSongs: (diff: string | number = 'all') =>
     fetchJson<{ source: 'live' | 'demo'; songs: SongScore[] }>(`/api/songs?diff=${diff}`),
+
+  getSongDetail: (idx: string, title?: string) =>
+    fetchJson<SongDetailInfo>(
+      `/api/songs/detail?idx=${encodeURIComponent(idx)}${title ? `&title=${encodeURIComponent(title)}` : ''}`
+    ),
+
+  toggleFavoriteSong: (payload: {
+    title: string;
+    artist?: string;
+    genre?: string;
+    isFavorite: boolean;
+    favoriteAction?: string;
+    favoriteFields?: Record<string, string>;
+  }) =>
+    fetchJson<{ ok: boolean; isFavorite: boolean; message: string }>('/api/songs/favorite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getRecords: () => fetchJson<{ source: 'live' | 'demo'; records: PlayRecord[] }>('/api/records'),
 

@@ -7,6 +7,11 @@ import {
   type CachedPlayTiming,
 } from './sessionTimingCache.js';
 import {
+  getAllSongPlayCounts,
+  replaceAllSongPlayCounts,
+  type CachedSongPlayCount,
+} from './songPlayCountCache.js';
+import {
   exportAllProgressHistory,
   importAllProgressHistory,
   type PlayerProgressData,
@@ -31,6 +36,7 @@ export interface MaiterialLocalBackup {
   grindQueue: string[];
   chartNotes: Record<string, string>;
   sessionTiming: Record<string, CachedPlayTiming>;
+  songPlayCounts?: Record<string, CachedSongPlayCount>;
   progressHistory: Record<string, PlayerProgressData>;
   preferences: BackupPreferences;
 }
@@ -65,6 +71,7 @@ export function buildLocalBackup(preferences: BackupPreferences): MaiterialLocal
     grindQueue: Array.from(getGrindQueueKeys()),
     chartNotes: { ...getAllChartNotes() },
     sessionTiming: { ...getAllPlayTimings() },
+    songPlayCounts: { ...getAllSongPlayCounts() },
     progressHistory: exportAllProgressHistory(),
     preferences: {
       mode: preferences.mode,
@@ -164,6 +171,24 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
     preferences.startupAnimationEnabled = rawPrefs.startupAnimationEnabled;
   }
 
+  const rawPlayCounts = cleanPlainObject<unknown>(obj.songPlayCounts);
+  const songPlayCounts: Record<string, CachedSongPlayCount> = {};
+  for (const [k, v] of Object.entries(rawPlayCounts)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const p = v as Record<string, unknown>;
+    if (typeof p.total === 'number' && p.total >= 0) {
+      songPlayCounts[k] = {
+        byDifficulty:
+          p.byDifficulty && typeof p.byDifficulty === 'object' && !Array.isArray(p.byDifficulty)
+            ? (p.byDifficulty as CachedSongPlayCount['byDifficulty'])
+            : {},
+        total: Math.round(p.total),
+        ...(typeof p.lastPlayedAt === 'string' && p.lastPlayedAt ? { lastPlayedAt: p.lastPlayedAt } : {}),
+        updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
+      };
+    }
+  }
+
   const backup: MaiterialLocalBackup = {
     app: 'Maiterial Net',
     kind: 'local-backup',
@@ -172,6 +197,7 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
     grindQueue,
     chartNotes,
     sessionTiming,
+    songPlayCounts,
     progressHistory,
     preferences,
   };
@@ -196,12 +222,16 @@ export function applyLocalBackup(
     replaceGrindQueue(backup.grindQueue);
     replaceAllChartNotes(backup.chartNotes);
     replaceAllPlayTimings(backup.sessionTiming);
+    if (backup.songPlayCounts) replaceAllSongPlayCounts(backup.songPlayCounts);
     importAllProgressHistory(backup.progressHistory, 'replace');
   } else {
     const mergedGrind = Array.from(new Set([...getGrindQueueKeys(), ...backup.grindQueue]));
     replaceGrindQueue(mergedGrind);
     replaceAllChartNotes({ ...getAllChartNotes(), ...backup.chartNotes });
     replaceAllPlayTimings({ ...getAllPlayTimings(), ...backup.sessionTiming });
+    if (backup.songPlayCounts) {
+      replaceAllSongPlayCounts({ ...getAllSongPlayCounts(), ...backup.songPlayCounts });
+    }
     importAllProgressHistory(backup.progressHistory, 'merge');
   }
   return backup.preferences;

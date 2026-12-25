@@ -16,6 +16,7 @@ import type {
   RatingBreakdown,
   RivalComparisonEntry,
   ShopData,
+  SongDetailInfo,
   SongScore,
   TourMemberFormationData,
 } from '../src/types/maimai.js';
@@ -176,6 +177,7 @@ function hydrateSong(seed: RawSeedSong, idx: number): SongScore {
     dxStars,
     rating: seed.chartType === 'UTAGE' ? 0 : calcRating(seed.levelValue, seed.achievement, seed.fc),
     isNew: seed.isNew,
+    idx: `demo-song-${idx}`,
   };
   const enriched = enrichSongScore(base);
   return {
@@ -212,6 +214,44 @@ export function buildDemoAllSongs(): SongScore[] {
   const b = buildDemoRatingBreakdown();
   const extras = EXTRA_LIBRARY_SONGS.map((s, i) => hydrateSong(s, i + 300));
   return [...b.newSongs, ...b.oldSongs, ...extras];
+}
+
+export function buildDemoSongDetail(
+  idx: string,
+  favoriteTitles: Set<string>,
+  titleHint?: string
+): SongDetailInfo {
+  const all = buildDemoAllSongs();
+  const matched =
+    all.find((s) => s.idx === idx) ||
+    (titleHint ? all.find((s) => s.title === titleHint) : undefined);
+  const title = matched?.title || titleHint || 'Demo Song';
+  const seed = Array.from(title).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const playCountsByDifficulty: Partial<Record<Difficulty, number>> = {
+    Expert: (seed % 7) + 1,
+    Master: ((seed * 3) % 24) + 4,
+  };
+  if (matched?.difficulty === 'Re:MASTER' || seed % 4 === 0) {
+    playCountsByDifficulty['Re:MASTER'] = ((seed * 5) % 12) + 2;
+  }
+  if (matched?.difficulty === 'Basic') {
+    playCountsByDifficulty.Basic = (seed % 4) + 1;
+  } else if (matched?.difficulty === 'Advanced') {
+    playCountsByDifficulty.Advanced = (seed % 5) + 1;
+  }
+  const totalPlayCount = Object.values(playCountsByDifficulty).reduce((a, b) => a + (b || 0), 0);
+
+  return {
+    source: 'demo',
+    idx,
+    title,
+    chartType: matched?.chartType || 'DX',
+    playCountsByDifficulty,
+    totalPlayCount,
+    lastPlayedAt: '2026/12/05 14:20',
+    isFavorite: favoriteTitles.has(title.toLowerCase()),
+    canToggleFavorite: true,
+  };
 }
 
 export function buildDemoProfile(): PlayerProfile {

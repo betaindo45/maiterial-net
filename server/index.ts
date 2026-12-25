@@ -41,6 +41,7 @@ import {
   parseFriendVsPage,
   parseGenericMaimaiPage,
   parseHomeAndPlayerData,
+  parseMusicDetail,
   parseMusicList,
   parsePhotoAlbum,
   parsePlaylogDetail,
@@ -58,6 +59,7 @@ import {
   buildDemoProfile,
   buildDemoRatingBreakdown,
   buildDemoRecords,
+  buildDemoSongDetail,
   DEMO_CIRCLE,
   DEMO_COLLECTIONS,
   DEMO_EVENTS,
@@ -151,6 +153,7 @@ const demoMilesDelta = new Map<string, number>();
 const demoFestaVote = new Map<string, string>();
 const demoOptionsOverride = new Map<string, Record<string, string>>();
 const demoRemovedFavorites = new Map<string, Set<string>>();
+const demoAddedFavorites = new Map<string, Map<string, { id: string; title: string; artist?: string; genre: string }>>();
 const demoPlayerNameOverride = new Map<string, string>();
 const demoFriendRegistOverride = new Map<string, string>();
 const demoEquipped = new Map<string, Record<string, string>>();
@@ -160,6 +163,7 @@ onSessionDestroyed((sid) => {
   demoFestaVote.delete(sid);
   demoOptionsOverride.delete(sid);
   demoRemovedFavorites.delete(sid);
+  demoAddedFavorites.delete(sid);
   demoPlayerNameOverride.delete(sid);
   demoFriendRegistOverride.delete(sid);
   demoEquipped.delete(sid);
@@ -848,6 +852,123 @@ app.get('/api/songs', async (req, res) => {
   }
 });
 
+// Individual song detail (per-difficulty play counts + favorite form) -> /maimai-mobile/record/musicDetail/?idx=...
+app.get('/api/songs/detail', async (req, res) => {
+  const session = resolveSession(req, res);
+  const idx = safeString(req.query.idx, '', 512).trim();
+  const titleHint = safeString(req.query.title, '', 200).trim();
+  if (!idx || /[\r\n\s]/.test(idx)) {
+    res.status(400).json({ error: 'Invalid song idx' });
+    return;
+  }
+
+  if (session.mode !== 'live' || !session.authenticated) {
+    const removed = demoRemovedFavorites.get(session.id) || new Set<string>();
+    const added = demoAddedFavorites.get(session.id) || new Map();
+    const favTitles = new Set<string>();
+    for (const f of DEMO_OPTIONS.favoriteSongs || []) {
+      if (!removed.has(f.id) && !removed.has(f.title.toLowerCase())) {
+        favTitles.add(f.title.toLowerCase());
+      }
+    }
+    for (const f of added.values()) favTitles.add(f.title.toLowerCase());
+    res.json(buildDemoSongDetail(idx, favTitles, titleHint));
+    return;
+  }
+
+  try {
+    const html = await fetchMaimaiPage(
+      session,
+      `/maimai-mobile/record/musicDetail/?idx=${encodeURIComponent(idx)}`,
+      { optional: true }
+    );
+    res.json(parseMusicDetail(html, idx));
+  } catch (err) {
+    if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+      res.status(401).json({ error: 'SESSION_EXPIRED' });
+      return;
+    }
+    res.json({
+      source: 'live',
+      idx,
+      playCountsByDifficulty: {},
+      totalPlayCount: 0,
+      isFavorite: false,
+      canToggleFavorite: false,
+    });
+  }
+});
+
+// Toggle SEGA NET Favorite Song from musicDetail
+app.post('/api/songs/favorite', async (req, res) => {
+  const session = resolveSession(req, res);
+  const title = safeString(req.body?.title, '', 200).trim();
+  const artist = safeString(req.body?.artist, '', 200).trim() || undefined;
+  const genre = safeString(req.body?.genre, 'maimai', 100).trim() || 'maimai';
+  const currentlyFavorite = Boolean(req.body?.isFavorite);
+  const rawAction = safeString(req.body?.favoriteAction, '', 512).trim();
+  const rawFields = req.body?.favoriteFields;
+
+  if (session.mode !== 'live' || !session.authenticated) {
+    if (!demoRemovedFavorites.has(session.id)) demoRemovedFavorites.set(session.id, new Set());
+    if (!demoAddedFavorites.has(session.id)) demoAddedFavorites.set(session.id, new Map());
+    const removed = demoRemovedFavorites.get(session.id)!;
+    const added = demoAddedFavorites.get(session.id)!;
+    const key = title.toLowerCase();
+    if (currentlyFavorite) {
+      added.delete(key);
+      if (key) removed.add(key);
+      const baseMatch = (DEMO_OPTIONS.favoriteSongs || []).find((f) => f.title.toLowerCase() === key);
+      if (baseMatch) removed.add(baseMatch.id);
+      res.json({ ok: true, isFavorite: false, message: `Removed "${title}" from Favorites (Demo).` });
+    } else {
+      removed.delete(key);
+      const baseMatch = (DEMO_OPTIONS.favoriteSongs || []).find((f) => f.title.toLowerCase() === key);
+      if (baseMatch) removed.delete(baseMatch.id);
+      else if (title && added.size < 100) {
+        added.set(key, { id: `fav-demo-${Date.now()}`, title, artist, genre });
+      }
+      res.json({ ok: true, isFavorite: true, message: `Added "${title}" to Favorites (Demo).` });
+    }
+    return;
+  }
+
+  if (!rawAction.startsWith('/maimai-mobile/') || !/favorite/i.test(rawAction)) {
+    res.status(400).json({ error: 'Invalid favorite form action' });
+    return;
+  }
+
+  const fields: Record<string, string> = {};
+  if (rawFields && typeof rawFields === 'object' && !Array.isArray(rawFields)) {
+    for (const [k, v] of Object.entries(rawFields as Record<string, unknown>)) {
+      if (typeof k === 'string' && k.length > 0 && k.length <= 64 && typeof v === 'string') {
+        fields[k] = v.slice(0, 512);
+      }
+    }
+  }
+
+  try {
+    await postMaimaiForm(session, rawAction, fields, '/maimai-mobile/record/musicDetail/');
+    invalidateSessionCache(session, '/maimai-mobile/record/musicDetail/');
+    invalidateSessionCache(session, '/maimai-mobile/home/userOption/favorite/');
+    res.json({
+      ok: true,
+      isFavorite: !currentlyFavorite,
+      message: currentlyFavorite
+        ? `Removed "${title}" from SEGA NET Favorites.`
+        : `Added "${title}" to SEGA NET Favorites!`,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+      res.status(401).json({ error: 'SESSION_EXPIRED' });
+      return;
+    }
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to update SEGA NET Favorites.',
+    });
+  }
+});
+
 // Recent 50 play records -> /maimai-mobile/record/
 app.get('/api/records', async (req, res) => {
   const session = resolveSession(req, res);
@@ -1369,9 +1490,13 @@ app.get('/api/options', async (req, res) => {
   if (session.mode !== 'live' || !session.authenticated) {
     const overrides = demoOptionsOverride.get(session.id) || {};
     const removed = demoRemovedFavorites.get(session.id) || new Set<string>();
-    const favs = (DEMO_OPTIONS.favoriteSongs || [])
-      .filter((f) => !removed.has(f.id))
-      .map(enrichFavoriteSong);
+    const added = demoAddedFavorites.get(session.id) || new Map();
+    const favs = [
+      ...(DEMO_OPTIONS.favoriteSongs || []).filter(
+        (f) => !removed.has(f.id) && !removed.has(f.title.toLowerCase())
+      ),
+      ...Array.from(added.values()),
+    ].map(enrichFavoriteSong);
 
     res.json({
       ...DEMO_OPTIONS,
