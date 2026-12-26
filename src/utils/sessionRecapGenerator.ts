@@ -3,6 +3,9 @@ import type { ArcadeSessionGroup } from './levelFilter';
 import type { SessionTimingSummary } from './sessionTimingCache';
 import { DIFFICULTY_META } from './rating';
 import {
+  CARD_FONT_NUM,
+  CARD_FONT_SANS,
+  preloadCanvasCardFonts,
   preloadImages,
   toCanvasSafeImageUrl,
   type B50ThemeId,
@@ -64,8 +67,8 @@ const PALETTES: Record<
   },
 };
 
-const FONT_SANS = '"Inter", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif';
-const FONT_MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
+const FONT_SANS = CARD_FONT_SANS;
+const FONT_MONO = CARD_FONT_NUM;
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -119,6 +122,9 @@ export async function generateSessionRecapImage(
       options.timingSummary.totalFast + options.timingSummary.totalLate > 0
   );
 
+  await preloadCanvasCardFonts(
+    `${options.profile?.name || ''}${highlights.map((r) => r.title).join('')}`
+  );
   const jacketUrls = highlights
     .map((r) => toCanvasSafeImageUrl(r.jacketUrl))
     .filter((u): u is string => Boolean(u));

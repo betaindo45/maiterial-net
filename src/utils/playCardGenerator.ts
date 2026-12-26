@@ -2,6 +2,9 @@ import type { PlayerProfile, PlayRecord, SongScore } from '../types/maimai';
 import { DIFFICULTY_META, getDxStarRatio } from './rating';
 import { computeJudgementLosses, formatLossCell } from './chartMath';
 import {
+  CARD_FONT_NUM,
+  CARD_FONT_SANS,
+  preloadCanvasCardFonts,
   preloadImages,
   toCanvasSafeImageUrl,
   type B50ThemeId,
@@ -63,8 +66,8 @@ const PALETTES: Record<
   },
 };
 
-const FONT_SANS = '"Inter", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif';
-const FONT_MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
+const FONT_SANS = CARD_FONT_SANS;
+const FONT_MONO = CARD_FONT_NUM;
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -132,6 +135,9 @@ export async function generatePlayCardImage(
       record.fastCount + record.lateCount > 0
   );
 
+  await preloadCanvasCardFonts(
+    `${data.title || ''}${data.artist || ''}${options.profile?.name || ''}${data.utageType || ''}`
+  );
   const jacketSrc = toCanvasSafeImageUrl(data.jacketFullUrl || data.jacketUrl);
   const imgMap = jacketSrc ? await preloadImages([jacketSrc], 2) : new Map<string, HTMLImageElement>();
   const jacketImg = jacketSrc ? imgMap.get(jacketSrc) || null : null;

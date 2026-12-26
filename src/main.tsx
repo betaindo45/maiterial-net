@@ -8,6 +8,10 @@ import '@fontsource/plus-jakarta-sans/800.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/600.css';
 import '@fontsource/jetbrains-mono/700.css';
+import '@fontsource/outfit/latin-700.css';
+import '@fontsource/outfit/latin-800.css';
+import '@fontsource/outfit/latin-900.css';
+import '@fontsource/m-plus-rounded-1c/japanese-800.css';
 import App from './App';
 
 class AppErrorBoundary extends Component<

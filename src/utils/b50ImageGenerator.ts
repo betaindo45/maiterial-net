@@ -103,8 +103,26 @@ const PALETTES: Record<B50ThemeId, B50Palette> = {
   },
 };
 
-const FONT_SANS = '"Inter", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif';
-const FONT_MONO = '"JetBrains Mono", "Cascadia Code", "Consolas", monospace';
+export const CARD_FONT_SANS =
+  '"Plus Jakarta Sans", "M PLUS Rounded 1c", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", sans-serif';
+export const CARD_FONT_NUM = '"Outfit", "M PLUS Rounded 1c", "Noto Sans JP", sans-serif';
+
+const FONT_SANS = CARD_FONT_SANS;
+const FONT_MONO = CARD_FONT_NUM;
+
+export async function preloadCanvasCardFonts(sampleText: string): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  const text = sampleText || '0123456789%ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  await Promise.allSettled([
+    document.fonts.ready,
+    document.fonts.load('700 16px "Plus Jakarta Sans"', text),
+    document.fonts.load('800 20px "Plus Jakarta Sans"', text),
+    document.fonts.load('700 16px "Outfit"', '0123456789.,%+RTMAS'),
+    document.fonts.load('800 20px "Outfit"', '0123456789.,%+RTMAS'),
+    document.fonts.load('900 42px "Outfit"', '0123456789,'),
+    document.fonts.load('800 16px "M PLUS Rounded 1c"', text),
+  ]);
+}
 
 const VERSION_TIMELINE: readonly string[] = [
   'maimai',
@@ -495,7 +513,7 @@ function drawFallbackJacket(
   fillRoundRect(ctx, x, y, size, size, 10, g);
   ctx.save();
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.font = `900 ${Math.round(size * 0.34)}px ${FONT_SANS}`;
+  ctx.font = `800 ${Math.round(size * 0.34)}px ${FONT_SANS}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const mono = (title || 'DX').trim().slice(0, 2).toUpperCase();
@@ -717,13 +735,21 @@ export async function generateB50Image(
 ): Promise<B50RenderResult> {
   const palette = PALETTES[options.theme] || PALETTES.midnight;
 
-  // Ensure web fonts are loaded before drawing
-  if (typeof document !== 'undefined' && 'fonts' in document) {
-    await document.fonts.ready.catch(() => {});
-  }
-
   const newSongs = rating.newSongs.slice(0, 15);
   const oldSongs = rating.oldSongs.slice(0, 35);
+
+  // Ensure bundled Latin + Japanese subset fonts are decoded before canvas fillText
+  const fontSampleText = [
+    profile.name,
+    profile.title,
+    profile.courseRank,
+    profile.classRank,
+    ...newSongs.map((s) => s.title),
+    ...oldSongs.map((s) => s.title),
+  ]
+    .filter(Boolean)
+    .join('');
+  await preloadCanvasCardFonts(fontSampleText);
 
   // Collect all images to preload through canvas-safe URLs
   const brandIconUrl = getBrandIconUrl();
@@ -824,7 +850,7 @@ export async function generateB50Image(
 
   // Player Name
   ctx.save();
-  ctx.font = `900 40px ${FONT_SANS}`;
+  ctx.font = `800 40px ${FONT_SANS}`;
   ctx.fillStyle = palette.textPrimary;
   ctx.textBaseline = 'top';
   ctx.fillText(truncateText(ctx, profile.name || 'PLAYER', 520), infoX, headerY + 46);
