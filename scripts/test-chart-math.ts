@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   buildYouTubeChartSearchUrl,
   computeChartTolerances,
+  computeDxScoreTolerances,
   computeJudgementLosses,
   formatLossCell,
 } from '../src/utils/chartMath.js';
@@ -108,19 +109,32 @@ function approx(actual: number, expected: number, eps = 1e-4, msg?: string) {
   approx(res.rows.Tap!.miss!.min, 10.0, 1e-4);
 }
 
-// Case 6: Tolerance calculator
+// Case 6: DX Achievement % and DX Score (★) tolerance calculators
 {
-  const tol = computeChartTolerances(
-    { tap: 100, hold: 10, slide: 10, touch: 0, break: 2, total: 122 },
-    100.5
-  );
+  const counts = { tap: 100, hold: 10, slide: 10, touch: 0, break: 2, total: 122 };
+  const tol = computeChartTolerances(counts, 100.5);
   assert.ok(tol);
   approx(tol.lossBudget, 0.5, 1e-6);
   approx(tol.unitLoss.tapGreat, 0.125, 1e-6);
+  approx(tol.unitLoss.tapGood, 0.3125, 1e-6);
   assert.equal(tol.allowed.tapGreats, 4);
+  assert.equal(tol.allowed.tapGoods, 1);
   assert.equal(tol.allowed.holdGreats, 2);
   assert.equal(tol.allowed.slideGreats, 1);
-  assert.equal(tol.allowed.break2550, 2);
+  assert.equal(tol.allowed.breakPerfHigh, 2);
+  assert.equal(tol.allowed.breakPerfLow, 2);
+  assert.equal(tol.allowed.breakGreatHigh, 0);
+  assert.equal(tol.allowed.breakMiss, 0);
+
+  // DX Score ★ tolerances: 122 notes -> maxDxScore = 366, 5★ (97%) min = ceil(355.02) = 356 -> budget = 10 pts
+  const dx5 = computeDxScoreTolerances(counts, 5);
+  assert.ok(dx5);
+  assert.equal(dx5.maxDxScore, 366);
+  assert.equal(dx5.minDxScore, 356);
+  assert.equal(dx5.pointBudget, 10);
+  assert.equal(dx5.allowed.perfects, 10);
+  assert.equal(dx5.allowed.greats, 5);
+  assert.equal(dx5.allowed.goodsOrMisses, 3);
 }
 
 // Case 7: YouTube URL encoding

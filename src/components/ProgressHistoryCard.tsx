@@ -21,6 +21,7 @@ import {
   type PlayerProgressData,
 } from '../utils/progressHistory';
 import { ChartTypeBadge, DifficultyPill } from './RatingBadge';
+import { MarqueeText } from './MarqueeText';
 
 interface ProgressHistoryCardProps {
   history: PlayerProgressData;
@@ -283,73 +284,82 @@ export function ProgressHistoryCard({
                     const rtDelta =
                       g.prevRating !== undefined ? g.newRating - g.prevRating : null;
                     return (
-                      <Box
+                        <Box
                         key={g.id}
                         sx={{
                           p: 1.4,
                           borderRadius: 3.5,
                           bgcolor: theme.m3.surfaceContainerLowest,
                           border: `1px solid ${theme.m3.outlineVariant}55`,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 1.2,
-                          flexWrap: 'wrap',
                         }}
                       >
-                        <Box sx={{ minWidth: 0, flex: 1 }}>
-                          <Stack direction="row" spacing={0.7} alignItems="center" flexWrap="wrap" useFlexGap>
-                            <Typography variant="subtitle2" fontWeight={800} noWrap>
-                              {g.title}
-                            </Typography>
+                        <MarqueeText variant="subtitle2" fontWeight={800}>
+                          {g.title}
+                        </MarqueeText>
+                        <Stack
+                          direction="row"
+                          justifyContent="space-between"
+                          alignItems="center"
+                          spacing={1}
+                          flexWrap="wrap"
+                          useFlexGap
+                          sx={{ mt: 0.55 }}
+                        >
+                          <Stack direction="row" spacing={0.6} alignItems="center">
                             <DifficultyPill difficulty={g.difficulty} level={g.level} />
                             <ChartTypeBadge chartType={g.chartType} />
                           </Stack>
-                          <Typography variant="caption" color="text.secondary" className="mono-num">
-                            {formatShortDate(g.timestamp)} •{' '}
-                            {g.prevAchievement !== undefined
-                              ? `${g.prevAchievement.toFixed(4)}% → ${g.newAchievement.toFixed(4)}%`
-                              : `${g.newAchievement.toFixed(4)}%`}
-                          </Typography>
-                        </Box>
 
-                        <Stack direction="row" spacing={0.6} alignItems="center">
-                          {g.kind === 'new_b50' ? (
-                            <Chip
-                              size="small"
-                              label={`NEW B50 • ${g.newRating} RT`}
-                              className="mono-num"
-                              color="primary"
-                              sx={{ height: 22, fontSize: '0.7rem', fontWeight: 800 }}
-                            />
-                          ) : (
-                            <>
-                              {achDelta !== null && achDelta > 0 && (
-                                <Chip
-                                  size="small"
-                                  label={`+${achDelta.toFixed(4)}%`}
-                                  className="mono-num"
-                                  sx={{
-                                    height: 22,
-                                    fontSize: '0.7rem',
-                                    fontWeight: 800,
-                                    bgcolor: 'rgba(22, 163, 74, 0.16)',
-                                    color: 'success.main',
-                                  }}
-                                />
-                              )}
-                              {rtDelta !== null && rtDelta > 0 && (
-                                <Chip
-                                  size="small"
-                                  label={`+${rtDelta} RT`}
-                                  className="mono-num"
-                                  color="primary"
-                                  sx={{ height: 22, fontSize: '0.7rem', fontWeight: 800 }}
-                                />
-                              )}
-                            </>
-                          )}
+                          <Stack direction="row" spacing={0.6} alignItems="center" sx={{ flexShrink: 0 }}>
+                            {g.kind === 'new_b50' ? (
+                              <Chip
+                                size="small"
+                                label={`NEW B50 • ${g.newRating} RT`}
+                                className="mono-num"
+                                color="primary"
+                                sx={{ height: 22, fontSize: '0.7rem', fontWeight: 800 }}
+                              />
+                            ) : (
+                              <>
+                                {achDelta !== null && achDelta > 0 && (
+                                  <Chip
+                                    size="small"
+                                    label={`+${achDelta.toFixed(4)}%`}
+                                    className="mono-num"
+                                    sx={{
+                                      height: 22,
+                                      fontSize: '0.7rem',
+                                      fontWeight: 800,
+                                      bgcolor: 'rgba(22, 163, 74, 0.16)',
+                                      color: 'success.main',
+                                    }}
+                                  />
+                                )}
+                                {rtDelta !== null && rtDelta > 0 && (
+                                  <Chip
+                                    size="small"
+                                    label={`+${rtDelta} RT`}
+                                    className="mono-num"
+                                    color="primary"
+                                    sx={{ height: 22, fontSize: '0.7rem', fontWeight: 800 }}
+                                  />
+                                )}
+                              </>
+                            )}
+                          </Stack>
                         </Stack>
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          className="mono-num"
+                          display="block"
+                          sx={{ mt: 0.5 }}
+                        >
+                          {formatShortDate(g.timestamp)} •{' '}
+                          {g.prevAchievement !== undefined
+                            ? `${g.prevAchievement.toFixed(4)}% → ${g.newAchievement.toFixed(4)}%`
+                            : `${g.newAchievement.toFixed(4)}%`}
+                        </Typography>
                       </Box>
                     );
                   })}

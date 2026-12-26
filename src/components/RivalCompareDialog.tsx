@@ -30,6 +30,7 @@ import type {
   RivalComparisonEntry,
 } from '../types/maimai';
 import { ChartTypeBadge, DifficultyPill, SongArtThumb } from './RatingBadge';
+import { MarqueeText } from './MarqueeText';
 import { maimaiApi } from '../services/api';
 import { summarizeRivalComparison } from '../utils/rivalCompare';
 import { useBackHandler } from '../native/backNavigation';
@@ -399,9 +400,9 @@ export function RivalCompareDialog({
                         size={42}
                       />
                       <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography variant="subtitle2" fontWeight={800} noWrap>
+                        <MarqueeText variant="subtitle2" fontWeight={800}>
                           {entry.title}
-                        </Typography>
+                        </MarqueeText>
                         <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.35 }}>
                           <DifficultyPill
                             difficulty={entry.chartType === 'UTAGE' ? 'Utage' : entry.difficulty}

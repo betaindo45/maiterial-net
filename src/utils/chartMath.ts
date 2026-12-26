@@ -42,21 +42,46 @@ export interface ChartToleranceSummary {
   lossBudget: number;
   unitLoss: {
     tapGreat: number;
+    tapGood: number;
     holdGreat: number;
     slideGreat: number;
-    tapGood: number;
     tapMiss: number;
-    break2550: number;
-    break2500: number;
-    break2000: number;
+    breakPerfHigh: number;
+    breakPerfLow: number;
+    breakGreatHigh: number;
+    breakGreatMid: number;
+    breakGreatLow: number;
+    breakGood: number;
+    breakMiss: number;
   };
   allowed: {
     tapGreats: number;
+    tapGoods: number;
     holdGreats: number | null;
     slideGreats: number | null;
     tapMisses: number;
-    break2550: number | null;
-    break2000: number | null;
+    breakPerfHigh: number | null;
+    breakPerfLow: number | null;
+    breakGreatHigh: number | null;
+    breakGreatMid: number | null;
+    breakGreatLow: number | null;
+    breakGood: number | null;
+    breakMiss: number | null;
+  };
+}
+
+export type DxStarTarget = 1 | 2 | 3 | 4 | 5;
+
+export interface DxScoreToleranceSummary {
+  targetStars: DxStarTarget;
+  thresholdPct: number;
+  maxDxScore: number;
+  minDxScore: number;
+  pointBudget: number;
+  allowed: {
+    perfects: number;
+    greats: number;
+    goodsOrMisses: number;
   };
 }
 
@@ -398,7 +423,8 @@ export function formatLossCell(cell: LossCell | null | undefined, decimals = 4):
 }
 
 /**
- * Compute exact Great / Miss / Break allowances for a target achievement on a chart.
+ * Compute maimai DX (101% scale: 100% base + 1% Break bonus pool) judgement tolerances
+ * for a target achievement on a chart.
  */
 export function computeChartTolerances(
   noteCounts: ChartNoteCounts | undefined,
@@ -420,14 +446,18 @@ export function computeChartTolerances(
   const lossBudget = Math.max(0, maxAchievement - targetAchievement);
 
   const tapGreat = pct(100);
+  const tapGood = pct(250);
   const holdGreat = pct(200);
   const slideGreat = pct(300);
-  const tapGood = pct(250);
   const tapMiss = pct(500);
   const bBonus = brk > 0 ? 1.0 / brk : 0;
-  const break2550 = brk > 0 ? 0.25 * bBonus : 0;
-  const break2500 = brk > 0 ? 0.5 * bBonus : 0;
-  const break2000 = brk > 0 ? pct(500) + 0.6 * bBonus : 0;
+  const breakPerfHigh = brk > 0 ? 0.25 * bBonus : 0;
+  const breakPerfLow = brk > 0 ? 0.5 * bBonus : 0;
+  const breakGreatHigh = brk > 0 ? pct(500) + 0.6 * bBonus : 0;
+  const breakGreatMid = brk > 0 ? pct(1000) + 0.6 * bBonus : 0;
+  const breakGreatLow = brk > 0 ? pct(1250) + 0.6 * bBonus : 0;
+  const breakGood = brk > 0 ? pct(1500) + 0.7 * bBonus : 0;
+  const breakMiss = brk > 0 ? pct(2500) + 1.0 * bBonus : 0;
 
   const safeFloor = (unit: number, cap: number) =>
     unit > 0 ? Math.min(cap, Math.floor((lossBudget + 1e-9) / unit)) : 0;
@@ -438,21 +468,67 @@ export function computeChartTolerances(
     lossBudget,
     unitLoss: {
       tapGreat,
+      tapGood,
       holdGreat,
       slideGreat,
-      tapGood,
       tapMiss,
-      break2550,
-      break2500,
-      break2000,
+      breakPerfHigh,
+      breakPerfLow,
+      breakGreatHigh,
+      breakGreatMid,
+      breakGreatLow,
+      breakGood,
+      breakMiss,
     },
     allowed: {
       tapGreats: safeFloor(tapGreat, tap + touch),
+      tapGoods: safeFloor(tapGood, tap + touch),
       holdGreats: hold > 0 ? safeFloor(holdGreat, hold) : null,
       slideGreats: slide > 0 ? safeFloor(slideGreat, slide) : null,
       tapMisses: safeFloor(tapMiss, tap + touch),
-      break2550: brk > 0 ? safeFloor(break2550, brk) : null,
-      break2000: brk > 0 ? safeFloor(break2000, brk) : null,
+      breakPerfHigh: brk > 0 ? safeFloor(breakPerfHigh, brk) : null,
+      breakPerfLow: brk > 0 ? safeFloor(breakPerfLow, brk) : null,
+      breakGreatHigh: brk > 0 ? safeFloor(breakGreatHigh, brk) : null,
+      breakGreatMid: brk > 0 ? safeFloor(breakGreatMid, brk) : null,
+      breakGreatLow: brk > 0 ? safeFloor(breakGreatLow, brk) : null,
+      breakGood: brk > 0 ? safeFloor(breakGood, brk) : null,
+      breakMiss: brk > 0 ? safeFloor(breakMiss, brk) : null,
+    },
+  };
+}
+
+const DX_STAR_RATIOS: Record<DxStarTarget, number> = {
+  1: 0.85,
+  2: 0.9,
+  3: 0.93,
+  4: 0.95,
+  5: 0.97,
+};
+
+/**
+ * Compute maimai DX Score (3/2/1/0 per note) loss tolerances for a target DX Star tier (1★-5★).
+ */
+export function computeDxScoreTolerances(
+  noteCounts: ChartNoteCounts | undefined,
+  targetStars: DxStarTarget
+): DxScoreToleranceSummary | null {
+  if (!noteCounts || noteCounts.total <= 0) return null;
+  const totalNotes = noteCounts.total;
+  const maxDxScore = totalNotes * 3;
+  const ratio = DX_STAR_RATIOS[targetStars];
+  const minDxScore = Math.ceil(ratio * maxDxScore - 1e-9);
+  const pointBudget = Math.max(0, maxDxScore - minDxScore);
+
+  return {
+    targetStars,
+    thresholdPct: Math.round(ratio * 100),
+    maxDxScore,
+    minDxScore,
+    pointBudget,
+    allowed: {
+      perfects: Math.min(totalNotes, pointBudget),
+      greats: Math.min(totalNotes, Math.floor(pointBudget / 2)),
+      goodsOrMisses: Math.min(totalNotes, Math.floor(pointBudget / 3)),
     },
   };
 }

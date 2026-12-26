@@ -66,8 +66,10 @@ import { useGrindQueue } from '../utils/grindQueue';
 import {
   buildYouTubeChartSearchUrl,
   computeChartTolerances,
+  computeDxScoreTolerances,
   computeJudgementLosses,
   formatLossCell,
+  type DxStarTarget,
 } from '../utils/chartMath';
 import { useChartNotes } from '../utils/chartNotes';
 import { savePlayTiming } from '../utils/sessionTimingCache';
@@ -79,6 +81,23 @@ const TOLERANCE_TARGETS = [
   { value: 99.5, label: '99.5% (SS+)' },
   { value: 99.0, label: '99.0% (SS)' },
   { value: 97.0, label: '97.0% (S)' },
+] as const;
+
+const DX_STAR_TARGETS: Array<{ stars: DxStarTarget; label: string }> = [
+  { stars: 5, label: '5★ (97%)' },
+  { stars: 4, label: '4★ (95%)' },
+  { stars: 3, label: '3★ (93%)' },
+  { stars: 2, label: '2★ (90%)' },
+  { stars: 1, label: '1★ (85%)' },
+];
+
+const SIM_RANK_PRESETS = [
+  { value: 97.0, label: 'S' },
+  { value: 98.0, label: 'S+' },
+  { value: 99.0, label: 'SS' },
+  { value: 99.5, label: 'SS+' },
+  { value: 100.0, label: 'SSS' },
+  { value: 100.5, label: 'SSS+' },
 ] as const;
 
 const DIFF_TO_INDEX: Record<Difficulty, DifficultyIndex> = {
@@ -139,7 +158,9 @@ export function ScoreDetailSheet({
   const lossDecimals = isMobile ? 2 : 4;
   const [simTarget, setSimTarget] = useState<number>(100.5);
   const [simAp, setSimAp] = useState<boolean>(false);
+  const [toleranceMode, setToleranceMode] = useState<'achievement' | 'dx'>('achievement');
   const [toleranceTarget, setToleranceTarget] = useState<number>(100.5);
+  const [dxStarTarget, setDxStarTarget] = useState<DxStarTarget>(3);
   const [noteDraft, setNoteDraft] = useState<string>('');
   const [liveDetail, setLiveDetail] = useState<Partial<PlayRecord> | null>(null);
   const [songDetail, setSongDetail] = useState<SongDetailInfo | null>(null);
@@ -234,6 +255,14 @@ export function ScoreDetailSheet({
         ? computeChartTolerances(itemData.noteCounts, toleranceTarget)
         : null,
     [itemData, toleranceTarget]
+  );
+
+  const dxTolerances = useMemo(
+    () =>
+      itemData && itemData.chartType !== 'UTAGE'
+        ? computeDxScoreTolerances(itemData.noteCounts, dxStarTarget)
+        : null,
+    [itemData, dxStarTarget]
   );
 
   if (!item || !itemData) return null;
@@ -1067,9 +1096,8 @@ export function ScoreDetailSheet({
               href={youtubeSearchUrl}
               target="_blank"
               rel="noopener noreferrer"
-              startIcon={<PlayCircleOutlineRoundedIcon sx={{ fontSize: '16px !important' }} />}
-              endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '13px !important' }} />}
-              sx={{ minHeight: 32, px: 1.2, fontSize: '0.74rem', borderRadius: 999 }}
+              startIcon={<PlayCircleOutlineRoundedIcon sx={{ fontSize: '17px !important' }} />}
+              sx={{ minHeight: 32, px: 1.5, fontSize: '0.75rem', fontWeight: 700, borderRadius: 999 }}
             >
               YouTube
             </Button>
@@ -1121,8 +1149,8 @@ export function ScoreDetailSheet({
           </Stack>
         </Box>
 
-        {/* Note Tolerance Calculator (from Zetaraku noteCounts) */}
-        {tolerances && (
+        {/* Note Tolerance Calculator (maimai DX 101% Achievement & DX Score ★ modes) */}
+        {tolerances && dxTolerances && (
           <Box
             sx={{
               p: 2,
@@ -1131,109 +1159,245 @@ export function ScoreDetailSheet({
               border: `1px solid ${theme.m3.outlineVariant}66`,
             }}
           >
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.2 }}>
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              spacing={1}
+              flexWrap="wrap"
+              useFlexGap
+              sx={{ mb: 1.2 }}
+            >
               <Stack direction="row" spacing={0.8} alignItems="center">
                 <CalculateRoundedIcon fontSize="small" color="primary" />
                 <Typography variant="subtitle2" fontWeight={800}>
                   Note Tolerance Calculator
                 </Typography>
               </Stack>
-              <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
-                Budget -{tolerances.lossBudget.toFixed(2)}%
-              </Typography>
+              <Stack
+                direction="row"
+                spacing={0.4}
+                sx={{
+                  p: 0.35,
+                  borderRadius: 999,
+                  bgcolor: theme.m3.surfaceContainerHigh,
+                }}
+              >
+                {(
+                  [
+                    { id: 'achievement' as const, label: 'DX %' },
+                    { id: 'dx' as const, label: 'DX ★' },
+                  ]
+                ).map((tab) => {
+                  const active = toleranceMode === tab.id;
+                  return (
+                    <Chip
+                      key={tab.id}
+                      size="small"
+                      clickable
+                      label={tab.label}
+                      onClick={() => setToleranceMode(tab.id)}
+                      sx={{
+                        height: 24,
+                        fontSize: '0.68rem',
+                        fontWeight: 800,
+                        borderRadius: 999,
+                        bgcolor: active ? theme.palette.primary.main : 'transparent',
+                        color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                        '& .MuiChip-label': { px: 1 },
+                      }}
+                    />
+                  );
+                })}
+              </Stack>
             </Stack>
 
-            <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
-              {TOLERANCE_TARGETS.map((t) => {
-                const active = toleranceTarget === t.value;
-                return (
-                  <Chip
-                    key={t.value}
-                    size="small"
-                    clickable
-                    label={t.label}
-                    onClick={() => setToleranceTarget(t.value)}
-                    sx={{
-                      minHeight: 28,
-                      fontSize: '0.7rem',
-                      fontWeight: 700,
-                      borderRadius: 999,
-                      bgcolor: active ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
-                      color: active ? '#fff' : theme.m3.onSurfaceVariant,
-                    }}
-                  />
-                );
-              })}
-            </Stack>
+            {toleranceMode === 'achievement' ? (
+              <>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    DX 101% scale (100% base + 1% Break bonus)
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
+                    Budget -{tolerances.lossBudget.toFixed(2)}%
+                  </Typography>
+                </Stack>
 
-            <Grid container spacing={1}>
-              {(
-                [
-                  {
-                    label: 'Tap / Touch Great',
-                    max: tolerances.allowed.tapGreats,
-                    unit: tolerances.unitLoss.tapGreat,
-                  },
-                  ...(tolerances.allowed.holdGreats !== null
-                    ? [
-                        {
-                          label: 'Hold Great',
-                          max: tolerances.allowed.holdGreats,
-                          unit: tolerances.unitLoss.holdGreat,
-                        },
-                      ]
-                    : []),
-                  ...(tolerances.allowed.slideGreats !== null
-                    ? [
-                        {
-                          label: 'Slide Great',
-                          max: tolerances.allowed.slideGreats,
-                          unit: tolerances.unitLoss.slideGreat,
-                        },
-                      ]
-                    : []),
-                  {
-                    label: 'Tap Miss',
-                    max: tolerances.allowed.tapMisses,
-                    unit: tolerances.unitLoss.tapMiss,
-                  },
-                  ...(tolerances.allowed.break2550 !== null
-                    ? [
-                        {
-                          label: 'Break 2550 (PERF)',
-                          max: tolerances.allowed.break2550,
-                          unit: tolerances.unitLoss.break2550,
-                        },
-                      ]
-                    : []),
-                  ...(tolerances.allowed.break2000 !== null
-                    ? [
-                        {
-                          label: 'Break 2000 (GRT)',
-                          max: tolerances.allowed.break2000,
-                          unit: tolerances.unitLoss.break2000,
-                        },
-                      ]
-                    : []),
-                ] as Array<{ label: string; max: number; unit: number }>
-              ).map((entry) => (
-                <Grid key={entry.label} size={{ xs: 6 }}>
-                  <Box sx={{ p: 1.15, borderRadius: 3, bgcolor: theme.m3.surfaceContainerLow }}>
-                    <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" noWrap>
-                      {entry.label}
-                    </Typography>
-                    <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={0.5}>
-                      <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
-                        {entry.max} max
-                      </Typography>
-                      <Typography variant="caption" className="mono-num" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
-                        -{entry.unit.toFixed(3)}%
-                      </Typography>
-                    </Stack>
-                  </Box>
+                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                  {TOLERANCE_TARGETS.map((t) => {
+                    const active = toleranceTarget === t.value;
+                    return (
+                      <Chip
+                        key={t.value}
+                        size="small"
+                        clickable
+                        label={t.label}
+                        onClick={() => setToleranceTarget(t.value)}
+                        sx={{
+                          minHeight: 28,
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          borderRadius: 999,
+                          bgcolor: active ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
+                          color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                        }}
+                      />
+                    );
+                  })}
+                </Stack>
+
+                <Grid container spacing={1}>
+                  {(
+                    [
+                      {
+                        label: 'Tap / Touch Great',
+                        max: tolerances.allowed.tapGreats,
+                        unit: tolerances.unitLoss.tapGreat,
+                      },
+                      {
+                        label: 'Tap / Touch Good',
+                        max: tolerances.allowed.tapGoods,
+                        unit: tolerances.unitLoss.tapGood,
+                      },
+                      ...(tolerances.allowed.holdGreats !== null
+                        ? [
+                            {
+                              label: 'Hold Great',
+                              max: tolerances.allowed.holdGreats,
+                              unit: tolerances.unitLoss.holdGreat,
+                            },
+                          ]
+                        : []),
+                      ...(tolerances.allowed.slideGreats !== null
+                        ? [
+                            {
+                              label: 'Slide Great',
+                              max: tolerances.allowed.slideGreats,
+                              unit: tolerances.unitLoss.slideGreat,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: 'Tap / Touch Miss',
+                        max: tolerances.allowed.tapMisses,
+                        unit: tolerances.unitLoss.tapMiss,
+                      },
+                      ...(tolerances.allowed.breakPerfHigh !== null
+                        ? [
+                            {
+                              label: 'Break Perf (High)',
+                              max: tolerances.allowed.breakPerfHigh,
+                              unit: tolerances.unitLoss.breakPerfHigh,
+                            },
+                            {
+                              label: 'Break Perf (Low)',
+                              max: tolerances.allowed.breakPerfLow!,
+                              unit: tolerances.unitLoss.breakPerfLow,
+                            },
+                            {
+                              label: 'Break Great (High)',
+                              max: tolerances.allowed.breakGreatHigh!,
+                              unit: tolerances.unitLoss.breakGreatHigh,
+                            },
+                            {
+                              label: 'Break Great (Mid)',
+                              max: tolerances.allowed.breakGreatMid!,
+                              unit: tolerances.unitLoss.breakGreatMid,
+                            },
+                            {
+                              label: 'Break Great (Low)',
+                              max: tolerances.allowed.breakGreatLow!,
+                              unit: tolerances.unitLoss.breakGreatLow,
+                            },
+                            {
+                              label: 'Break Good',
+                              max: tolerances.allowed.breakGood!,
+                              unit: tolerances.unitLoss.breakGood,
+                            },
+                            {
+                              label: 'Break Miss',
+                              max: tolerances.allowed.breakMiss!,
+                              unit: tolerances.unitLoss.breakMiss,
+                            },
+                          ]
+                        : []),
+                    ] as Array<{ label: string; max: number; unit: number }>
+                  ).map((entry) => (
+                    <Grid key={entry.label} size={{ xs: 6 }}>
+                      <Box sx={{ p: 1.15, borderRadius: 3, bgcolor: theme.m3.surfaceContainerLow }}>
+                        <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" noWrap>
+                          {entry.label}
+                        </Typography>
+                        <Stack direction="row" justifyContent="space-between" alignItems="baseline" spacing={0.5}>
+                          <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
+                            {entry.max} max
+                          </Typography>
+                          <Typography variant="caption" className="mono-num" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
+                            -{entry.unit.toFixed(3)}%
+                          </Typography>
+                        </Stack>
+                      </Box>
+                    </Grid>
+                  ))}
                 </Grid>
-              ))}
-            </Grid>
+              </>
+            ) : (
+              <>
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                  <Typography variant="caption" color="text.secondary" className="mono-num">
+                    Min {dxTolerances.minDxScore.toLocaleString()} / {dxTolerances.maxDxScore.toLocaleString()} pts
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
+                    Budget -{dxTolerances.pointBudget.toLocaleString()} pts
+                  </Typography>
+                </Stack>
+
+                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
+                  {DX_STAR_TARGETS.map((t) => {
+                    const active = dxStarTarget === t.stars;
+                    return (
+                      <Chip
+                        key={t.stars}
+                        size="small"
+                        clickable
+                        label={t.label}
+                        onClick={() => setDxStarTarget(t.stars)}
+                        sx={{
+                          minHeight: 28,
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          borderRadius: 999,
+                          bgcolor: active ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
+                          color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                        }}
+                      />
+                    );
+                  })}
+                </Stack>
+
+                <Grid container spacing={1}>
+                  {[
+                    { label: 'Perfect (Non-Crit)', max: dxTolerances.allowed.perfects, unit: '-1 pt' },
+                    { label: 'Great', max: dxTolerances.allowed.greats, unit: '-2 pts' },
+                    { label: 'Good / Miss', max: dxTolerances.allowed.goodsOrMisses, unit: '-3 pts' },
+                  ].map((entry) => (
+                    <Grid key={entry.label} size={{ xs: 4 }}>
+                      <Box sx={{ p: 1.15, borderRadius: 3, bgcolor: theme.m3.surfaceContainerLow }}>
+                        <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" noWrap>
+                          {entry.label}
+                        </Typography>
+                        <Typography variant="subtitle2" className="mono-num" fontWeight={800}>
+                          {entry.max} max
+                        </Typography>
+                        <Typography variant="caption" className="mono-num" color="text.secondary" sx={{ fontSize: '0.66rem' }}>
+                          {entry.unit}
+                        </Typography>
+                      </Box>
+                    </Grid>
+                  ))}
+                </Grid>
+              </>
+            )}
           </Box>
         )}
 
@@ -1567,13 +1731,41 @@ export function ScoreDetailSheet({
             </Typography>
           </Stack>
 
+          <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 1.2, mb: 0.6 }}>
+            {SIM_RANK_PRESETS.map((preset) => {
+              const selected = Math.abs(simTarget - preset.value) < 0.001;
+              return (
+                <Chip
+                  key={preset.label}
+                  size="small"
+                  clickable
+                  label={preset.label}
+                  aria-label={`Set target rank to ${preset.label}`}
+                  onClick={() => setSimTarget(preset.value)}
+                  className="mono-num"
+                  sx={{
+                    minHeight: 28,
+                    height: 28,
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    borderRadius: 999,
+                    bgcolor: selected
+                      ? theme.palette.primary.main
+                      : theme.m3.surfaceContainerLowest,
+                    color: selected ? '#fff' : theme.m3.onSurface,
+                  }}
+                />
+              );
+            })}
+          </Stack>
+
           <Box sx={{ px: 1.2 }}>
             <Slider
               aria-label="Target achievement percentage"
               value={simTarget}
               min={97.0}
               max={100.5}
-              step={0.1}
+              step={0.05}
               marks={[
                 { value: 97.0, label: 'S' },
                 { value: 99.0, label: 'SS' },
