@@ -244,6 +244,7 @@ export function App() {
 
   const [loading, setLoading] = useState(true);
   const [appVersion, setAppVersion] = useState<string>('1.0.0');
+  const [allowSelfUpdate, setAllowSelfUpdate] = useState<boolean>(() => !isNativeApp());
   const [updateRelease, setUpdateRelease] = useState<UpdateReleaseInfo | null>(null);
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -322,27 +323,28 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
+    let timer: number | undefined;
     void getInstalledAppVersion().then((v) => {
-      if (!cancelled) setAppVersion(v.versionName);
+      if (cancelled) return;
+      setAppVersion(v.versionName);
+      const canSelfUpdate = !isNativeApp() || v.allowSelfUpdate !== false;
+      setAllowSelfUpdate(canSelfUpdate);
+      if (isNativeApp() && canSelfUpdate) {
+        timer = window.setTimeout(() => {
+          void checkForAppUpdate({ manual: false })
+            .then((info) => {
+              if (!cancelled && info?.hasUpdate) {
+                setUpdateRelease(info);
+                setUpdateDialogOpen(true);
+              }
+            })
+            .catch(() => {});
+        }, 1800);
+      }
     });
-    if (!isNativeApp()) {
-      return () => {
-        cancelled = true;
-      };
-    }
-    const timer = window.setTimeout(() => {
-      void checkForAppUpdate({ manual: false })
-        .then((info) => {
-          if (!cancelled && info?.hasUpdate) {
-            setUpdateRelease(info);
-            setUpdateDialogOpen(true);
-          }
-        })
-        .catch(() => {});
-    }, 1800);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -1371,7 +1373,7 @@ export function App() {
                   onNavigatePath={(p) => navigateToPath(p)}
                   appVersion={appVersion}
                   checkingUpdate={checkingUpdate}
-                  onCheckForUpdates={handleCheckForUpdates}
+                  onCheckForUpdates={allowSelfUpdate ? handleCheckForUpdates : undefined}
                 />
               ) : (
                 <Skeleton variant="rounded" height={360} sx={{ borderRadius: 6 }} />

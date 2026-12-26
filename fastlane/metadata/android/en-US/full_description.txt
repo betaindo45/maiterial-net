@@ -1,0 +1,11 @@
+Maiterial Net is an open-source, unofficial Material You companion client for maimai DX NET (International and Japan servers).
+
+Key features:
+- Best 50 (B15 + B35) rating breakdown, rating gain simulator, road-to-goal planner, and PNG share card generator
+- Full song library with level and chart constant filtering, DX star tracker, play count breakdown, SEGA NET favorites, and per-chart practice notes
+- Recent play records with note judgement loss analysis, Fast/Late session timing trends, and single-play share cards
+- Event area tracker, version plate progress, friend VS comparison, album photo viewer, and local JSON backup/restore
+- Built-in Demo Sandbox Mode so you can explore every tool offline without signing in
+- On-device AES-256-GCM session storage with zero telemetry or third-party servers
+
+Note: Maiterial Net is an unofficial community project and is not affiliated with or endorsed by SEGA.

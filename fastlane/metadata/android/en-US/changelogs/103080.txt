@@ -1,0 +1,5 @@
+- Added F-Droid store build flavor without self-updater or proprietary Google Services plugin
+- Replaced mascot icon with an original MIT-licensed Material You rhythm-ring icon
+- Self-hosted Plus Jakarta Sans and JetBrains Mono fonts for full offline support
+- Added horizontal marquee scrolling for overflowing song titles and artists
+- Added region-aware maintenance windows and in-sheet difficulty switching

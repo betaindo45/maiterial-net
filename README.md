@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/derakuma.png" alt="Maiterial Net logo" width="96" height="96" />
+  <img src="public/app-icon.png" alt="Maiterial Net logo" width="96" height="96" />
   <h1>Maiterial Net</h1>
   <p>A Material You web and Android companion client for viewing scores, Best 50 rating breakdowns, cabinet photos, collections, events, and official news.</p>
   <p>

@@ -68,7 +68,7 @@ export function NetAuthStatusDialog({
             />
             <Box
               component="img"
-              src="/derakuma.png"
+              src="/app-icon.png"
               alt="Maiterial Net"
               sx={{ width: 44, height: 44, objectFit: 'contain', borderRadius: '50%' }}
             />

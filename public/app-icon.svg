@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#E879F9"/>
+    </linearGradient>
+    <linearGradient id="mGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <radialGradient id="innerGlow" cx="50%" cy="45%" r="50%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Base background -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <circle cx="256" cy="256" r="200" fill="url(#innerGlow)"/>
+
+  <!-- 8-button segmented rhythm ring -->
+  <g fill="none" stroke="url(#ringGrad)" stroke-width="22" stroke-linecap="round">
+    <path d="M 277.3 83.3 A 174 174 0 0 1 363.2 119.0"/>
+    <path d="M 393.0 148.8 A 174 174 0 0 1 428.7 234.7"/>
+    <path d="M 428.7 277.3 A 174 174 0 0 1 393.0 363.2"/>
+    <path d="M 363.2 393.0 A 174 174 0 0 1 277.3 428.7"/>
+    <path d="M 234.7 428.7 A 174 174 0 0 1 148.8 393.0"/>
+    <path d="M 119.0 363.2 A 174 174 0 0 1 83.3 277.3"/>
+    <path d="M 83.3 234.7 A 174 174 0 0 1 119.0 148.8"/>
+    <path d="M 148.8 119.0 A 174 174 0 0 1 234.7 83.3"/>
+  </g>
+
+  <!-- Subtle inner guide circle -->
+  <circle cx="256" cy="256" r="142" fill="none" stroke="#94A3B8" stroke-opacity="0.2" stroke-width="4"/>
+
+  <!-- Geometric M monogram -->
+  <path
+    d="M 170 330 L 170 190 C 170 176 187 169 197 179 L 256 244 L 315 179 C 325 169 342 176 342 190 L 342 330"
+    fill="none"
+    stroke="url(#mGrad)"
+    stroke-width="32"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Four-point rhythm star accent -->
+  <path
+    d="M 256 116 L 263 137 L 284 144 L 263 151 L 256 172 L 249 151 L 228 144 L 249 137 Z"
+    fill="#FBBF24"
+  />
+</svg>

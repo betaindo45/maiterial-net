@@ -1,5 +1,15 @@
 apply plugin: 'com.android.application'
 
+import groovy.json.JsonSlurper
+
+def pkgJson = new JsonSlurper().parse(file('../../package.json'))
+def pkgVersionName = (pkgJson.version ?: '1.0.0').toString()
+def pkgVersionParts = pkgVersionName.tokenize('.').collect { it.replaceAll('[^0-9]', '') }.findAll { it }
+def pkgMajor = pkgVersionParts.size() > 0 ? Integer.parseInt(pkgVersionParts[0]) : 1
+def pkgMinor = pkgVersionParts.size() > 1 ? Integer.parseInt(pkgVersionParts[1]) : 0
+def pkgPatch = pkgVersionParts.size() > 2 ? Integer.parseInt(pkgVersionParts[2]) : 0
+def pkgVersionCode = pkgMajor * 100000 + pkgMinor * 1000 + pkgPatch * 10
+
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
@@ -10,13 +20,16 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 android {
     namespace = "net.maiterial.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId "net.maiterial.app"
         minSdkVersion rootProject.ext.minSdkVersion
         def envVersionCode = System.getenv("APP_VERSION_CODE")
         def envVersionName = System.getenv("APP_VERSION_NAME")
-        versionCode envVersionCode ? Integer.parseInt(envVersionCode) : 1
-        versionName envVersionName ? envVersionName : "1.0.0"
+        versionCode envVersionCode ? Integer.parseInt(envVersionCode) : pkgVersionCode
+        versionName envVersionName ? envVersionName : pkgVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -33,6 +46,17 @@ android {
                 keyAlias System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword System.getenv("ANDROID_KEY_PASSWORD")
             }
+        }
+    }
+    flavorDimensions += "distribution"
+    productFlavors {
+        github {
+            dimension "distribution"
+            buildConfigField "boolean", "ALLOW_SELF_UPDATE", "true"
+        }
+        store {
+            dimension "distribution"
+            buildConfigField "boolean", "ALLOW_SELF_UPDATE", "false"
         }
     }
     buildTypes {
@@ -62,12 +86,3 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
-}

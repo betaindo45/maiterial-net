@@ -727,7 +727,7 @@ export async function generateB50Image(
   const oldSongs = rating.oldSongs.slice(0, 35);
 
   // Collect all images to preload through canvas-safe URLs
-  const urlsToLoad: string[] = ['/derakuma.png'];
+  const urlsToLoad: string[] = ['/app-icon.png'];
   const avatarSafe = toCanvasSafeImageUrl(profile.iconUrl);
   if (avatarSafe) urlsToLoad.push(avatarSafe);
 
@@ -810,7 +810,7 @@ export async function generateB50Image(
   const avSize = 116;
   const avX = padX + 28;
   const avY = headerY + (headerH - avSize) / 2;
-  const avatarImg = (avatarSafe && imageMap.get(avatarSafe)) || imageMap.get('/derakuma.png');
+  const avatarImg = (avatarSafe && imageMap.get(avatarSafe)) || imageMap.get('/app-icon.png');
   if (avatarImg) {
     drawCoverImage(ctx, avatarImg, avX, avY, avSize, avSize, 20);
     strokeRoundRect(ctx, avX, avY, avSize, avSize, 20, palette.accentNew, 2.5);
@@ -983,7 +983,7 @@ export async function generateB50Image(
   ctx.fillStyle = palette.divider;
   ctx.fillRect(padX, footerY, contentW, 1);
 
-  const derakuma = imageMap.get('/derakuma.png');
+  const derakuma = imageMap.get('/app-icon.png');
   let footLeftX = padX;
   if (derakuma) {
     drawCoverImage(ctx, derakuma, padX, footerY + 14, 28, 28, 8);

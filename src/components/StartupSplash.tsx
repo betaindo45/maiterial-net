@@ -237,7 +237,7 @@ export function StartupSplash({
         >
           <Box
             component="img"
-            src="/derakuma.png"
+            src="/app-icon.png"
             alt="Maiterial Net"
             sx={{ width: 84, height: 84, objectFit: 'contain' }}
           />

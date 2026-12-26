@@ -248,6 +248,7 @@ public class AppUpdaterPlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("versionName", info.versionName != null ? info.versionName : "1.0.0");
             res.put("versionCode", getVersionCodeCompat(info));
+            res.put("allowSelfUpdate", BuildConfig.ALLOW_SELF_UPDATE);
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Unable to read app version.");
@@ -257,12 +258,16 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void canRequestPackageInstalls(PluginCall call) {
         JSObject res = new JSObject();
-        res.put("allowed", hasInstallPermission());
+        res.put("allowed", BuildConfig.ALLOW_SELF_UPDATE && hasInstallPermission());
         call.resolve(res);
     }
 
     @PluginMethod
     public void openInstallPermissionSettings(PluginCall call) {
+        if (!BuildConfig.ALLOW_SELF_UPDATE) {
+            call.reject("In-app APK updates are disabled in store builds.");
+            return;
+        }
         try {
             openUnknownSourcesSettings();
             JSObject res = new JSObject();
@@ -275,6 +280,10 @@ public class AppUpdaterPlugin extends Plugin {
 
     @PluginMethod
     public void installDownloadedApk(PluginCall call) {
+        if (!BuildConfig.ALLOW_SELF_UPDATE) {
+            call.reject("In-app APK updates are disabled in store builds.");
+            return;
+        }
         if (downloadBusy.get()) {
             call.reject("An update download is currently in progress.");
             return;
@@ -311,6 +320,10 @@ public class AppUpdaterPlugin extends Plugin {
 
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
+        if (!BuildConfig.ALLOW_SELF_UPDATE) {
+            call.reject("In-app APK updates are disabled in store builds.");
+            return;
+        }
         String initialUrl = call.getString("url", "");
         if (!isAllowedInitialUrl(initialUrl)) {
             call.reject("Blocked untrusted APK download URL.");

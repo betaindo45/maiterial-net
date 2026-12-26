@@ -285,7 +285,7 @@ export function AppShell({
           >
             <Box
               component="img"
-              src="/derakuma.png"
+              src="/app-icon.png"
               alt="Derakkuma Maiterial Net logo"
               sx={{
                 width: 42,
@@ -403,7 +403,7 @@ export function AppShell({
           <Stack direction="row" spacing={1.2} alignItems="center">
             <Box
               component="img"
-              src="/derakuma.png"
+              src="/app-icon.png"
               alt="Derakkuma Maiterial Net logo"
               sx={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'contain' }}
             />
@@ -613,7 +613,7 @@ export function AppShell({
                 </IconButton>
                 <Box
                   component="img"
-                  src="/derakuma.png"
+                  src="/app-icon.png"
                   alt="Maiterial Net"
                   onClick={() => onChangeSection('overview')}
                   sx={{

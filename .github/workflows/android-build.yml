@@ -99,14 +99,14 @@ jobs:
           APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
-          ls -lh app/build/outputs/apk/release/
+          ./gradlew assembleGithubRelease --no-daemon
+          ls -lh app/build/outputs/apk/github/release/
 
       - name: Upload Unsigned APK artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unsigned-release-apk
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          path: android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk
           retention-days: 1
           if-no-files-found: error
 
@@ -154,7 +154,7 @@ jobs:
           ALIGNED_APK="${RUNNER_TEMP}/app-aligned.apk"
           SIGNED_APK="release-assets/Maiterial-Net-${TAG}-release.apk"
 
-          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 unsigned-apk/app-release-unsigned.apk "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 unsigned-apk/app-github-release-unsigned.apk "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks "$KS_PATH" \
             --ks-key-alias "$ANDROID_KEY_ALIAS" \

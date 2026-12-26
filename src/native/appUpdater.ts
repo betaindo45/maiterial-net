@@ -16,6 +16,7 @@ const AUTO_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 3; // 3 hours
 export interface AppVersionInfo {
   versionName: string;
   versionCode: number;
+  allowSelfUpdate?: boolean;
 }
 
 export interface UpdateReleaseInfo {
@@ -84,12 +85,16 @@ export async function getInstalledAppVersion(): Promise<AppVersionInfo> {
       ? __APP_VERSION__.trim()
       : '1.0.0';
   if (!isCapacitorNative()) {
-    return { versionName: webVersion, versionCode: 1 };
+    return { versionName: webVersion, versionCode: 1, allowSelfUpdate: true };
   }
   try {
-    return await AppUpdater.getAppVersion();
+    const info = await AppUpdater.getAppVersion();
+    return {
+      ...info,
+      allowSelfUpdate: info.allowSelfUpdate !== false,
+    };
   } catch {
-    return { versionName: webVersion, versionCode: 1 };
+    return { versionName: webVersion, versionCode: 1, allowSelfUpdate: false };
   }
 }
 
@@ -352,6 +357,9 @@ export async function checkForAppUpdate(options?: {
   }
 
   const installed = await getInstalledAppVersion();
+  if (native && installed.allowSelfUpdate === false) {
+    return null;
+  }
 
   const cachedEtag =
     typeof window !== 'undefined' ? localStorage.getItem(ETAG_STORAGE_KEY) || '' : '';
