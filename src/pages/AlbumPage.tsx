@@ -401,8 +401,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
               No Cabinet Photos Uploaded Yet
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 480, mx: 'auto', mb: 2 }}>
-              After playing a track at an arcade cabinet, choose to upload your Memorial Photo on the result screen. Uploaded photos appear on{' '}
-              <code>/maimai-mobile/playerData/photo/</code> (up to 10 recent photos) and can be saved here individually or as a ZIP archive.
+              After playing a track at an arcade cabinet, choose to upload your Memorial Photo on the result screen. Uploaded photos appear here (up to 10 recent photos) and can be saved individually or as a ZIP archive.
             </Typography>
             <Button
               variant="outlined"

@@ -206,11 +206,8 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
             </Box>
           </Stack>
 
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
-            sx={{ mt: 1.5, pt: 1.2, borderTop: `1px solid ${theme.m3.outlineVariant}44` }}
+          <Box
+            sx={{ mt: 1.4, pt: 1.1, borderTop: `1px solid ${theme.m3.outlineVariant}44` }}
           >
             <ScoreBadges
               rank={rec.rank}
@@ -218,75 +215,77 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
               fs={rec.fs}
               dxStars={rec.dxStars}
             />
-            <Typography variant="caption" color="primary.main" fontWeight={700}>
-              Inspect breakdown →
-            </Typography>
-          </Stack>
+          </Box>
         </CardContent>
       </Card>
     </Grid>
   );
 
   return (
-    <Stack spacing={2.5}>
+    <Stack spacing={2}>
       <Card>
-        <CardContent sx={{ p: 2.5 }}>
+        <CardContent sx={{ p: { xs: 1.5, sm: 2 } }}>
           <Stack
-            direction={{ xs: 'column', md: 'row' }}
+            direction={{ xs: 'column', sm: 'row' }}
             justifyContent="space-between"
-            alignItems={{ xs: 'flex-start', md: 'center' }}
-            spacing={1.5}
+            alignItems={{ xs: 'stretch', sm: 'center' }}
+            spacing={1.2}
           >
-            <Box>
-              <Typography variant="h5" fontWeight={800}>
-                Recent Plays
-              </Typography>
-            </Box>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
-              <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap>
-                {[
-                  { id: 'all', label: `All (${records.length})` },
-                  { id: 'new', label: 'New Records' },
-                  { id: 'sss', label: 'SSS / SSS+' },
-                  { id: 'fc', label: 'FC / AP' },
-                ].map((opt) => (
-                  <Chip
-                    key={opt.id}
-                    label={opt.label}
-                    onClick={() => setFilter(opt.id as typeof filter)}
-                    sx={{
-                      borderRadius: 999,
-                      fontWeight: 700,
-                      bgcolor:
-                        filter === opt.id
-                          ? theme.m3.primaryContainer
-                          : theme.m3.surfaceContainerHigh,
-                      color:
-                        filter === opt.id
-                          ? theme.m3.onPrimaryContainer
-                          : theme.m3.onSurfaceVariant,
-                    }}
-                  />
-                ))}
-              </Stack>
-
-              <ToggleButtonGroup
-                size="small"
-                exclusive
-                value={viewMode}
-                onChange={(_, v: 'sessions' | 'flat' | null) => v && setViewMode(v)}
-                aria-label="Recent plays view mode"
-              >
-                <ToggleButton value="sessions" sx={{ textTransform: 'none', fontWeight: 700, px: 1.2 }}>
-                  <CalendarMonthRoundedIcon sx={{ fontSize: 16, mr: 0.5 }} />
-                  Sessions
-                </ToggleButton>
-                <ToggleButton value="flat" sx={{ textTransform: 'none', fontWeight: 700, px: 1.2 }}>
-                  <ViewAgendaRoundedIcon sx={{ fontSize: 16, mr: 0.5 }} />
-                  Flat
-                </ToggleButton>
-              </ToggleButtonGroup>
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{
+                flexWrap: { xs: 'nowrap', sm: 'wrap' },
+                overflowX: { xs: 'auto', sm: 'visible' },
+                scrollbarWidth: 'none',
+                '&::-webkit-scrollbar': { display: 'none' },
+                '& > *': { flexShrink: 0 },
+              }}
+            >
+              {[
+                { id: 'all', label: `All (${records.length})` },
+                { id: 'new', label: 'New Records' },
+                { id: 'sss', label: 'SSS / SSS+' },
+                { id: 'fc', label: 'FC / AP' },
+              ].map((opt) => (
+                <Chip
+                  key={opt.id}
+                  label={opt.label}
+                  onClick={() => setFilter(opt.id as typeof filter)}
+                  sx={{
+                    borderRadius: 999,
+                    fontWeight: 700,
+                    bgcolor:
+                      filter === opt.id
+                        ? theme.m3.primaryContainer
+                        : theme.m3.surfaceContainerHigh,
+                    color:
+                      filter === opt.id
+                        ? theme.m3.onPrimaryContainer
+                        : theme.m3.onSurfaceVariant,
+                  }}
+                />
+              ))}
             </Stack>
+
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={viewMode}
+              onChange={(_, v: 'sessions' | 'flat' | null) => v && setViewMode(v)}
+              aria-label="Recent plays view mode"
+              sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, flexShrink: 0 }}
+            >
+              <ToggleButton value="sessions" sx={{ textTransform: 'none', fontWeight: 700, px: 1.2 }}>
+                <CalendarMonthRoundedIcon sx={{ fontSize: 16, mr: 0.5 }} />
+                Sessions
+              </ToggleButton>
+              <ToggleButton value="flat" sx={{ textTransform: 'none', fontWeight: 700, px: 1.2 }}>
+                <ViewAgendaRoundedIcon sx={{ fontSize: 16, mr: 0.5 }} />
+                Flat
+              </ToggleButton>
+            </ToggleButtonGroup>
           </Stack>
         </CardContent>
       </Card>

@@ -175,29 +175,12 @@ export function CollectionsPage({
       {/* Header + Subtabs Card */}
       <Card sx={{ bgcolor: theme.m3.surfaceContainerHigh }}>
         <CardContent sx={{ p: { xs: 1.75, sm: 2.5, md: 3 } }}>
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            justifyContent="space-between"
-            alignItems={{ xs: 'flex-start', sm: 'center' }}
-            spacing={1.5}
-          >
-            <Typography variant="h5" fontWeight={800}>
-              Collections
-            </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-              href={getUpstreamUrl('/maimai-mobile/collection/')}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Official Collection
-            </Button>
-          </Stack>
+          <Typography variant="h5" fontWeight={800}>
+            Collections
+          </Typography>
 
           {/* Category Subtabs (No 'All' tab) */}
-          <Box sx={{ mt: 2, maxWidth: '100%' }}>
+          <Box sx={{ mt: 1.8, maxWidth: '100%' }}>
             <Tabs
               value={category}
               onChange={(_, v) => {

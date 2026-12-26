@@ -18,7 +18,6 @@ import {
   useTheme,
 } from '@mui/material';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
-import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
@@ -196,92 +195,6 @@ export function RatingPage({
           </Box>
         </CardContent>
       </Card>
-
-      {/* Recommended Rating-Up Targets Banner */}
-      {tab !== 'recommend' && tab !== 'simulator' && tab !== 'planner' && topRecommendations.length > 0 && (
-        <Card
-          sx={{
-            bgcolor: theme.m3.primaryContainer,
-            color: theme.m3.onPrimaryContainer,
-            border: 'none',
-          }}
-        >
-          <CardContent sx={{ p: 2.5 }}>
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              spacing={1}
-              sx={{ mb: 1.8 }}
-            >
-              <Stack direction="row" spacing={1} alignItems="center">
-                <AutoAwesomeRoundedIcon fontSize="small" />
-                <Typography variant="subtitle1" fontWeight={800}>
-                  Top Rating-Up Targets
-                </Typography>
-              </Stack>
-              <Button
-                size="small"
-                color="inherit"
-                onClick={() => setTab('recommend')}
-                sx={{ fontWeight: 700 }}
-              >
-                Open Recommender
-              </Button>
-            </Stack>
-            <Grid container spacing={1.5}>
-              {topRecommendations.map((rec) => (
-                <Grid key={`${rec.song.id}-${rec.targetAchievement}`} size={{ xs: 12, md: 4 }}>
-                  <Box
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onInspect({ kind: 'song', data: rec.song })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ')
-                        onInspect({ kind: 'song', data: rec.song });
-                    }}
-                    sx={{
-                      p: 1.6,
-                      borderRadius: 4,
-                      bgcolor: theme.m3.surfaceContainerLowest,
-                      color: theme.m3.onSurface,
-                      cursor: 'pointer',
-                      border: `1px solid ${theme.m3.outlineVariant}55`,
-                      '&:hover': { borderColor: theme.palette.primary.main },
-                    }}
-                  >
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                      <MarqueeText variant="subtitle2" fontWeight={700}>
-                        {rec.song.title}
-                      </MarqueeText>
-                      <Chip
-                        size="small"
-                        label={`+${rec.netGain} RT`}
-                        className="mono-num"
-                        sx={{
-                          fontWeight: 800,
-                          flexShrink: 0,
-                          bgcolor: 'rgba(22, 163, 74, 0.16)',
-                          color: 'success.main',
-                        }}
-                      />
-                    </Stack>
-                    <Stack direction="row" spacing={0.8} alignItems="center" sx={{ mt: 0.8 }}>
-                      <DifficultyPill difficulty={rec.song.difficulty} level={rec.song.level} />
-                      <Typography variant="caption" className="mono-num" color="text.secondary">
-                        {rec.song.achievement.toFixed(2)}% →{' '}
-                        <strong>
-                          {rec.targetAchievement.toFixed(1)}% ({rec.targetRank})
-                        </strong>
-                      </Typography>
-                    </Stack>
-                  </Box>
-                </Grid>
-              ))}
-            </Grid>
-          </CardContent>
-        </Card>
-      )}
 
       {/* Segmented M3 Tabs */}
       <Box sx={{ maxWidth: '100%' }}>

@@ -12,7 +12,6 @@ import {
   Grid2 as Grid,
   IconButton,
   InputLabel,
-  Link,
   Menu,
   MenuItem,
   Select,
@@ -38,8 +37,6 @@ import {
 import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
 import ViewListRoundedIcon from '@mui/icons-material/ViewListRounded';
 import ClearRoundedIcon from '@mui/icons-material/ClearRounded';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import FilterListRoundedIcon from '@mui/icons-material/FilterListRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
@@ -957,22 +954,18 @@ export function SongsPage({
         <RandomSongPickerPanel songs={songs} onInspect={onInspect} />
       ) : (
         <>
-          {/* Header + Filter Surface */}
+          {/* Compact Controls + Filter Surface */}
           <Card>
-        <CardContent sx={{ p: { xs: 1.75, sm: 2.5 } }}>
+        <CardContent sx={{ p: { xs: 1.5, sm: 2.25 } }}>
           <Stack
-            direction={{ xs: 'column', sm: 'row' }}
+            direction="row"
             justifyContent="space-between"
-            alignItems={{ xs: 'flex-start', sm: 'center' }}
-            spacing={1.5}
-            sx={{ mb: 2 }}
+            alignItems="center"
+            spacing={1}
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ mb: 1.4 }}
           >
-            <Box>
-              <Typography variant="h5" fontWeight={800}>
-                Music Library & Scores
-              </Typography>
-            </Box>
-
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               {searchQuery && (
                 <Chip
@@ -987,8 +980,8 @@ export function SongsPage({
                 sx={{
                   m: 0,
                   px: 1.1,
-                  py: 0.25,
-                  minHeight: 36,
+                  py: 0.2,
+                  minHeight: 34,
                   borderRadius: 999,
                   bgcolor: theme.m3.surfaceContainerLow,
                   border: `1px solid ${showUnplayed ? theme.palette.primary.main : theme.m3.outlineVariant}`,
@@ -1008,13 +1001,16 @@ export function SongsPage({
                   <Stack direction="row" spacing={0.6} alignItems="center">
                     <Typography variant="caption" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>
                       {showUnplayed && !loadingUnplayed
-                        ? `Include Unplayed (+${unplayedCharts.length.toLocaleString()})`
-                        : `Include Unplayed (${catalogRegion.toUpperCase()})`}
+                        ? `Unplayed (+${unplayedCharts.length.toLocaleString()})`
+                        : `Include Unplayed`}
                     </Typography>
                     {loadingUnplayed && <CircularProgress size={12} />}
                   </Stack>
                 }
               />
+            </Stack>
+
+            <Stack direction="row" spacing={1} alignItems="center">
               <Button
                 variant="outlined"
                 size="small"
@@ -1066,54 +1062,22 @@ export function SongsPage({
             </Stack>
           </Stack>
 
-          {/* Data Source Attribution */}
-          <Box
+          {/* Difficulty & Quick Filter Chips (single horizontal scroll row on mobile) */}
+          <Stack
+            direction="row"
+            spacing={0.8}
+            alignItems="center"
             sx={{
-              mb: 2,
-              px: 1.6,
-              py: 1.1,
-              borderRadius: 3,
-              bgcolor: theme.m3.surfaceContainerLow,
-              border: `1px solid ${theme.m3.outlineVariant}55`,
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 1,
+              mb: 1.5,
+              flexWrap: { xs: 'nowrap', sm: 'wrap' },
+              overflowX: { xs: 'auto', sm: 'visible' },
+              pb: { xs: 0.4, sm: 0 },
+              gap: { sm: 0.8 },
+              scrollbarWidth: 'none',
+              '&::-webkit-scrollbar': { display: 'none' },
+              '& > *': { flexShrink: 0 },
             }}
           >
-            <InfoOutlinedIcon
-              fontSize="small"
-              color="primary"
-              sx={{ mt: 0.15, flexShrink: 0 }}
-            />
-            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.55 }}>
-              <strong>Song Data Sources:</strong> Chart metadata (internal chart constants, BPM,
-              artists, release versions, note counts, note designers, region availability, and
-              cover jackets) is obtained from the{' '}
-              <Link
-                href="https://arcade-songs.zetaraku.dev/maimai/"
-                target="_blank"
-                rel="noopener noreferrer"
-                underline="hover"
-                sx={{
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 0.3,
-                  minHeight: 24,
-                  py: 0.3,
-                }}
-              >
-                Zetaraku Arcade Songs Database
-                <OpenInNewRoundedIcon sx={{ fontSize: 12 }} />
-              </Link>
-              . Personal play scores, achievements, clear ranks, and medals are synced from your
-              connected NET portal session (<code>/maimai-mobile/record/musicGenre/</code>), or
-              previewed locally in Demo Sandbox mode.
-            </Typography>
-          </Box>
-
-          {/* Difficulty Filter Chips + Grind List Pin Filter */}
-          <Stack direction="row" spacing={0.8} flexWrap="wrap" useFlexGap alignItems="center" sx={{ mb: 2 }}>
             {DIFFS.map((d) => {
               const active = diffFilter === d;
               const diffColor = d === 'All' ? theme.palette.primary.main : DIFFICULTY_META[d].color;

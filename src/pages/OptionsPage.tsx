@@ -15,6 +15,7 @@ import {
   Grid2 as Grid,
   IconButton,
   InputLabel,
+  Link,
   MenuItem,
   Select,
   Stack,
@@ -27,9 +28,7 @@ import {
   useTheme,
 } from '@mui/material';
 import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
-import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
-import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
@@ -41,23 +40,18 @@ import type {
   FavoriteSongItem,
   GameOptionItem,
   GameOptionsData,
-  LiveProxyPageResult,
-  MaimaiRouteInfo,
 } from '../types/maimai';
-import { getUpstreamUrl } from '../router/maimaiRoutes';
-import { isNativeApp, maimaiApi } from '../services/api';
+import { isNativeApp } from '../services/api';
 import { SongArtThumb } from '../components/RatingBadge';
 
 interface OptionsPageProps {
   optionsData: GameOptionsData;
-  routes: MaimaiRouteInfo[];
   showStartupCaution: boolean;
   onToggleStartupCaution: (show: boolean) => void;
   onSaveOptions: (values: Record<string, string>) => Promise<void>;
   onSavePlayerName: (userName: string, token?: string) => Promise<void>;
   onSaveFriendRegist: (userOption: string, token?: string) => Promise<void>;
   onRemoveFavorite: (fav: FavoriteSongItem) => Promise<void>;
-  onNavigatePath: (path: string) => void;
   appVersion?: string;
   checkingUpdate?: boolean;
   onCheckForUpdates?: () => Promise<void>;
@@ -75,20 +69,18 @@ const OPTION_CATEGORIES: Array<'All' | GameOptionItem['category']> = [
 
 export function OptionsPage({
   optionsData,
-  routes,
   showStartupCaution,
   onToggleStartupCaution,
   onSaveOptions,
   onSavePlayerName,
   onSaveFriendRegist,
   onRemoveFavorite,
-  onNavigatePath,
   appVersion,
   checkingUpdate,
   onCheckForUpdates,
 }: OptionsPageProps) {
   const theme = useTheme();
-  const [subTab, setSubTab] = useState<'cabinet' | 'favorites' | 'account' | 'routes'>('cabinet');
+  const [subTab, setSubTab] = useState<'cabinet' | 'favorites' | 'account'>('cabinet');
   const [optCategory, setOptCategory] = useState<'All' | GameOptionItem['category']>('All');
   const [values, setValues] = useState<Record<string, string>>({});
   const [playerName, setPlayerName] = useState(optionsData.playerName || '');
@@ -101,9 +93,6 @@ export function OptionsPage({
     | { kind: 'removeFavorite'; fav: FavoriteSongItem }
     | null
   >(null);
-  const [inspectPath, setInspectPath] = useState('/maimai-mobile/home/');
-  const [proxyResult, setProxyResult] = useState<LiveProxyPageResult | null>(null);
-  const [inspecting, setInspecting] = useState(false);
 
   useEffect(() => {
     const initial: Record<string, string> = {};
@@ -169,17 +158,6 @@ export function OptionsPage({
     }
   };
 
-  const handleInspectRoute = async (path: string) => {
-    setInspectPath(path);
-    setInspecting(true);
-    try {
-      const res = await maimaiApi.inspectProxyPage(path);
-      setProxyResult(res);
-    } finally {
-      setInspecting(false);
-    }
-  };
-
   const favorites = optionsData.favoriteSongs || [];
 
   return (
@@ -195,7 +173,7 @@ export function OptionsPage({
           >
             <Box>
               <Typography variant="h5" fontWeight={800}>
-                Cabinet Options, Favorite Songs & Settings
+                Options &amp; Settings
               </Typography>
             </Box>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -256,12 +234,6 @@ export function OptionsPage({
                 icon={<PersonRoundedIcon fontSize="small" />}
                 iconPosition="start"
                 label="Player Name & Privacy"
-              />
-              <Tab
-                value="routes"
-                icon={<RouteRoundedIcon fontSize="small" />}
-                iconPosition="start"
-                label={`Route Inspector (${routes.length})`}
               />
             </Tabs>
           </Box>
@@ -374,32 +346,9 @@ export function OptionsPage({
       {subTab === 'favorites' && (
         <Card>
           <CardContent sx={{ p: { xs: 2.5, md: 3 } }}>
-            <Stack
-              direction={{ xs: 'column', sm: 'row' }}
-              justifyContent="space-between"
-              alignItems={{ xs: 'flex-start', sm: 'center' }}
-              spacing={1.5}
-              sx={{ mb: 2.2 }}
-            >
-              <Box>
-                <Typography variant="h6" fontWeight={800}>
-                  Registered Favorite Songs ({favorites.length})
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Synced from <code>/maimai-mobile/home/userOption/favorite/musicList</code> and enriched with official jackets
-                </Typography>
-              </Box>
-              <Button
-                size="small"
-                variant="outlined"
-                endIcon={<OpenInNewRoundedIcon fontSize="small" />}
-                href={getUpstreamUrl('/maimai-mobile/home/userOption/favorite/musicList')}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open on NET
-              </Button>
-            </Stack>
+            <Typography variant="h6" fontWeight={800} sx={{ mb: 2 }}>
+              Registered Favorite Songs ({favorites.length})
+            </Typography>
 
             {favorites.length === 0 ? (
               <Alert severity="info" sx={{ borderRadius: 3 }}>
@@ -471,7 +420,7 @@ export function OptionsPage({
                   Change Player Name
                 </Typography>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                  Synced with <code>/maimai-mobile/home/userOption/updateUserName/</code> (max 8 full-width characters)
+                  Max 8 full-width characters.
                 </Typography>
                 <Stack spacing={2}>
                   <TextField
@@ -501,7 +450,7 @@ export function OptionsPage({
                   Friend Registration Skip Setting
                 </Typography>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                  Synced with <code>/maimai-mobile/home/userOption/updateUserFriendRegistOption/</code>
+                  Control whether the cabinet prompts to add friends after multiplayer.
                 </Typography>
                 <Stack spacing={2}>
                   <FormControl fullWidth size="small">
@@ -548,6 +497,29 @@ export function OptionsPage({
                       {isNativeApp() ? 'Installed version: ' : 'Current version: '}
                       <strong className="mono-num">v{appVersion || '1.0.0'}</strong> • Open-source
                       project on <code>betaindo45/maiterial-net</code>.
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.6 }}>
+                      Chart metadata via{' '}
+                      <Link
+                        href="https://arcade-songs.zetaraku.dev/maimai/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        underline="hover"
+                        sx={{ fontWeight: 700 }}
+                      >
+                        Zetaraku Arcade Songs
+                      </Link>{' '}
+                      and area milestones via{' '}
+                      <Link
+                        href="https://gamerch.com/maimai/533627"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        underline="hover"
+                        sx={{ fontWeight: 700 }}
+                      >
+                        Gamerch Wiki
+                      </Link>
+                      .
                     </Typography>
                   </Box>
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ flexShrink: 0 }}>
@@ -605,102 +577,6 @@ export function OptionsPage({
             </Card>
           </Grid>
         </Grid>
-      )}
-
-      {/* Official Route Map & Live Proxy Inspector Tab */}
-      {subTab === 'routes' && (
-        <Card>
-          <CardContent sx={{ p: { xs: 2.5, md: 3 } }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.6 }}>
-              <RouteRoundedIcon color="primary" />
-              <Typography variant="h6" fontWeight={800}>
-                Verified maimaidx-eng.com Route Architecture & Live Proxy Inspector
-              </Typography>
-            </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.2 }}>
-              Every route mirrors the verified <code>/maimai-mobile/</code> path hierarchy on the live website.
-            </Typography>
-
-            <Grid container spacing={1.5}>
-              {routes.map((r) => (
-                <Grid key={r.path} size={{ xs: 12, md: 6 }}>
-                  <Box
-                    sx={{
-                      p: 1.8,
-                      borderRadius: 4,
-                      bgcolor: theme.m3.surfaceContainerLowest,
-                      border: `1px solid ${theme.m3.outlineVariant}55`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 0.8,
-                    }}
-                  >
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                      <Typography variant="subtitle2" fontWeight={800}>
-                        {r.title}
-                      </Typography>
-                      <Chip size="small" label={r.group} sx={{ height: 20, fontSize: '0.68rem', fontWeight: 700 }} />
-                    </Stack>
-                    <Typography variant="caption" className="mono-num" color="primary.main" fontWeight={700}>
-                      {r.path}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {r.description}
-                    </Typography>
-                    <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
-                      <Button
-                        size="small"
-                        variant="contained"
-                        startIcon={<PlayArrowRoundedIcon />}
-                        onClick={() => onNavigatePath(r.path)}
-                      >
-                        Open View
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => handleInspectRoute(r.path)}
-                        disabled={inspecting && inspectPath === r.path}
-                      >
-                        Proxy Probe
-                      </Button>
-                    </Stack>
-                  </Box>
-                </Grid>
-              ))}
-            </Grid>
-
-            {proxyResult && (
-              <Box
-                sx={{
-                  mt: 2.5,
-                  p: 2.2,
-                  borderRadius: 4,
-                  bgcolor: theme.m3.surfaceContainerHigh,
-                  border: `1px solid ${theme.m3.outlineVariant}66`,
-                }}
-              >
-                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-                  <Typography variant="subtitle2" fontWeight={800}>
-                    Proxy Probe Result: <code>{proxyResult.path}</code>
-                  </Typography>
-                  <Chip
-                    size="small"
-                    label={proxyResult.source === 'live' ? 'Live maimaidx-eng.com' : 'Demo Preview'}
-                    color={proxyResult.source === 'live' ? 'success' : 'default'}
-                  />
-                </Stack>
-                <Stack spacing={0.8}>
-                  {proxyResult.textBlocks.slice(0, 6).map((blk, i) => (
-                    <Typography key={i} variant="body2" color="text.secondary">
-                      • {blk}
-                    </Typography>
-                  ))}
-                </Stack>
-              </Box>
-            )}
-          </CardContent>
-        </Card>
       )}
 
       <Dialog

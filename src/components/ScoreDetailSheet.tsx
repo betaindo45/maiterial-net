@@ -1117,36 +1117,38 @@ export function ScoreDetailSheet({
             }}
             slotProps={{ htmlInput: { maxLength: 160, 'aria-label': 'Personal chart note' } }}
           />
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.8 }}>
-            <Typography variant="caption" color="text.secondary">
-              Saved locally on this device ({noteDraft.length}/160)
-            </Typography>
-            <Stack direction="row" spacing={0.8}>
-              {savedNote && (
-                <Button
-                  size="small"
-                  color="inherit"
-                  onClick={() => {
-                    setNoteDraft('');
-                    chartNotes.saveNote(data, '');
-                  }}
-                  sx={{ minHeight: 28, fontSize: '0.72rem' }}
-                >
-                  Clear
-                </Button>
-              )}
-              {noteDirty && (
-                <Button
-                  size="small"
-                  variant="contained"
-                  onClick={() => chartNotes.saveNote(data, noteDraft)}
-                  sx={{ minHeight: 28, fontSize: '0.72rem' }}
-                >
-                  Save
-                </Button>
-              )}
+          {(noteDraft || savedNote || noteDirty) && (
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.8 }}>
+              <Typography variant="caption" color="text.secondary">
+                Saved locally ({noteDraft.length}/160)
+              </Typography>
+              <Stack direction="row" spacing={0.8}>
+                {savedNote && (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    onClick={() => {
+                      setNoteDraft('');
+                      chartNotes.saveNote(data, '');
+                    }}
+                    sx={{ minHeight: 28, fontSize: '0.72rem' }}
+                  >
+                    Clear
+                  </Button>
+                )}
+                {noteDirty && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={() => chartNotes.saveNote(data, noteDraft)}
+                    sx={{ minHeight: 28, fontSize: '0.72rem' }}
+                  >
+                    Save
+                  </Button>
+                )}
+              </Stack>
             </Stack>
-          </Stack>
+          )}
         </Box>
 
         {/* Note Tolerance Calculator (maimai DX 101% Achievement & DX Score ★ modes) */}
@@ -1214,36 +1216,40 @@ export function ScoreDetailSheet({
 
             {toleranceMode === 'achievement' ? (
               <>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-                  <Typography variant="caption" color="text.secondary">
-                    DX 101% scale (100% base + 1% Break bonus)
-                  </Typography>
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  spacing={1}
+                  flexWrap="wrap"
+                  useFlexGap
+                  sx={{ mb: 1.5 }}
+                >
+                  <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap>
+                    {TOLERANCE_TARGETS.map((t) => {
+                      const active = toleranceTarget === t.value;
+                      return (
+                        <Chip
+                          key={t.value}
+                          size="small"
+                          clickable
+                          label={t.label}
+                          onClick={() => setToleranceTarget(t.value)}
+                          sx={{
+                            minHeight: 28,
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            borderRadius: 999,
+                            bgcolor: active ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
+                            color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                          }}
+                        />
+                      );
+                    })}
+                  </Stack>
                   <Typography variant="caption" color="text.secondary" className="mono-num" fontWeight={700}>
                     Budget -{tolerances.lossBudget.toFixed(2)}%
                   </Typography>
-                </Stack>
-
-                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
-                  {TOLERANCE_TARGETS.map((t) => {
-                    const active = toleranceTarget === t.value;
-                    return (
-                      <Chip
-                        key={t.value}
-                        size="small"
-                        clickable
-                        label={t.label}
-                        onClick={() => setToleranceTarget(t.value)}
-                        sx={{
-                          minHeight: 28,
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          borderRadius: 999,
-                          bgcolor: active ? theme.palette.primary.main : theme.m3.surfaceContainerHigh,
-                          color: active ? '#fff' : theme.m3.onSurfaceVariant,
-                        }}
-                      />
-                    );
-                  })}
                 </Stack>
 
                 <Grid container spacing={1}>
@@ -1497,44 +1503,24 @@ export function ScoreDetailSheet({
 
             {/* Region availability */}
             {regions && (
-              <Stack
-                direction="row"
-                spacing={0.8}
-                alignItems="center"
-                flexWrap="wrap"
-                useFlexGap
-                sx={{ mt: 1.5 }}
-              >
+              <Stack direction="row" spacing={0.7} alignItems="center" sx={{ mt: 1.5 }}>
                 <PublicRoundedIcon sx={{ fontSize: 15, color: 'text.secondary' }} />
-                <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ mr: 0.4 }}>
-                  REGIONS
+                <Typography variant="caption" color="text.secondary">
+                  Regions:{' '}
+                  <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>
+                    {(
+                      [
+                        ['JP', regions.jp],
+                        ['INTL', regions.intl],
+                        ['USA', regions.usa],
+                        ['CN', regions.cn],
+                      ] as const
+                    )
+                      .filter(([, available]) => available)
+                      .map(([code]) => code)
+                      .join(', ') || '—'}
+                  </Box>
                 </Typography>
-                {(
-                  [
-                    ['JP', regions.jp],
-                    ['INTL', regions.intl],
-                    ['USA', regions.usa],
-                    ['CN', regions.cn],
-                  ] as const
-                ).map(([code, available]) => (
-                  <Chip
-                    key={code}
-                    size="small"
-                    label={code}
-                    sx={{
-                      height: 20,
-                      fontSize: '0.68rem',
-                      fontWeight: 800,
-                      borderRadius: 999,
-                      bgcolor: available
-                        ? 'rgba(22, 163, 74, 0.16)'
-                        : theme.m3.surfaceContainerHigh,
-                      color: available ? 'success.main' : theme.m3.onSurfaceVariant,
-                      opacity: available ? 1 : 0.45,
-                      '& .MuiChip-label': { px: 0.9 },
-                    }}
-                  />
-                ))}
               </Stack>
             )}
 

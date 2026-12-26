@@ -15,7 +15,6 @@ import {
 } from '@mui/material';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
-import SportsEsportsRoundedIcon from '@mui/icons-material/SportsEsportsRounded';
 import MilitaryTechRoundedIcon from '@mui/icons-material/MilitaryTechRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
@@ -268,26 +267,9 @@ export function OverviewPage({
                     </Typography>
                   </Box>
 
-                  <Stack direction="row" spacing={1.2} alignItems="center" flexWrap="wrap" useFlexGap>
-                    <Typography variant="h4" fontWeight={800}>
-                      {profile.name}
-                    </Typography>
-                    <Chip
-                      size="small"
-                      label={profile.source === 'live' ? 'Synced Live' : 'Demo Profile'}
-                      sx={{
-                        bgcolor:
-                          profile.source === 'live'
-                            ? 'rgba(22, 163, 74, 0.18)'
-                            : theme.m3.secondaryContainer,
-                        color:
-                          profile.source === 'live'
-                            ? 'success.main'
-                            : theme.m3.onSecondaryContainer,
-                        fontWeight: 700,
-                      }}
-                    />
-                  </Stack>
+                  <Typography variant="h4" fontWeight={800}>
+                    {profile.name}
+                  </Typography>
 
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.2 }}>
                     <Chip
@@ -310,13 +292,6 @@ export function OverviewPage({
                       size="small"
                       icon={<StarRoundedIcon fontSize="small" sx={{ color: '#f59e0b !important' }} />}
                       label={`${profile.starCount.toLocaleString()} Stars`}
-                      className="mono-num"
-                      sx={{ bgcolor: theme.m3.surfaceContainerLowest }}
-                    />
-                    <Chip
-                      size="small"
-                      icon={<SportsEsportsRoundedIcon fontSize="small" />}
-                      label={`${profile.playCount.toLocaleString()} Plays`}
                       className="mono-num"
                       sx={{ bgcolor: theme.m3.surfaceContainerLowest }}
                     />
@@ -361,80 +336,82 @@ export function OverviewPage({
                   <strong className="mono-num">{rating.newTotal.toLocaleString()}</strong> + B35{' '}
                   <strong className="mono-num">{rating.oldTotal.toLocaleString()}</strong>
                 </Typography>
-                <Stack direction="row" spacing={1.2} flexWrap="wrap" useFlexGap>
+                {profile.source === 'demo' && (
                   <Button
-                    variant="contained"
-                    endIcon={<ArrowForwardRoundedIcon />}
-                    onClick={() => onNavigate('rating')}
+                    variant="outlined"
+                    size="small"
+                    startIcon={<LinkRoundedIcon />}
+                    onClick={onOpenConnect}
                   >
-                    Open B50 Analyzer
+                    Connect SEGA ID
                   </Button>
-                  {profile.source === 'demo' && (
-                    <Button
-                      variant="outlined"
-                      startIcon={<LinkRoundedIcon />}
-                      onClick={onOpenConnect}
-                    >
-                      Connect SEGA ID
-                    </Button>
-                  )}
-                </Stack>
+                )}
               </Stack>
             </Grid>
           </Grid>
         </CardContent>
       </Card>
 
-      {/* 4 M3 KPI Cards */}
-      <Grid container spacing={2}>
-        {[
-          {
-            label: 'Best 15 (New) Avg',
-            value: `${rating.newAvg}`,
-            sub: `Floor: ${rating.newFloor} RT • Total ${rating.newTotal.toLocaleString()}`,
-            accent: theme.palette.primary.main,
-          },
-          {
-            label: 'Best 35 (Old) Avg',
-            value: `${rating.oldAvg}`,
-            sub: `Floor: ${rating.oldFloor} RT • Total ${rating.oldTotal.toLocaleString()}`,
-            accent: theme.m3.tertiary,
-          },
-          {
-            label: 'SSS+ & ALL PERFECT',
-            value: `${profile.clearSummary.sssPlus}`,
-            sub: `${profile.clearSummary.ap + profile.clearSummary.apPlus} AP clears recorded`,
-            accent: '#ec4899',
-          },
-          {
-            label: 'Current / All-Version Plays',
-            value: `${profile.currentVersionPlays.toLocaleString()}`,
-            sub: `All versions: ${profile.playCount.toLocaleString()} total plays`,
-            accent: '#16a34a',
-          },
-        ].map((kpi) => (
-          <Grid key={kpi.label} size={{ xs: 12, sm: 6, lg: 3 }}>
-            <Card sx={{ height: '100%' }}>
-              <CardContent sx={{ p: 2.5 }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                  {kpi.label.toUpperCase()}
-                </Typography>
-                <Typography
-                  variant="h4"
-                  className="mono-num"
-                  fontWeight={800}
-                  sx={{ mt: 0.6, mb: 0.5, color: kpi.accent }}
+      {/* Compact Unified Stat Summary Card (replaces 4 tall stacked KPI cards) */}
+      <Card>
+        <CardContent sx={{ p: { xs: 1.8, sm: 2.4 } }}>
+          <Grid container spacing={{ xs: 1.5, sm: 2 }}>
+            {[
+              {
+                label: 'B15 New Avg',
+                value: `${rating.newAvg}`,
+                sub: `Floor ${rating.newFloor} • ${rating.newTotal.toLocaleString()} RT`,
+                accent: theme.palette.primary.main,
+              },
+              {
+                label: 'B35 Old Avg',
+                value: `${rating.oldAvg}`,
+                sub: `Floor ${rating.oldFloor} • ${rating.oldTotal.toLocaleString()} RT`,
+                accent: theme.m3.tertiary,
+              },
+              {
+                label: 'Current Ver. Plays',
+                value: `${profile.currentVersionPlays.toLocaleString()}`,
+                sub: 'Active version credits',
+                accent: '#16a34a',
+              },
+              {
+                label: 'All-Time Plays',
+                value: `${profile.playCount.toLocaleString()}`,
+                sub: 'Total recorded plays',
+                accent: theme.palette.text.primary,
+              },
+            ].map((kpi) => (
+              <Grid key={kpi.label} size={{ xs: 6, lg: 3 }}>
+                <Box
+                  sx={{
+                    p: { xs: 1.25, sm: 1.5 },
+                    borderRadius: 3.5,
+                    bgcolor: theme.m3.surfaceContainerLowest,
+                    border: `1px solid ${theme.m3.outlineVariant}44`,
+                    height: '100%',
+                  }}
                 >
-                  {kpi.value}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {kpi.sub}
-                </Typography>
-              </CardContent>
-            </Card>
+                  <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" noWrap>
+                    {kpi.label.toUpperCase()}
+                  </Typography>
+                  <Typography
+                    variant="h5"
+                    className="mono-num"
+                    fontWeight={800}
+                    sx={{ mt: 0.35, mb: 0.25, color: kpi.accent }}
+                  >
+                    {kpi.value}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                    {kpi.sub}
+                  </Typography>
+                </Box>
+              </Grid>
+            ))}
           </Grid>
-        ))}
-      </Grid>
+        </CardContent>
+      </Card>
 
       {/* Two-Column Content: Recent Plays + Clear Distribution & Top B15 */}
       <Grid container spacing={3}>

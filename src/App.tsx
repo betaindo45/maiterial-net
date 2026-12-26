@@ -91,7 +91,6 @@ import type {
   FavoriteSongItem,
   FriendItem,
   GameOptionsData,
-  MaimaiRouteInfo,
   PlayerProfile,
   PlayRecord,
   RatingBreakdown,
@@ -404,7 +403,6 @@ export function App() {
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [tourMembers, setTourMembers] = useState<TourMemberFormationData | undefined>(undefined);
   const [optionsData, setOptionsData] = useState<GameOptionsData | null>(null);
-  const [routes, setRoutes] = useState<MaimaiRouteInfo[]>([]);
 
   const favoriteTitles = useMemo(() => {
     const set = new Set<string>();
@@ -551,12 +549,8 @@ export function App() {
         setTourMembers(res.tourMembers);
         loadedSectionsRef.current.add('collections');
       } else if (targetSection === 'options') {
-        const [optsRes, routesRes] = await Promise.all([
-          maimaiApi.getOptions(),
-          maimaiApi.getRoutes(),
-        ]);
+        const optsRes = await maimaiApi.getOptions();
         setOptionsData(optsRes);
-        setRoutes(routesRes.routes);
         loadedSectionsRef.current.add('options');
       }
       } catch (err) {
@@ -683,10 +677,9 @@ export function App() {
         setProfile(profileRes);
 
         // On Overview, load only Rating + Recent (paced); for any other initial tab, load just that tab!
-        const [ratingSettled, recordsSettled, routesSettled] = await Promise.allSettled([
+        const [ratingSettled, recordsSettled] = await Promise.allSettled([
           maimaiApi.getRating(),
           maimaiApi.getRecords(),
-          maimaiApi.getRoutes(),
         ]);
 
         const subExpired =
@@ -723,9 +716,6 @@ export function App() {
         if (nextRecords) {
           setRecords(nextRecords);
           loadedSectionsRef.current.add('records');
-        }
-        if (routesSettled.status === 'fulfilled' && Array.isArray(routesSettled.value?.routes)) {
-          setRoutes(routesSettled.value.routes);
         }
 
         if (profileRes.source === 'live') {
@@ -1359,7 +1349,6 @@ export function App() {
               (optionsData ? (
                 <OptionsPage
                   optionsData={optionsData}
-                  routes={routes}
                   showStartupCaution={showStartupCaution}
                   onToggleStartupCaution={(show) => {
                     setShowStartupCaution(show);
@@ -1370,7 +1359,6 @@ export function App() {
                   onSavePlayerName={handleSavePlayerName}
                   onSaveFriendRegist={handleSaveFriendRegist}
                   onRemoveFavorite={handleRemoveFavorite}
-                  onNavigatePath={(p) => navigateToPath(p)}
                   appVersion={appVersion}
                   checkingUpdate={checkingUpdate}
                   onCheckForUpdates={allowSelfUpdate ? handleCheckForUpdates : undefined}
