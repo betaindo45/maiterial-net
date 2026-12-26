@@ -12,10 +12,12 @@ import {
   fetchFirstAvailableMaimaiPage,
   fetchMaimaiPage,
   getActiveServerDef,
+  getCachedPublicAsset,
   getExistingSession,
   getOrCreateSession,
   getStatelessDemoSession,
   invalidateSessionCache,
+  isPrivatePhotoAssetUrl,
   loginWithSegaId,
   onSessionDestroyed,
   postMaimaiForm,
@@ -213,24 +215,32 @@ function isCapacitorMobileRequest(req: express.Request): boolean {
 
 // Lightweight per-IP sliding-window rate limiter
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function consumeRateLimit(
+  req: express.Request,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number
+): boolean {
+  const now = Date.now();
+  if (rateBuckets.size > 4000) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (v.resetAt <= now) rateBuckets.delete(k);
+    }
+  }
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const key = `${bucket}:${ip}`;
+  const entry = rateBuckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= maxRequests;
+}
+
 function rateLimit(bucket: string, maxRequests: number, windowMs: number): express.RequestHandler {
   return (req, res, next) => {
-    const now = Date.now();
-    if (rateBuckets.size > 4000) {
-      for (const [k, v] of rateBuckets.entries()) {
-        if (v.resetAt <= now) rateBuckets.delete(k);
-      }
-    }
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${bucket}:${ip}`;
-    const entry = rateBuckets.get(key);
-    if (!entry || entry.resetAt <= now) {
-      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-      next();
-      return;
-    }
-    entry.count += 1;
-    if (entry.count > maxRequests) {
+    if (!consumeRateLimit(req, bucket, maxRequests, windowMs)) {
       res.status(429).json({ ok: false, error: 'Too many requests. Please wait a moment and try again.' });
       return;
     }
@@ -2076,7 +2086,7 @@ app.get('/api/proxy/page', rateLimit('proxy', 60, 60_000), async (req, res) => {
 });
 
 // Strict allowlisted raster image asset proxy (HTTPS, media path prefix, magic-byte check, CSP sandbox, CORP)
-app.get('/api/asset', rateLimit('asset', 180, 60_000), async (req, res) => {
+app.get('/api/asset', async (req, res) => {
   const session = resolveSession(req, res);
   if (session.authenticated && req.headers['sec-fetch-site'] === 'cross-site') {
     res.status(403).send('Cross-site asset fetch blocked');
@@ -2088,15 +2098,68 @@ app.get('/api/asset', rateLimit('asset', 180, 60_000), async (req, res) => {
     return;
   }
 
+  // Serve validated public static artwork straight from server LRU cache without consuming rate limit
+  const cachedPublic = getCachedPublicAsset(rawUrl);
+  if (cachedPublic) {
+    res.removeHeader('Pragma');
+    res.setHeader('Content-Type', cachedPublic.contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(cachedPublic.buffer);
+    return;
+  }
+
+  // Isolate private Album photo rate-limit budget from static game art scrolling
+  const isPrivatePhoto = isPrivatePhotoAssetUrl(rawUrl);
+  const allowed = isPrivatePhoto
+    ? consumeRateLimit(req, 'asset-photo', 120, 60_000)
+    : consumeRateLimit(req, 'asset-static', 1200, 60_000);
+  if (!allowed) {
+    res.setHeader('Retry-After', '5');
+    res.status(429).json({ ok: false, error: 'Too many requests. Please wait a moment and try again.' });
+    return;
+  }
+
+  const reqAbort = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) reqAbort.abort();
+  });
+
   try {
-    const { buffer, contentType, usedCookies } = await fetchAllowedAsset(session, rawUrl);
+    const { buffer, contentType, usedCookies } = await fetchAllowedAsset(
+      session,
+      rawUrl,
+      reqAbort.signal
+    );
+    if (res.writableEnded) return;
+    if (!usedCookies) res.removeHeader('Pragma');
     res.setHeader('Content-Type', contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', usedCookies ? 'private, no-store' : 'public, max-age=86400');
     res.send(buffer);
-  } catch {
+  } catch (err) {
+    if (res.writableEnded) return;
+    const msg = err instanceof Error ? err.message : '';
+    const isTransient =
+      msg === 'ASSET_CONCURRENCY_LIMIT' ||
+      msg === 'ASSET_HTTP_429' ||
+      msg === 'ASSET_HTTP_502' ||
+      msg === 'ASSET_HTTP_503' ||
+      msg === 'ASSET_HTTP_504' ||
+      (err instanceof Error && err.name === 'TimeoutError');
+    if (msg === 'ASSET_ABORTED') {
+      res.status(499).end();
+      return;
+    }
+    if (isTransient) {
+      res.setHeader('Retry-After', '1');
+      res.status(503).send('Asset temporarily busy');
+      return;
+    }
     res.status(404).send('Asset unavailable');
   }
 });

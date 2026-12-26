@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -51,6 +51,7 @@ import {
 import { useBackHandler } from '../native/backNavigation';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
 import { ChartTypeBadge, DifficultyPill } from '../components/RatingBadge';
+import { ResilientImage } from '../components/ResilientImage';
 import { sanitizeDownloadFilename } from '../utils/safeUrl';
 import { createZipBlob, type ZipEntryInput } from '../utils/zipBuilder';
 
@@ -99,21 +100,52 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-async function fetchPhotoBlob(photo: AlbumPhotoItem): Promise<{ blob: Blob; filename: string }> {
+const PHOTO_RETRY_DELAYS_MS = [600, 1500];
+
+interface CachedPhotoBlob {
+  blob: Blob;
+  filename: string;
+}
+
+async function fetchPhotoBlob(
+  photo: AlbumPhotoItem,
+  cache?: Map<string, CachedPhotoBlob>
+): Promise<CachedPhotoBlob> {
+  const cacheKey = `${photo.id}:${photo.imageUrl}`;
+  const existing = cache?.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
   if (photo.imageUrl.startsWith('data:')) {
     const blob = dataUrlToBlob(photo.imageUrl);
     const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
-    return { blob, filename };
+    const result = { blob, filename };
+    cache?.set(cacheKey, result);
+    return result;
   }
 
   if (isUsingOnDeviceBackend() && photo.imageUrl.startsWith('https://')) {
-    const dataUrl = await fetchOnDeviceDataUrl(photo.imageUrl);
-    if (!dataUrl) {
-      throw new Error('Unable to download cabinet photo on device.');
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= PHOTO_RETRY_DELAYS_MS.length; attempt++) {
+      try {
+        const dataUrl = await fetchOnDeviceDataUrl(photo.imageUrl);
+        if (dataUrl) {
+          const blob = dataUrlToBlob(dataUrl);
+          const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
+          const result = { blob, filename };
+          cache?.set(cacheKey, result);
+          return result;
+        }
+        lastErr = new Error('Unable to download cabinet photo on device.');
+      } catch (err) {
+        lastErr = err;
+      }
+      if (attempt < PHOTO_RETRY_DELAYS_MS.length) {
+        await new Promise((r) => window.setTimeout(r, PHOTO_RETRY_DELAYS_MS[attempt]));
+      }
     }
-    const blob = dataUrlToBlob(dataUrl);
-    const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
-    return { blob, filename };
+    throw lastErr instanceof Error ? lastErr : new Error('Unable to download cabinet photo on device.');
   }
 
   // Strictly scope session cookies & X-Maiterial-Session header ONLY to our active backend /api/ origin
@@ -126,16 +158,43 @@ async function fetchPhotoBlob(photo: AlbumPhotoItem): Promise<{ blob: Blob; file
     target.origin === activeBackendOrigin && target.pathname.startsWith('/api/');
 
   const sid = isBackendApiRequest && getBackendBaseUrl() ? getStoredSessionToken() : '';
-  const res = await fetch(target.toString(), {
-    credentials: isBackendApiRequest ? 'include' : 'omit',
-    headers: sid ? { 'X-Maiterial-Session': sid } : undefined,
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch photo (${res.status})`);
+
+  for (let attempt = 0; attempt <= PHOTO_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const res = await fetch(target.toString(), {
+        credentials: isBackendApiRequest ? 'include' : 'omit',
+        headers: sid ? { 'X-Maiterial-Session': sid } : undefined,
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
+        const result = { blob, filename };
+        cache?.set(cacheKey, result);
+        return result;
+      }
+      const isRetryable = res.status === 429 || res.status >= 500;
+      if (isRetryable && attempt < PHOTO_RETRY_DELAYS_MS.length) {
+        const retryAfterSec = Number.parseInt(res.headers.get('retry-after') || '', 10);
+        const delayMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(retryAfterSec * 1000, 3000)
+            : PHOTO_RETRY_DELAYS_MS[attempt];
+        await new Promise((r) => window.setTimeout(r, delayMs));
+        continue;
+      }
+      throw new Error(`Failed to fetch photo (${res.status})`);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Failed to fetch photo (')) {
+        throw err;
+      }
+      if (attempt < PHOTO_RETRY_DELAYS_MS.length) {
+        await new Promise((r) => window.setTimeout(r, PHOTO_RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw err;
+    }
   }
-  const blob = await res.blob();
-  const filename = inferExtFromMime(blob.type || 'image/jpeg', photo.filename);
-  return { blob, filename };
+  throw new Error('Failed to fetch photo.');
 }
 
 export function AlbumPage({ album, onNotify }: AlbumPageProps) {
@@ -146,6 +205,16 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
   const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Reuse fetched photo blobs for this tab session so Download, Copy, Share, and ZIP do not re-fetch
+  const blobCacheRef = useRef<Map<string, CachedPhotoBlob>>(new Map());
+
+  useEffect(() => {
+    const cache = blobCacheRef.current;
+    cache.clear();
+    return () => {
+      cache.clear();
+    };
+  }, [album.photos]);
 
   useBackHandler(lightboxIdx !== null, () => setLightboxIdx(null));
   useBackHandler(selectMode && lightboxIdx === null, () => {
@@ -202,7 +271,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
   const handleDownloadSingle = async (photo: AlbumPhotoItem) => {
     setDownloadingId(photo.id);
     try {
-      const { blob, filename } = await fetchPhotoBlob(photo);
+      const { blob, filename } = await fetchPhotoBlob(photo, blobCacheRef.current);
       const savedPath = await saveBlobFile(blob, filename);
       onNotify?.(`Saved ${savedPath}`, 'success');
     } catch (err) {
@@ -217,7 +286,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
 
   const handleCopyPhoto = async (photo: AlbumPhotoItem) => {
     try {
-      const { blob, filename } = await fetchPhotoBlob(photo);
+      const { blob, filename } = await fetchPhotoBlob(photo, blobCacheRef.current);
       await copyImageBlobToClipboard(blob, filename);
       setCopiedId(photo.id);
       window.setTimeout(() => setCopiedId(null), 2200);
@@ -232,7 +301,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
 
   const handleSharePhoto = async (photo: AlbumPhotoItem) => {
     try {
-      const { blob, filename } = await fetchPhotoBlob(photo);
+      const { blob, filename } = await fetchPhotoBlob(photo, blobCacheRef.current);
       await shareImageBlob(blob, filename, photo.title || 'Cabinet Photo');
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
@@ -259,7 +328,7 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
       for (let i = 0; i < targets.length; i++) {
         const photo = targets[i];
         try {
-          const { blob, filename } = await fetchPhotoBlob(photo);
+          const { blob, filename } = await fetchPhotoBlob(photo, blobCacheRef.current);
           const bytes = new Uint8Array(await blob.arrayBuffer());
           entries.push({ filename, data: bytes });
         } catch {
@@ -465,11 +534,9 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                       justifyContent: 'center',
                     }}
                   >
-                    <Box
-                      component="img"
+                    <ResilientImage
                       src={photo.imageUrl}
                       alt={`${photo.title} (${photo.playedAt})`}
-                      loading="lazy"
                       sx={{
                         width: '100%',
                         height: '100%',
@@ -728,10 +795,10 @@ export function AlbumPage({ album, onNotify }: AlbumPageProps) {
                   </IconButton>
                 )}
 
-                <Box
-                  component="img"
+                <ResilientImage
                   src={activeLightboxPhoto.imageUrl}
                   alt={activeLightboxPhoto.title}
+                  loading="eager"
                   sx={{
                     maxWidth: '100%',
                     maxHeight: '64vh',

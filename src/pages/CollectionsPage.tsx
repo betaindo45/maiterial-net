@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Avatar,
   Box,
   Button,
   Card,
@@ -32,6 +31,9 @@ import type {
 } from '../types/maimai';
 import { getTitleRarityColors } from '../utils/rating';
 import { getUpstreamUrl } from '../router/maimaiRoutes';
+import { ResilientAvatar, ResilientImage } from '../components/ResilientImage';
+
+const PAGE_BATCH_SIZE = 48;
 
 interface CollectionsPageProps {
   collections: CollectionItem[];
@@ -71,6 +73,8 @@ export function CollectionsPage({
   const [query, setQuery] = useState('');
   const [selectedPresetNum, setSelectedPresetNum] = useState<number>(1);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_BATCH_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const countByCategory = useMemo(() => {
     const map: Record<CollectionItem['category'], number> = {
@@ -122,6 +126,32 @@ export function CollectionsPage({
       return true;
     });
   }, [collections, category, titleRarity, tourAreaFilter, query]);
+
+  const displayed = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleCount < filtered.length;
+
+  useEffect(() => {
+    setVisibleCount(PAGE_BATCH_SIZE);
+  }, [category, titleRarity, tourAreaFilter, query]);
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(filtered.length, prev + PAGE_BATCH_SIZE));
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, filtered.length, displayed.length]);
 
   const handleEquip = async (item: CollectionItem) => {
     setBusyId(item.id);
@@ -346,9 +376,10 @@ export function CollectionsPage({
                         />
                         {member ? (
                           <>
-                            <Avatar
+                            <ResilientAvatar
                               src={member.imageUrl}
                               alt={member.name}
+                              fallbackText={member.name.slice(0, 2)}
                               sx={{
                                 width: 64,
                                 height: 64,
@@ -357,9 +388,7 @@ export function CollectionsPage({
                                 color: theme.m3.onSecondaryContainer,
                                 fontWeight: 800,
                               }}
-                            >
-                              {member.name.slice(0, 2)}
-                            </Avatar>
+                            />
                             <Typography variant="caption" fontWeight={800} noWrap sx={{ width: '100%' }}>
                               {member.name}
                             </Typography>
@@ -506,13 +535,20 @@ export function CollectionsPage({
                             minWidth: 140,
                           }}
                         >
-                          <Avatar
+                          <ResilientAvatar
                             src={m.imageUrl}
                             alt={m.name}
-                            sx={{ width: 34, height: 34, borderRadius: 2, fontSize: '0.78rem', fontWeight: 800 }}
-                          >
-                            {m.name.slice(0, 2)}
-                          </Avatar>
+                            fallbackText={m.name.slice(0, 2)}
+                            sx={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 2,
+                              bgcolor: theme.m3.secondaryContainer,
+                              color: theme.m3.onSecondaryContainer,
+                              fontSize: '0.78rem',
+                              fontWeight: 800,
+                            }}
+                          />
                           <Box sx={{ minWidth: 0 }}>
                             <Typography variant="caption" fontWeight={800} display="block" noWrap sx={{ maxWidth: 120 }}>
                               {m.name}
@@ -572,7 +608,7 @@ export function CollectionsPage({
               </Alert>
             ) : (
               <Grid container spacing={2}>
-                {filtered.map((item) => {
+                {displayed.map((item) => {
                   const rarityStyle = getTitleRarityColors(item.rarity);
                   return (
                     <Grid key={item.id} size={{ xs: 12, sm: 6, lg: 4 }}>
@@ -588,9 +624,10 @@ export function CollectionsPage({
                       >
                         <CardContent sx={{ p: 2.2, flex: 1, display: 'flex', flexDirection: 'column' }}>
                           <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.4 }}>
-                            <Avatar
+                            <ResilientAvatar
                               src={item.imageUrl}
                               alt={item.name}
+                              fallbackText={item.name.slice(0, 2)}
                               sx={{
                                 width: 58,
                                 height: 58,
@@ -598,11 +635,8 @@ export function CollectionsPage({
                                 bgcolor: theme.m3.secondaryContainer,
                                 color: theme.m3.onSecondaryContainer,
                                 fontWeight: 800,
-                                flexShrink: 0,
                               }}
-                            >
-                              {item.name.slice(0, 2)}
-                            </Avatar>
+                            />
                             <Box sx={{ flex: 1, minWidth: 0 }}>
                               <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap>
                                 {item.equipped && (
@@ -667,6 +701,19 @@ export function CollectionsPage({
                 })}
               </Grid>
             )}
+            {hasMore && (
+              <Box ref={loadMoreRef} sx={{ display: 'flex', justifyContent: 'center', pt: 2.5 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() =>
+                    setVisibleCount((prev) => Math.min(filtered.length, prev + PAGE_BATCH_SIZE))
+                  }
+                >
+                  Load more ({filtered.length - displayed.length} remaining)
+                </Button>
+              </Box>
+            )}
           </Box>
         </Stack>
       ) : filtered.length === 0 ? (
@@ -674,8 +721,9 @@ export function CollectionsPage({
           No {category.toLowerCase()} items match your current filter.
         </Alert>
       ) : (
-        <Grid container spacing={2}>
-          {filtered.map((item) => {
+        <>
+          <Grid container spacing={2}>
+            {displayed.map((item) => {
             const rarityStyle = getTitleRarityColors(item.rarity);
             return (
               <Grid key={item.id} size={{ xs: 12, sm: 6, lg: 4 }}>
@@ -730,11 +778,9 @@ export function CollectionsPage({
                           overflow: 'hidden',
                         }}
                       >
-                        <Box
-                          component="img"
+                        <ResilientImage
                           src={item.imageUrl}
                           alt={item.name}
-                          loading="lazy"
                           sx={{
                             width: item.category === 'Frame' || item.category === 'Nameplate' ? '100%' : 'auto',
                             maxWidth: '100%',
@@ -744,6 +790,11 @@ export function CollectionsPage({
                             borderRadius: 1.5,
                             display: 'block',
                           }}
+                          fallback={
+                            <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                              {item.name.slice(0, 2)}
+                            </Typography>
+                          }
                         />
                       </Box>
                     )}
@@ -778,6 +829,20 @@ export function CollectionsPage({
             );
           })}
         </Grid>
+        {hasMore && (
+          <Box ref={loadMoreRef} sx={{ display: 'flex', justifyContent: 'center', pt: 1 }}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() =>
+                setVisibleCount((prev) => Math.min(filtered.length, prev + PAGE_BATCH_SIZE))
+              }
+            >
+              Load more ({filtered.length - displayed.length} remaining)
+            </Button>
+          </Box>
+        )}
+        </>
       )}
 
       {/* Official NET Portal Direct Links */}

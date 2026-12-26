@@ -64,12 +64,38 @@ const MAX_COOKIE_DOMAINS = 12;
 const MAX_COOKIES_PER_DOMAIN = 60;
 const MAX_RAW_COOKIE_STRING_LEN = 16 * 1024;
 const MAX_CONCURRENT_ASSETS = 16;
+const MAX_QUEUED_ASSETS = 256;
+const ASSET_QUEUE_WAIT_MS = 15_000;
 const FETCH_TIMEOUT_MS = 15_000;
 const ASSET_TIMEOUT_MS = 10_000;
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_ASSET_BYTES = 8 * 1024 * 1024;
+const PUBLIC_ASSET_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const PUBLIC_ASSET_CACHE_MAX_ENTRIES = 500;
+const PUBLIC_ASSET_CACHE_MAX_BYTES = 30 * 1024 * 1024; // 30 MB
+const PUBLIC_ASSET_MAX_ENTRY_BYTES = 2 * 1024 * 1024; // 2 MB
 
 let activeAssetFetches = 0;
+const assetWaitQueue: Array<() => void> = [];
+
+interface PublicAssetCacheEntry {
+  buffer: Buffer;
+  contentType: string;
+  expiresAt: number;
+}
+
+const PUBLIC_CACHEABLE_ASSET_HOSTS = new Set([
+  'maimaidx-eng.com',
+  'maimaidx.jp',
+  'dp4p6x0xfi5o9.cloudfront.net',
+]);
+
+const publicAssetCache = new Map<string, PublicAssetCacheEntry>();
+let publicAssetCacheBytes = 0;
+const inflightPublicAssets = new Map<
+  string,
+  Promise<{ buffer: Buffer; contentType: string; usedCookies: boolean }>
+>();
 
 const ALLOWED_IMAGE_MIME = new Set([
   'image/png',
@@ -1302,117 +1328,316 @@ function detectRasterImageMagic(buf: Buffer): string | null {
   return null;
 }
 
-export async function fetchAllowedAsset(
-  session: SessionState,
+export function isPrivatePhotoAssetUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const p = parsed.pathname.toLowerCase();
+    return (
+      p.startsWith('/maimai-mobile/playerdata/photo/') ||
+      p.startsWith('/maimai-mobile/record/photo/') ||
+      p.includes('/photo/')
+    );
+  } catch {
+    return true;
+  }
+}
+
+function normalizeCacheablePublicAssetUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port !== '' && parsed.port !== '443') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!PUBLIC_CACHEABLE_ASSET_HOSTS.has(host)) return null;
+    if (isPrivatePhotoAssetUrl(parsed.toString())) return null;
+    if (host !== 'dp4p6x0xfi5o9.cloudfront.net') {
+      const okPath = SAFE_ASSET_MEDIA_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
+      if (!okPath) return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function getCachedPublicAsset(
   rawUrl: string
-): Promise<{ buffer: Buffer; contentType: string; usedCookies: boolean }> {
-  if (activeAssetFetches >= MAX_CONCURRENT_ASSETS) {
+): { buffer: Buffer; contentType: string } | null {
+  const key = normalizeCacheablePublicAssetUrl(rawUrl);
+  if (!key) return null;
+  const entry = publicAssetCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    publicAssetCache.delete(key);
+    publicAssetCacheBytes = Math.max(0, publicAssetCacheBytes - entry.buffer.length);
+    return null;
+  }
+  // Refresh LRU order
+  publicAssetCache.delete(key);
+  publicAssetCache.set(key, entry);
+  return { buffer: entry.buffer, contentType: entry.contentType };
+}
+
+function setCachedPublicAsset(key: string, buffer: Buffer, contentType: string): void {
+  if (buffer.length > PUBLIC_ASSET_MAX_ENTRY_BYTES) return;
+  const existing = publicAssetCache.get(key);
+  if (existing) {
+    publicAssetCache.delete(key);
+    publicAssetCacheBytes = Math.max(0, publicAssetCacheBytes - existing.buffer.length);
+  }
+  const now = Date.now();
+  while (
+    publicAssetCache.size > 0 &&
+    (publicAssetCache.size >= PUBLIC_ASSET_CACHE_MAX_ENTRIES ||
+      publicAssetCacheBytes + buffer.length > PUBLIC_ASSET_CACHE_MAX_BYTES)
+  ) {
+    const oldestKey = publicAssetCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = publicAssetCache.get(oldestKey);
+    publicAssetCache.delete(oldestKey);
+    if (oldest) {
+      publicAssetCacheBytes = Math.max(0, publicAssetCacheBytes - oldest.buffer.length);
+    }
+  }
+  publicAssetCache.set(key, {
+    buffer,
+    contentType,
+    expiresAt: now + PUBLIC_ASSET_CACHE_TTL_MS,
+  });
+  publicAssetCacheBytes += buffer.length;
+}
+
+async function acquireAssetSlot(signal?: AbortSignal): Promise<() => void> {
+  const makeRelease = (): (() => void) => {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = assetWaitQueue.shift();
+      if (next) {
+        // Hand the occupied slot directly to the next waiter to prevent concurrency races
+        next();
+      } else {
+        activeAssetFetches = Math.max(0, activeAssetFetches - 1);
+      }
+    };
+  };
+
+  if (activeAssetFetches < MAX_CONCURRENT_ASSETS) {
+    activeAssetFetches += 1;
+    return makeRelease();
+  }
+  if (assetWaitQueue.length >= MAX_QUEUED_ASSETS) {
     throw new Error('ASSET_CONCURRENCY_LIMIT');
   }
-  activeAssetFetches += 1;
-  try {
-    const startEpoch = session.authEpoch;
-    const allowedHosts = new Set([
-      'maimaidx-eng.com',
-      'maimaidx.jp',
-      'dp4p6x0xfi5o9.cloudfront.net',
-    ]);
-    if (session.serverId === 'custom' && session.customOrigin) {
-      try {
-        allowedHosts.add(new URL(session.customOrigin).hostname.toLowerCase());
-      } catch {
-        // ignore
-      }
-    }
 
-    const validateAssetUrl = (candidateUrl: string): URL => {
-      const parsed = new URL(candidateUrl);
-      if (parsed.protocol !== 'https:') throw new Error('FORBIDDEN_ASSET_PROTOCOL');
-      if (parsed.username || parsed.password) throw new Error('FORBIDDEN_ASSET_CREDENTIALS');
-      if (parsed.port !== '' && parsed.port !== '443') {
-        throw new Error('FORBIDDEN_ASSET_PORT');
-      }
-      const host = parsed.hostname.toLowerCase();
-      if (!allowedHosts.has(host)) {
-        throw new Error('FORBIDDEN_ASSET_HOST');
-      }
-      // On SEGA/custom portal hosts, restrict asset proxy strictly to known media/photo paths
-      // (blocks authenticated GET CSRF against state-changing portal endpoints like /aimeList/submit/)
-      if (host !== 'dp4p6x0xfi5o9.cloudfront.net') {
-        const okPath = SAFE_ASSET_MEDIA_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
-        if (!okPath) {
-          throw new Error('FORBIDDEN_ASSET_PATH');
-        }
-      }
-      return parsed;
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('ASSET_ABORTED'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      const idx = assetWaitQueue.indexOf(wake);
+      if (idx >= 0) assetWaitQueue.splice(idx, 1);
+      signal?.removeEventListener('abort', onAbort);
+      reject(new Error('ASSET_CONCURRENCY_LIMIT'));
+    }, ASSET_QUEUE_WAIT_MS);
+    const wake = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
     };
+    const onAbort = () => {
+      clearTimeout(timer);
+      const idx = assetWaitQueue.indexOf(wake);
+      if (idx >= 0) assetWaitQueue.splice(idx, 1);
+      reject(new Error('ASSET_ABORTED'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    assetWaitQueue.push(wake);
+  });
 
-    let currentUrl = rawUrl;
-    let usedCookies = false;
-    const def = getActiveServerDef(session);
-    const referer =
-      def.id !== 'demo' ? `${def.origin}/maimai-mobile/home/` : 'https://maimaidx-eng.com/maimai-mobile/home/';
+  return makeRelease();
+}
 
-    for (let hop = 0; hop <= 4; hop++) {
-      if (session.authEpoch !== startEpoch) throw new Error('SESSION_REVOKED');
-      const parsed = validateAssetUrl(currentUrl);
-      const isCdn = parsed.hostname.toLowerCase() === 'dp4p6x0xfi5o9.cloudfront.net';
-      const isActivePortalOrigin = def.id !== 'demo' && parsed.origin === def.origin;
-      const cookieHeader =
-        !isCdn && isActivePortalOrigin && session.authenticated && session.mode === 'live'
-          ? getCookieHeader(session, currentUrl)
-          : '';
-      if (cookieHeader) usedCookies = true;
-
-      const signal = session.ephemeralDemo
-        ? AbortSignal.timeout(ASSET_TIMEOUT_MS)
-        : AbortSignal.any([session.abortController.signal, AbortSignal.timeout(ASSET_TIMEOUT_MS)]);
-
-      const res = await safeFetch(currentUrl, {
-        method: 'GET',
-        signal,
-        headers: {
-          'User-Agent': USER_AGENT,
-          ...(isCdn ? {} : { Referer: referer }),
-          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-        },
-      });
-
-      const loc = res.headers.get('location');
-      if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
-        await res.body?.cancel().catch(() => {});
-        currentUrl = new URL(loc, currentUrl).toString();
-        continue;
-      }
-
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error(`ASSET_HTTP_${res.status}`);
-      }
-
-      const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!ALLOWED_IMAGE_MIME.has(rawMime)) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error('FORBIDDEN_ASSET_MIME');
-      }
-
-      const buffer = await readResponseBufferWithLimit(res, MAX_ASSET_BYTES);
-      if (session.authEpoch !== startEpoch) throw new Error('SESSION_REVOKED');
-
-      const magicMime = detectRasterImageMagic(buffer);
-      if (!magicMime) {
-        throw new Error('FORBIDDEN_ASSET_MAGIC');
-      }
-
-      return {
-        buffer,
-        contentType: magicMime,
-        usedCookies,
-      };
+export async function fetchAllowedAsset(
+  session: SessionState,
+  rawUrl: string,
+  reqSignal?: AbortSignal
+): Promise<{ buffer: Buffer; contentType: string; usedCookies: boolean }> {
+  const startEpoch = session.authEpoch;
+  const allowedHosts = new Set([
+    'maimaidx-eng.com',
+    'maimaidx.jp',
+    'dp4p6x0xfi5o9.cloudfront.net',
+  ]);
+  if (session.serverId === 'custom' && session.customOrigin) {
+    try {
+      allowedHosts.add(new URL(session.customOrigin).hostname.toLowerCase());
+    } catch {
+      // ignore
     }
-
-    throw new Error('TOO_MANY_ASSET_REDIRECTS');
-  } finally {
-    activeAssetFetches = Math.max(0, activeAssetFetches - 1);
   }
+
+  const validateAssetUrl = (candidateUrl: string): URL => {
+    const parsed = new URL(candidateUrl);
+    if (parsed.protocol !== 'https:') throw new Error('FORBIDDEN_ASSET_PROTOCOL');
+    if (parsed.username || parsed.password) throw new Error('FORBIDDEN_ASSET_CREDENTIALS');
+    if (parsed.port !== '' && parsed.port !== '443') {
+      throw new Error('FORBIDDEN_ASSET_PORT');
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!allowedHosts.has(host)) {
+      throw new Error('FORBIDDEN_ASSET_HOST');
+    }
+    // On SEGA/custom portal hosts, restrict asset proxy strictly to known media/photo paths
+    // (blocks authenticated GET CSRF against state-changing portal endpoints like /aimeList/submit/)
+    if (host !== 'dp4p6x0xfi5o9.cloudfront.net') {
+      const okPath = SAFE_ASSET_MEDIA_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix));
+      if (!okPath) {
+        throw new Error('FORBIDDEN_ASSET_PATH');
+      }
+    }
+    return parsed;
+  };
+
+  const initialParsed = validateAssetUrl(rawUrl);
+  const normalizedUrl = initialParsed.toString();
+  const isPrivatePhoto = isPrivatePhotoAssetUrl(normalizedUrl);
+  const publicCacheKey = normalizeCacheablePublicAssetUrl(normalizedUrl);
+
+  if (publicCacheKey) {
+    const cached = getCachedPublicAsset(publicCacheKey);
+    if (cached) {
+      return { buffer: cached.buffer, contentType: cached.contentType, usedCookies: false };
+    }
+    const inflight = inflightPublicAssets.get(publicCacheKey);
+    if (inflight) {
+      return inflight;
+    }
+  }
+
+  const def = getActiveServerDef(session);
+  const referer =
+    def.id !== 'demo' ? `${def.origin}/maimai-mobile/home/` : 'https://maimaidx-eng.com/maimai-mobile/home/';
+
+  const runFetchAttempt = async (
+    allowCookies: boolean,
+    callerSignal?: AbortSignal
+  ): Promise<{ buffer: Buffer; contentType: string; usedCookies: boolean }> => {
+    const release = await acquireAssetSlot(callerSignal);
+    try {
+      let currentUrl = normalizedUrl;
+      let usedCookies = false;
+
+      for (let hop = 0; hop <= 4; hop++) {
+        if (allowCookies && session.authEpoch !== startEpoch) throw new Error('SESSION_REVOKED');
+        const parsed = validateAssetUrl(currentUrl);
+        const isCdn = parsed.hostname.toLowerCase() === 'dp4p6x0xfi5o9.cloudfront.net';
+        const isActivePortalOrigin = def.id !== 'demo' && parsed.origin === def.origin;
+        const cookieHeader =
+          allowCookies && !isCdn && isActivePortalOrigin && session.authenticated && session.mode === 'live'
+            ? getCookieHeader(session, currentUrl)
+            : '';
+        if (cookieHeader) usedCookies = true;
+
+        const signals: AbortSignal[] = [AbortSignal.timeout(ASSET_TIMEOUT_MS)];
+        if (allowCookies && !session.ephemeralDemo) {
+          signals.push(session.abortController.signal);
+        }
+        if (callerSignal) {
+          signals.push(callerSignal);
+        }
+        const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+
+        const res = await safeFetch(currentUrl, {
+          method: 'GET',
+          signal,
+          headers: {
+            'User-Agent': USER_AGENT,
+            ...(isCdn ? {} : { Referer: referer }),
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          },
+        });
+
+        const loc = res.headers.get('location');
+        if (loc && [301, 302, 303, 307, 308].includes(res.status)) {
+          await res.body?.cancel().catch(() => {});
+          currentUrl = new URL(loc, currentUrl).toString();
+          continue;
+        }
+
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error(`ASSET_HTTP_${res.status}`);
+        }
+
+        const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!ALLOWED_IMAGE_MIME.has(rawMime)) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error('FORBIDDEN_ASSET_MIME');
+        }
+
+        const buffer = await readResponseBufferWithLimit(res, MAX_ASSET_BYTES);
+        if (allowCookies && session.authEpoch !== startEpoch) throw new Error('SESSION_REVOKED');
+
+        const magicMime = detectRasterImageMagic(buffer);
+        if (!magicMime) {
+          throw new Error('FORBIDDEN_ASSET_MAGIC');
+        }
+
+        return {
+          buffer,
+          contentType: magicMime,
+          usedCookies,
+        };
+      }
+
+      throw new Error('TOO_MANY_ASSET_REDIRECTS');
+    } finally {
+      release();
+    }
+  };
+
+  // Private cabinet photos always fetch with session cookies and never enter the shared public LRU cache
+  if (isPrivatePhoto) {
+    return runFetchAttempt(true, reqSignal);
+  }
+
+  // Public static artwork: fetch cookieless first (shared & deduplicated), falling back to session cookies only if upstream requires auth
+  const executePublicFetch = async (): Promise<{
+    buffer: Buffer;
+    contentType: string;
+    usedCookies: boolean;
+  }> => {
+    try {
+      const result = await runFetchAttempt(false);
+      if (publicCacheKey && !result.usedCookies) {
+        setCachedPublicAsset(publicCacheKey, result.buffer, result.contentType);
+      }
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const maybeAuthRequired =
+        msg === 'ASSET_HTTP_401' ||
+        msg === 'ASSET_HTTP_403' ||
+        msg === 'FORBIDDEN_ASSET_MIME' ||
+        msg === 'FORBIDDEN_ASSET_HOST';
+      if (maybeAuthRequired && session.authenticated && session.mode === 'live') {
+        return runFetchAttempt(true, reqSignal);
+      }
+      throw err;
+    }
+  };
+
+  if (!publicCacheKey) {
+    return executePublicFetch();
+  }
+
+  const sharedPromise = executePublicFetch().finally(() => {
+    inflightPublicAssets.delete(publicCacheKey);
+  });
+  inflightPublicAssets.set(publicCacheKey, sharedPromise);
+  return sharedPromise;
 }
