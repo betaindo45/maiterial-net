@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   AppBar,
   Badge,
@@ -48,6 +48,7 @@ import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import type { NavSection } from '../router/maimaiRoutes';
 import type { ServerId } from '../types/maimai';
 import { useBackHandler } from '../native/backNavigation';
+import { getBrandIconUrl, subscribeBrandIcon } from '../native/appUpdater';
 
 export type { NavSection };
 
@@ -117,6 +118,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const theme = useTheme();
+  const brandIconUrl = useSyncExternalStore(subscribeBrandIcon, getBrandIconUrl);
   const isDesktop = useMediaQuery(theme.breakpoints.up('lg'));
   const isTabletUp = useMediaQuery(theme.breakpoints.up('md'));
   const isSmallPhone = useMediaQuery(theme.breakpoints.down('sm'));
@@ -285,7 +287,7 @@ export function AppShell({
           >
             <Box
               component="img"
-              src="/app-icon.png"
+              src={brandIconUrl}
               alt="Derakkuma Maiterial Net logo"
               sx={{
                 width: 42,
@@ -403,7 +405,7 @@ export function AppShell({
           <Stack direction="row" spacing={1.2} alignItems="center">
             <Box
               component="img"
-              src="/app-icon.png"
+              src={brandIconUrl}
               alt="Derakkuma Maiterial Net logo"
               sx={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'contain' }}
             />
@@ -613,7 +615,7 @@ export function AppShell({
                 </IconButton>
                 <Box
                   component="img"
-                  src="/app-icon.png"
+                  src={brandIconUrl}
                   alt="Maiterial Net"
                   onClick={() => onChangeSection('overview')}
                   sx={{

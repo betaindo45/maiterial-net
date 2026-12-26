@@ -79,21 +79,44 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+let cachedAllowSelfUpdate: boolean | null = null;
+const brandIconListeners = new Set<() => void>();
+
+export function getBrandIconUrl(): string {
+  if (!isCapacitorNative()) return '/derakuma.png';
+  return cachedAllowSelfUpdate === false ? '/app-icon.png' : '/derakuma.png';
+}
+
+export function subscribeBrandIcon(listener: () => void): () => void {
+  brandIconListeners.add(listener);
+  return () => {
+    brandIconListeners.delete(listener);
+  };
+}
+
 export async function getInstalledAppVersion(): Promise<AppVersionInfo> {
   const webVersion =
     typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim()
       ? __APP_VERSION__.trim()
       : '1.0.0';
   if (!isCapacitorNative()) {
+    cachedAllowSelfUpdate = true;
     return { versionName: webVersion, versionCode: 1, allowSelfUpdate: true };
   }
   try {
     const info = await AppUpdater.getAppVersion();
+    const allow = info.allowSelfUpdate !== false;
+    if (cachedAllowSelfUpdate !== allow) {
+      cachedAllowSelfUpdate = allow;
+      brandIconListeners.forEach((fn) => fn());
+    }
     return {
       ...info,
-      allowSelfUpdate: info.allowSelfUpdate !== false,
+      allowSelfUpdate: allow,
     };
   } catch {
+    cachedAllowSelfUpdate = false;
+    brandIconListeners.forEach((fn) => fn());
     return { versionName: webVersion, versionCode: 1, allowSelfUpdate: false };
   }
 }

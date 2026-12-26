@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import {
   Box,
   Button,
@@ -10,6 +11,7 @@ import {
   useTheme,
 } from '@mui/material';
 import type { AuthProgressPhase, AuthProgressState } from '../services/authProgress';
+import { getBrandIconUrl, subscribeBrandIcon } from '../native/appUpdater';
 
 const AUTH_STEPS: Array<{ id: AuthProgressPhase; label: string }> = [
   { id: 'checking', label: 'Checking Session' },
@@ -29,6 +31,7 @@ export function NetAuthStatusDialog({
   onCancelToDemo,
 }: NetAuthStatusDialogProps) {
   const theme = useTheme();
+  const brandIconUrl = useSyncExternalStore(subscribeBrandIcon, getBrandIconUrl);
   if (!progress) return null;
 
   const activeIdx = AUTH_STEPS.findIndex((s) => s.id === progress.phase);
@@ -68,7 +71,7 @@ export function NetAuthStatusDialog({
             />
             <Box
               component="img"
-              src="/app-icon.png"
+              src={brandIconUrl}
               alt="Maiterial Net"
               sx={{ width: 44, height: 44, objectFit: 'contain', borderRadius: '50%' }}
             />
