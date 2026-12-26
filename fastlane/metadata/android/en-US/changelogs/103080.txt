@@ -1,5 +1,5 @@
-- Added F-Droid store build flavor without self-updater or proprietary Google Services plugin
-- Replaced mascot icon with an original MIT-licensed Material You rhythm-ring icon
-- Self-hosted Plus Jakarta Sans and JetBrains Mono fonts for full offline support
-- Added horizontal marquee scrolling for overflowing song titles and artists
-- Added region-aware maintenance windows and in-sheet difficulty switching
+- Added F-Droid store flavor with Material You icon and reworked startup animation
+- Self-hosted Outfit, Plus Jakarta Sans, JetBrains Mono, and M PLUS Rounded 1c fonts for UI and B50 cards
+- Reworked Note Tolerance Calculator to DX 101% Break tiers + DX Stars and added quick-rank simulator
+- Decluttered UI across Overview, B50, Songs, Recent, Events, Collections, Options, and Score Detail
+- Fixed Collection image drops and Album 429 download errors
