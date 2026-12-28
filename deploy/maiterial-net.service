@@ -1,0 +1,22 @@
+[Unit]
+Description=Maiterial Net Web Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=maiterial
+Group=maiterial
+WorkingDirectory=/home/maiterial/app
+EnvironmentFile=/etc/maiterial-net.env
+ExecStart=/home/maiterial/app/node_modules/.bin/tsx server/index.ts
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/maiterial/app
+
+[Install]
+WantedBy=multi-user.target
