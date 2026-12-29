@@ -72,7 +72,12 @@ import {
   type DxStarTarget,
 } from '../utils/chartMath';
 import { useChartNotes } from '../utils/chartNotes';
-import { savePlayTiming } from '../utils/sessionTimingCache';
+import {
+  computeFastLateStats,
+  getAllPlayTimings,
+  resolveRecordTiming,
+  savePlayTiming,
+} from '../utils/sessionTimingCache';
 import { saveSongPlayCount, useSongPlayCountCache } from '../utils/songPlayCountCache';
 
 const TOLERANCE_TARGETS = [
@@ -324,9 +329,14 @@ export function ScoreDetailSheet({
     simulatedRating - Math.max(isUnplayed ? 0 : data.rating, b50Floor)
   );
 
-  const fast = record?.fastCount ?? 0;
-  const late = record?.lateCount ?? 0;
-  const fastRatio = fast + late > 0 ? (fast / (fast + late)) * 100 : 50;
+  const resolvedRecordTiming = record ? resolveRecordTiming(record, getAllPlayTimings()) : null;
+  const hasFastLate =
+    record?.fastCount !== undefined ||
+    record?.lateCount !== undefined ||
+    resolvedRecordTiming !== null;
+  const fast = record?.fastCount ?? resolvedRecordTiming?.fastCount ?? 0;
+  const late = record?.lateCount ?? resolvedRecordTiming?.lateCount ?? 0;
+  const fastLateStats = computeFastLateStats(fast, late);
 
   const designer = data.noteDesigner || record?.notesDesigner;
   const noteCounts = data.noteCounts;
@@ -1038,17 +1048,19 @@ export function ScoreDetailSheet({
             )}
 
             {/* Fast / Late Balance */}
-            {(record.fastCount !== undefined || record.lateCount !== undefined) && (
+            {hasFastLate && (
               <Box sx={{ mt: 2 }}>
-                <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                  <Typography variant="caption" fontWeight={700} sx={{ color: '#0ea5e9' }}>
-                    FAST {fast}
+                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#0ea5e9' }}>
+                    FAST {fastLateStats.fast}
+                    {fastLateStats.total > 0 ? ` (${Math.round(fastLateStats.fastPct)}%)` : ''}
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Timing Balance
+                  <Typography variant="caption" color="text.secondary" fontWeight={700} className="mono-num">
+                    {fastLateStats.summaryLabel}
                   </Typography>
-                  <Typography variant="caption" fontWeight={700} sx={{ color: '#f43f5e' }}>
-                    LATE {late}
+                  <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#f43f5e' }}>
+                    LATE {fastLateStats.late}
+                    {fastLateStats.total > 0 ? ` (${Math.round(fastLateStats.latePct)}%)` : ''}
                   </Typography>
                 </Stack>
                 <Box
@@ -1060,8 +1072,8 @@ export function ScoreDetailSheet({
                     bgcolor: theme.m3.surfaceContainer,
                   }}
                 >
-                  <Box sx={{ width: `${fastRatio}%`, bgcolor: '#0ea5e9' }} />
-                  <Box sx={{ width: `${100 - fastRatio}%`, bgcolor: '#f43f5e' }} />
+                  <Box sx={{ width: `${fastLateStats.fastPct}%`, bgcolor: '#0ea5e9' }} />
+                  <Box sx={{ width: `${fastLateStats.latePct}%`, bgcolor: '#f43f5e' }} />
                 </Box>
               </Box>
             )}

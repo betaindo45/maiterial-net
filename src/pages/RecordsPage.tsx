@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Box,
   Button,
   Card,
@@ -18,6 +19,7 @@ import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ViewAgendaRoundedIcon from '@mui/icons-material/ViewAgendaRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import type { PlayerProfile, PlayRecord } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -30,6 +32,8 @@ import { MarqueeText } from '../components/MarqueeText';
 import { SessionRecapDialog } from '../components/SessionRecapDialog';
 import { groupRecordsBySession, type ArcadeSessionGroup } from '../utils/levelFilter';
 import {
+  analyzeTimingOffset,
+  computeFastLateStats,
   resolveRecordTiming,
   summarizeSessionTiming,
   useSessionTimingCache,
@@ -49,6 +53,9 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
   const [recapSession, setRecapSession] = useState<ArcadeSessionGroup | null>(null);
   const [loadingTimingKey, setLoadingTimingKey] = useState<string | null>(null);
   const [timingProgress, setTimingProgress] = useState<{ done: number; total: number } | null>(null);
+  const [timingNotice, setTimingNotice] = useState<string | null>(null);
+  const [analyzerScope, setAnalyzerScope] = useState<'latest' | 'all'>('latest');
+  const [excludeLowAcc, setExcludeLowAcc] = useState<boolean>(true);
   const cancelTimingRef = useRef(false);
   const { timings, save: saveTiming } = useSessionTimingCache();
 
@@ -63,16 +70,21 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
     if (missing.length === 0) return;
 
     cancelTimingRef.current = false;
+    setTimingNotice(null);
     setLoadingTimingKey(session.dateKey);
     setTimingProgress({ done: 0, total: missing.length });
 
+    let savedCount = 0;
     try {
       for (let i = 0; i < missing.length; i++) {
         if (cancelTimingRef.current) break;
         const rec = missing[i];
         try {
           const detail = await maimaiApi.getRecordDetail(rec.idx!);
-          saveTiming(rec, detail);
+          if (typeof detail.fastCount === 'number' && typeof detail.lateCount === 'number') {
+            saveTiming(rec, detail);
+            savedCount += 1;
+          }
         } catch {
           // continue remaining tracks on individual detail failure
         }
@@ -81,11 +93,35 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
           await new Promise((res) => window.setTimeout(res, 350));
         }
       }
+      if (!cancelTimingRef.current && savedCount === 0) {
+        setTimingNotice(
+          'No FAST/LATE counts were returned by SEGA NET for this session. Make sure FAST/LATE display is enabled on your cabinet options.'
+        );
+      }
     } finally {
       setLoadingTimingKey(null);
       setTimingProgress(null);
     }
   };
+
+  const allSessions = useMemo(() => groupRecordsBySession(records), [records]);
+  const latestSession = allSessions[0] || null;
+  const analyzerRecords = useMemo(
+    () => (analyzerScope === 'latest' && latestSession ? latestSession.records : records),
+    [analyzerScope, latestSession, records]
+  );
+  const offsetAnalysis = useMemo(
+    () => analyzeTimingOffset(analyzerRecords, timings, { excludeLowAccuracy: excludeLowAcc }),
+    [analyzerRecords, timings, excludeLowAcc]
+  );
+  const latestMissingCount = useMemo(
+    () =>
+      latestSession
+        ? latestSession.records.filter((r) => Boolean(r.idx) && !resolveRecordTiming(r, timings))
+            .length
+        : 0,
+    [latestSession, timings]
+  );
 
   const filtered = useMemo(() => {
     return records.filter((r) => {
@@ -98,7 +134,13 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
 
   const sessions = useMemo(() => groupRecordsBySession(filtered), [filtered]);
 
-  const renderRecordCard = (rec: PlayRecord) => (
+  const renderRecordCard = (rec: PlayRecord) => {
+    const recTiming = resolveRecordTiming(rec, timings);
+    const recFlStats = recTiming
+      ? computeFastLateStats(recTiming.fastCount, recTiming.lateCount)
+      : null;
+
+    return (
     <Grid key={rec.id} size={{ xs: 12, md: 6 }}>
       <Card
         role="button"
@@ -188,9 +230,9 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
                     CC {rec.levelValue.toFixed(1)}
                   </Typography>
                 )}
-                {rec.fastCount !== undefined && rec.lateCount !== undefined && (
+                {recFlStats && (
                   <Typography variant="caption" color="text.secondary" className="mono-num">
-                    • F:{rec.fastCount} / L:{rec.lateCount}
+                    {recFlStats.compactCardLabel}
                   </Typography>
                 )}
               </Stack>
@@ -219,7 +261,8 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
         </CardContent>
       </Card>
     </Grid>
-  );
+    );
+  };
 
   return (
     <Stack spacing={2}>
@@ -290,6 +333,205 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
         </CardContent>
       </Card>
 
+      {timingNotice && (
+        <Alert severity="info" onClose={() => setTimingNotice(null)} sx={{ borderRadius: 4 }}>
+          {timingNotice}
+        </Alert>
+      )}
+
+      {/* Compact Offset Analyzer Card */}
+      {records.length > 0 && (
+        <Card sx={{ bgcolor: theme.m3.surfaceContainerLow }}>
+          <CardContent sx={{ py: 1.6, px: { xs: 1.75, sm: 2.2 }, '&:last-child': { pb: 1.6 } }}>
+            <Stack spacing={1.2}>
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                spacing={1}
+                flexWrap="wrap"
+                useFlexGap
+              >
+                <Stack direction="row" spacing={0.8} alignItems="center">
+                  <TuneRoundedIcon fontSize="small" color="primary" />
+                  <Typography variant="subtitle2" fontWeight={800}>
+                    Offset Analyzer
+                  </Typography>
+                  {offsetAnalysis.confidence !== 'none' && (
+                    <Chip
+                      size="small"
+                      className="mono-num"
+                      label={offsetAnalysis.headline}
+                      sx={{
+                        height: 22,
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        bgcolor:
+                          offsetAnalysis.delta === 0
+                            ? 'rgba(22, 163, 74, 0.16)'
+                            : offsetAnalysis.delta > 0
+                              ? 'rgba(244, 63, 94, 0.16)'
+                              : 'rgba(14, 165, 233, 0.16)',
+                        color:
+                          offsetAnalysis.delta === 0
+                            ? 'success.main'
+                            : offsetAnalysis.delta > 0
+                              ? '#f43f5e'
+                              : '#0ea5e9',
+                      }}
+                    />
+                  )}
+                </Stack>
+
+                <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Chip
+                    size="small"
+                    clickable
+                    label="Latest Session"
+                    onClick={() => setAnalyzerScope('latest')}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor:
+                        analyzerScope === 'latest'
+                          ? theme.m3.primaryContainer
+                          : theme.m3.surfaceContainerHigh,
+                      color:
+                        analyzerScope === 'latest'
+                          ? theme.m3.onPrimaryContainer
+                          : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                  <Chip
+                    size="small"
+                    clickable
+                    label="All Loaded"
+                    onClick={() => setAnalyzerScope('all')}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor:
+                        analyzerScope === 'all'
+                          ? theme.m3.primaryContainer
+                          : theme.m3.surfaceContainerHigh,
+                      color:
+                        analyzerScope === 'all'
+                          ? theme.m3.onPrimaryContainer
+                          : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                  <Chip
+                    size="small"
+                    clickable
+                    label="Exclude <97%"
+                    onClick={() => setExcludeLowAcc((v) => !v)}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor: excludeLowAcc
+                        ? theme.m3.secondaryContainer
+                        : theme.m3.surfaceContainerHigh,
+                      color: excludeLowAcc
+                        ? theme.m3.onSecondaryContainer
+                        : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                </Stack>
+              </Stack>
+
+              {offsetAnalysis.confidence === 'none' ? (
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  justifyContent="space-between"
+                  alignItems={{ xs: 'flex-start', sm: 'center' }}
+                  spacing={1}
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    {offsetAnalysis.hint}
+                  </Typography>
+                  {latestSession && latestMissingCount > 0 && (
+                    <Button
+                      size="small"
+                      variant={loadingTimingKey === latestSession.dateKey ? 'contained' : 'outlined'}
+                      color={loadingTimingKey === latestSession.dateKey ? 'warning' : 'primary'}
+                      disabled={Boolean(loadingTimingKey && loadingTimingKey !== latestSession.dateKey)}
+                      startIcon={
+                        loadingTimingKey === latestSession.dateKey ? (
+                          <CircularProgress size={13} color="inherit" />
+                        ) : (
+                          <SpeedRoundedIcon sx={{ fontSize: '15px !important' }} />
+                        )
+                      }
+                      onClick={() => void handleLoadSessionTiming(latestSession)}
+                      sx={{ minHeight: 30, px: 1.3, fontSize: '0.72rem', borderRadius: 999, flexShrink: 0 }}
+                    >
+                      {loadingTimingKey === latestSession.dateKey && timingProgress
+                        ? `Stop (${timingProgress.done}/${timingProgress.total})`
+                        : `Load Latest Timing (${latestMissingCount})`}
+                    </Button>
+                  )}
+                </Stack>
+              ) : (
+                <>
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 0.45 }}>
+                      <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#0ea5e9' }}>
+                        FAST {offsetAnalysis.stats.fast}
+                        {offsetAnalysis.stats.total > 0
+                          ? ` (${Math.round(offsetAnalysis.stats.fastPct)}%)`
+                          : ''}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" fontWeight={700} className="mono-num">
+                        {offsetAnalysis.stats.summaryLabel}
+                      </Typography>
+                      <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#f43f5e' }}>
+                        LATE {offsetAnalysis.stats.late}
+                        {offsetAnalysis.stats.total > 0
+                          ? ` (${Math.round(offsetAnalysis.stats.latePct)}%)`
+                          : ''}
+                      </Typography>
+                    </Stack>
+                    <Box
+                      sx={{
+                        height: 7,
+                        borderRadius: 999,
+                        overflow: 'hidden',
+                        display: 'flex',
+                        bgcolor: theme.m3.surfaceContainerHigh,
+                      }}
+                    >
+                      <Box sx={{ width: `${offsetAnalysis.stats.fastPct}%`, bgcolor: '#0ea5e9' }} />
+                      <Box sx={{ width: `${offsetAnalysis.stats.latePct}%`, bgcolor: '#f43f5e' }} />
+                    </Box>
+                  </Box>
+
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: 'flex-start', sm: 'center' }}
+                    spacing={0.5}
+                  >
+                    <Typography variant="caption" color="text.secondary">
+                      {offsetAnalysis.hint}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" className="mono-num" sx={{ flexShrink: 0 }}>
+                      {offsetAnalysis.trackCount} play{offsetAnalysis.trackCount === 1 ? '' : 's'}
+                      {offsetAnalysis.excludedCount > 0 ? ` (${offsetAnalysis.excludedCount} <97% skipped)` : ''}
+                    </Typography>
+                  </Stack>
+                </>
+              )}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
+
       {viewMode === 'sessions' ? (
         <Stack spacing={2.5}>
           {sessions.map((session) => {
@@ -298,9 +540,7 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
               (r) => Boolean(r.idx) && !resolveRecordTiming(r, timings)
             ).length;
             const isLoadingThis = loadingTimingKey === session.dateKey;
-            const hasTimingData =
-              timingSummary.loadedCount > 0 &&
-              timingSummary.totalFast + timingSummary.totalLate > 0;
+            const hasTimingData = timingSummary.loadedCount > 0;
 
             return (
               <Stack key={session.dateKey} spacing={1.4}>
@@ -416,12 +656,18 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
                           >
                             <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#0ea5e9' }}>
                               FAST {timingSummary.totalFast}
+                              {timingSummary.stats.total > 0
+                                ? ` (${Math.round(timingSummary.stats.fastPct)}%)`
+                                : ''}
                             </Typography>
-                            <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                              {timingSummary.biasLabel} ({timingSummary.loadedCount}/{timingSummary.totalCount} tracks)
+                            <Typography variant="caption" color="text.secondary" fontWeight={700} className="mono-num">
+                              {timingSummary.stats.summaryLabel} ({timingSummary.loadedCount}/{timingSummary.totalCount})
                             </Typography>
                             <Typography variant="caption" fontWeight={800} className="mono-num" sx={{ color: '#f43f5e' }}>
                               LATE {timingSummary.totalLate}
+                              {timingSummary.stats.total > 0
+                                ? ` (${Math.round(timingSummary.stats.latePct)}%)`
+                                : ''}
                             </Typography>
                           </Stack>
                           <Box
@@ -433,19 +679,37 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
                               bgcolor: theme.m3.surfaceContainerHigh,
                             }}
                           >
-                            <Box sx={{ width: `${timingSummary.fastPct}%`, bgcolor: '#0ea5e9' }} />
-                            <Box sx={{ width: `${100 - timingSummary.fastPct}%`, bgcolor: '#f43f5e' }} />
+                            <Box sx={{ width: `${timingSummary.stats.fastPct}%`, bgcolor: '#0ea5e9' }} />
+                            <Box sx={{ width: `${timingSummary.stats.latePct}%`, bgcolor: '#f43f5e' }} />
                           </Box>
 
+                          {timingSummary.offset.confidence !== 'none' && (
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              display="block"
+                              sx={{ mt: 0.65, fontSize: '0.7rem' }}
+                            >
+                              Offset hint:{' '}
+                              <Box component="span" className="mono-num" sx={{ fontWeight: 800, color: 'text.primary' }}>
+                                {timingSummary.offset.headline}
+                              </Box>
+                              {timingSummary.offset.excludedCount > 0
+                                ? ` (excl. ${timingSummary.offset.excludedCount} <97%)`
+                                : ''}
+                              {timingSummary.offset.confidence === 'low' ? ' • low sample' : ''}
+                            </Typography>
+                          )}
+
                           {timingSummary.tracks.length >= 2 && (
-                            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.9 }}>
+                            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.7 }}>
                               <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.66rem', mr: 0.4 }}>
                                 Trend:
                               </Typography>
                               {timingSummary.tracks.map((pt) => (
                                 <Tooltip
                                   key={pt.id}
-                                  title={`${pt.title} — FAST ${pt.fast} / LATE ${pt.late} (${Math.round(pt.fastPct)}% Fast)`}
+                                  title={`${pt.title}: FAST ${pt.fast} / LATE ${pt.late} (${Math.round(pt.fastPct)}% Fast)`}
                                 >
                                   <Box
                                     sx={{

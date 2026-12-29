@@ -20,6 +20,31 @@ export interface SessionTimingTrackPoint {
   fastPct: number;
 }
 
+export interface FastLateStats {
+  fast: number;
+  late: number;
+  total: number;
+  fastPct: number;
+  latePct: number;
+  ratioText: string;
+  lean: 'balanced' | 'fast' | 'late';
+  summaryLabel: string;
+  compactCardLabel: string;
+}
+
+export interface OffsetRecommendation {
+  delta: number;
+  deltaLabel: string;
+  confidence: 'none' | 'low' | 'medium' | 'high';
+  mixedConsistency: boolean;
+  trackCount: number;
+  loadedCount: number;
+  excludedCount: number;
+  stats: FastLateStats;
+  headline: string;
+  hint: string;
+}
+
 export interface SessionTimingSummary {
   loadedCount: number;
   totalCount: number;
@@ -27,6 +52,8 @@ export interface SessionTimingSummary {
   totalLate: number;
   fastPct: number;
   biasLabel: string;
+  stats: FastLateStats;
+  offset: OffsetRecommendation;
   tracks: SessionTimingTrackPoint[];
 }
 
@@ -137,6 +164,179 @@ export function resolveRecordTiming(
   return null;
 }
 
+export function computeFastLateStats(fastRaw: number, lateRaw: number): FastLateStats {
+  const fast = Math.max(0, Math.round(Number.isFinite(fastRaw) ? fastRaw : 0));
+  const late = Math.max(0, Math.round(Number.isFinite(lateRaw) ? lateRaw : 0));
+  const total = fast + late;
+  if (total === 0) {
+    return {
+      fast: 0,
+      late: 0,
+      total: 0,
+      fastPct: 50,
+      latePct: 50,
+      ratioText: '0:0',
+      lean: 'balanced',
+      summaryLabel: 'Perfect (0 / 0)',
+      compactCardLabel: 'F:0 / L:0',
+    };
+  }
+
+  const fastPct = (fast / total) * 100;
+  const latePct = 100 - fastPct;
+  const skew = fastPct - 50;
+  const lean: FastLateStats['lean'] =
+    Math.abs(skew) < 5 ? 'balanced' : skew > 0 ? 'fast' : 'late';
+
+  let ratioText: string;
+  let summaryLabel: string;
+  if (late === 0) {
+    ratioText = `${fast}:0`;
+    summaryLabel = 'All Fast';
+  } else if (fast === 0) {
+    ratioText = `0:${late}`;
+    summaryLabel = 'All Late';
+  } else if (fast >= late) {
+    const r = fast / late;
+    ratioText = `${r >= 10 ? Math.round(r) : r.toFixed(1)}:1`;
+    summaryLabel = lean === 'balanced' ? `${ratioText} Balanced` : `${ratioText} Fast`;
+  } else {
+    const r = late / fast;
+    ratioText = `1:${r >= 10 ? Math.round(r) : r.toFixed(1)}`;
+    summaryLabel = lean === 'balanced' ? `${ratioText} Balanced` : `${ratioText} Late`;
+  }
+
+  const compactCardLabel =
+    lean === 'balanced'
+      ? `F:${fast} / L:${late} (${Math.round(fastPct)}/${Math.round(latePct)})`
+      : lean === 'fast'
+        ? `F:${fast} / L:${late} (${Math.round(fastPct)}% F)`
+        : `F:${fast} / L:${late} (${Math.round(latePct)}% L)`;
+
+  return {
+    fast,
+    late,
+    total,
+    fastPct,
+    latePct,
+    ratioText,
+    lean,
+    summaryLabel,
+    compactCardLabel,
+  };
+}
+
+export function analyzeTimingOffset(
+  records: PlayRecord[],
+  timings: Record<string, CachedPlayTiming>,
+  options?: { excludeLowAccuracy?: boolean; minAccuracy?: number }
+): OffsetRecommendation {
+  const excludeLowAccuracy = options?.excludeLowAccuracy ?? true;
+  const minAccuracy = options?.minAccuracy ?? 97.0;
+
+  let loadedCount = 0;
+  let excludedCount = 0;
+  let trackCount = 0;
+  let totalFast = 0;
+  let totalLate = 0;
+  let fastTracks = 0;
+  let lateTracks = 0;
+
+  for (const rec of records) {
+    const resolved = resolveRecordTiming(rec, timings);
+    if (!resolved) continue;
+    loadedCount += 1;
+    if (excludeLowAccuracy && rec.achievement < minAccuracy) {
+      excludedCount += 1;
+      continue;
+    }
+    trackCount += 1;
+    totalFast += resolved.fastCount;
+    totalLate += resolved.lateCount;
+    const sum = resolved.fastCount + resolved.lateCount;
+    if (sum >= 4) {
+      const pct = (resolved.fastCount / sum) * 100;
+      if (pct >= 58) fastTracks += 1;
+      else if (pct <= 42) lateTracks += 1;
+    }
+  }
+
+  const stats = computeFastLateStats(totalFast, totalLate);
+  if (trackCount === 0) {
+    return {
+      delta: 0,
+      deltaLabel: '0.0',
+      confidence: 'none',
+      mixedConsistency: false,
+      trackCount: 0,
+      loadedCount,
+      excludedCount,
+      stats,
+      headline:
+        loadedCount > 0 && excludedCount > 0
+          ? `All ${excludedCount} loaded play${excludedCount === 1 ? '' : 's'} below ${minAccuracy}%`
+          : 'Load timing to analyze offset',
+      hint:
+        loadedCount > 0 && excludedCount > 0
+          ? 'Turn off the <97% filter or load higher-accuracy plays to estimate offset.'
+          : 'Load play timing data to measure your Fast/Late skew.',
+    };
+  }
+
+  const directionalTracks = fastTracks + lateTracks;
+  const mixedConsistency =
+    directionalTracks >= 3 &&
+    fastTracks >= 1 &&
+    lateTracks >= 1 &&
+    Math.min(fastTracks, lateTracks) / directionalTracks >= 0.35;
+
+  const skew = stats.fastPct - 50; // positive = Fast, negative = Late
+  const absSkew = Math.abs(skew);
+  // Conservative 0.1-step calibration capped at +/-0.3 per pass.
+  // maimai DX Judge Timing B: more LATE -> positive (+), more FAST -> negative (-).
+  const magnitude = absSkew < 5 ? 0 : absSkew < 12 ? 0.1 : absSkew < 22 ? 0.2 : 0.3;
+  const delta = magnitude === 0 ? 0 : skew > 0 ? -magnitude : magnitude;
+  const deltaLabel = delta === 0 ? '0.0' : `${delta > 0 ? '+' : ''}${delta.toFixed(1)}`;
+
+  const confidence: OffsetRecommendation['confidence'] =
+    trackCount < 2 || stats.total < 15
+      ? 'low'
+      : trackCount < 4 || stats.total < 40 || mixedConsistency
+        ? 'medium'
+        : 'high';
+
+  const headline =
+    delta === 0 ? 'Balanced (0.0)' : `Try ${deltaLabel} (Timing B)`;
+
+  let hint: string;
+  if (stats.total === 0) {
+    hint = 'Zero non-critical Fast/Late hits recorded across analyzed plays.';
+  } else if (confidence === 'low') {
+    hint = `Small sample (${trackCount} play${trackCount === 1 ? '' : 's'}, ${stats.total} hits). Load 2+ plays with 15+ Fast/Late hits for a steady reading.`;
+  } else if (mixedConsistency) {
+    hint = `Skew splits across charts (${fastTracks} Fast vs ${lateTracks} Late). Check note speed or reading before moving offset.`;
+  } else if (delta === 0) {
+    hint = `Fast (${Math.round(stats.fastPct)}%) and Late (${Math.round(stats.latePct)}%) are balanced. Keep your current offset.`;
+  } else if (delta > 0) {
+    hint = `Leaning Late (${Math.round(stats.latePct)}%). Moving Timing B toward + shifts the judgement window later.`;
+  } else {
+    hint = `Leaning Fast (${Math.round(stats.fastPct)}%). Moving Timing B toward - shifts the judgement window earlier.`;
+  }
+
+  return {
+    delta,
+    deltaLabel,
+    confidence,
+    mixedConsistency,
+    trackCount,
+    loadedCount,
+    excludedCount,
+    stats,
+    headline,
+    hint,
+  };
+}
+
 export function summarizeSessionTiming(
   records: PlayRecord[],
   timings: Record<string, CachedPlayTiming>
@@ -165,14 +365,14 @@ export function summarizeSessionTiming(
     });
   }
 
-  const grandTotal = totalFast + totalLate;
-  const fastPct = grandTotal > 0 ? (totalFast / grandTotal) * 100 : 50;
+  const stats = computeFastLateStats(totalFast, totalLate);
+  const offset = analyzeTimingOffset(records, timings, { excludeLowAccuracy: true });
   let biasLabel = 'Balanced';
-  if (grandTotal > 0) {
-    if (fastPct >= 62) biasLabel = `Leaning Fast (${Math.round(fastPct)}%)`;
-    else if (fastPct >= 55) biasLabel = `Slightly Fast (${Math.round(fastPct)}%)`;
-    else if (fastPct <= 38) biasLabel = `Leaning Late (${Math.round(100 - fastPct)}%)`;
-    else if (fastPct <= 45) biasLabel = `Slightly Late (${Math.round(100 - fastPct)}%)`;
+  if (stats.total > 0) {
+    if (stats.fastPct >= 62) biasLabel = `Leaning Fast (${Math.round(stats.fastPct)}%)`;
+    else if (stats.fastPct >= 55) biasLabel = `Slightly Fast (${Math.round(stats.fastPct)}%)`;
+    else if (stats.fastPct <= 38) biasLabel = `Leaning Late (${Math.round(stats.latePct)}%)`;
+    else if (stats.fastPct <= 45) biasLabel = `Slightly Late (${Math.round(stats.latePct)}%)`;
   }
 
   return {
@@ -180,8 +380,10 @@ export function summarizeSessionTiming(
     totalCount: records.length,
     totalFast,
     totalLate,
-    fastPct,
+    fastPct: stats.fastPct,
     biasLabel,
+    stats,
+    offset,
     tracks,
   };
 }

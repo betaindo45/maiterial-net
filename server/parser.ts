@@ -1133,16 +1133,68 @@ export function parsePlaylogDetail(html: string): Partial<PlayRecord> {
     }
   });
 
-  const flText = $('.playlog_fl_block').text();
-  const fastMatch = flText.match(/FAST\s*([0-9,]+)/i);
-  const lateMatch = flText.match(/LATE\s*([0-9,]+)/i);
+  // SEGA NET renders FAST/LATE inside .playlog_fl_block as <img> icons (fast.png / late.png) paired with numbers,
+  // not literal "FAST"/"LATE" text. Support icon-paired blocks, text labels, and ordered number pairs.
+  let fastCount: number | undefined;
+  let lateCount: number | undefined;
+
+  let $flBlock = $('.playlog_fl_block').first();
+  if (!$flBlock.length) {
+    const $flImg = $('img[src*="playlog/fast"], img[src*="playlog/late"], img[src*="fast.png"], img[src*="late.png"]').first();
+    if ($flImg.length) {
+      $flBlock = $flImg.parent().parent();
+    }
+  }
+
+  if ($flBlock.length) {
+    $flBlock.find('img').each((_, img) => {
+      const src = ($(img).attr('src') || '').toLowerCase();
+      const isFast = src.includes('fast');
+      const isLate = src.includes('late');
+      if (!isFast && !isLate) return;
+
+      const $next = $(img).next();
+      const nextNum = $next.length ? $next.text().replace(/,/g, '').match(/\d+/) : null;
+      const $parent = $(img).parent();
+      const parentNum =
+        !nextNum && $parent.find('img').length === 1
+          ? $parent.text().replace(/,/g, '').match(/\d+/)
+          : null;
+      const matched = nextNum || parentNum;
+      if (!matched) return;
+      const val = parseInt(matched[0], 10);
+      if (isFast && fastCount === undefined) fastCount = val;
+      else if (isLate && lateCount === undefined) lateCount = val;
+    });
+
+    if (fastCount === undefined || lateCount === undefined) {
+      const flText = $flBlock.text();
+      const fastMatch = flText.match(/FAST\s*[:：]?\s*([0-9,]+)/i);
+      const lateMatch = flText.match(/LATE\s*[:：]?\s*([0-9,]+)/i);
+      if (fastMatch && fastCount === undefined) {
+        fastCount = parseInt(fastMatch[1].replace(/,/g, ''), 10);
+      }
+      if (lateMatch && lateCount === undefined) {
+        lateCount = parseInt(lateMatch[1].replace(/,/g, ''), 10);
+      }
+    }
+
+    if (fastCount === undefined || lateCount === undefined) {
+      const nums = ($flBlock.text().replace(/,/g, '').match(/\d+/g) || []).map((n) => parseInt(n, 10));
+      if (nums.length >= 2) {
+        if (fastCount === undefined) fastCount = nums[0];
+        if (lateCount === undefined) lateCount = nums[1];
+      }
+    }
+  }
+
   const combo = $('.playlog_score_block.f_14').first().text().trim() || undefined;
   const designer = $('.playlog_notes_desiner_block, .f_12.p_5').first().text().trim() || undefined;
 
   return {
     judgements: judgements.length ? judgements : undefined,
-    fastCount: fastMatch ? parseInt(fastMatch[1].replace(/,/g, ''), 10) : undefined,
-    lateCount: lateMatch ? parseInt(lateMatch[1].replace(/,/g, ''), 10) : undefined,
+    fastCount,
+    lateCount,
     maxCombo: combo,
     notesDesigner: designer,
   };
