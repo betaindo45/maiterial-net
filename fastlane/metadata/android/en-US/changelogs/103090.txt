@@ -1,0 +1,4 @@
+- Fixed live SEGA NET FAST/LATE parsing so Load Timing and play breakdowns display timing counts on mobile and web
+- Added Fast/Late percentages and X:1 ratios on Recent play breakdowns, session summaries, and play cards
+- Added compact Offset Analyzer on Recent Plays with Latest Session / All Loaded toggle and <97% sightread exclusion
+- Added Ubuntu VPS deployment scripts with Caddy HTTPS and automatic GitHub Release updates
