@@ -19,6 +19,7 @@ import {
 } from '@mui/material';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import UpdateRoundedIcon from '@mui/icons-material/UpdateRounded';
 import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
 import type { PlayerProfile, RatingBreakdown, SongScore } from '../types/maimai';
@@ -30,6 +31,7 @@ import {
   SongArtThumb,
 } from '../components/RatingBadge';
 import { B50ImageDialog } from '../components/B50ImageDialog';
+import { VersionResetDialog } from '../components/VersionResetDialog';
 import { ProgressHistoryCard } from '../components/ProgressHistoryCard';
 import { RatingSimulatorCard } from '../components/RatingSimulatorCard';
 import { GoalRatingPlannerCard } from '../components/GoalRatingPlannerCard';
@@ -65,6 +67,7 @@ export function RatingPage({
   const theme = useTheme();
   const [tab, setTab] = useState<'new' | 'old' | 'all' | 'recommend' | 'planner' | 'simulator'>('new');
   const [b50ImageOpen, setB50ImageOpen] = useState(false);
+  const [versionResetOpen, setVersionResetOpen] = useState(false);
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [recBucket, setRecBucket] = useState<RecommendationBucket>('all');
   const [recTarget, setRecTarget] = useState<RecommendationTarget>('auto');
@@ -141,6 +144,14 @@ export function RatingPage({
                 onClick={() => setB50ImageOpen(true)}
               >
                 Generate B50 Image
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<UpdateRoundedIcon />}
+                onClick={() => setVersionResetOpen(true)}
+              >
+                Version Reset
               </Button>
               <Button
                 variant="outlined"
@@ -557,6 +568,14 @@ export function RatingPage({
         onClose={() => setB50ImageOpen(false)}
         profile={profile}
         rating={rating}
+      />
+
+      <VersionResetDialog
+        open={versionResetOpen}
+        onClose={() => setVersionResetOpen(false)}
+        rating={rating}
+        allSongs={allSongs}
+        onInspect={onInspect}
       />
     </Stack>
   );

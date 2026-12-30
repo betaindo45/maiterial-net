@@ -251,3 +251,186 @@ export function simulateWhatIfPlays(
     perPlay,
   };
 }
+
+export type VersionResetChartOrigin = 'b15' | 'b35' | 'library';
+
+export interface VersionResetChartEntry {
+  song: SongScore;
+  rank: number;
+  rating: number;
+  origin: VersionResetChartOrigin;
+}
+
+export interface VersionResetPreview {
+  currentTotal: number;
+  currentNewTotal: number;
+  currentOldTotal: number;
+  currentNewAvg: number;
+  currentOldFloor: number;
+  rotatedOldSongs: VersionResetChartEntry[];
+  rotatedOldTotal: number;
+  rotatedOldAvg: number;
+  rotatedOldFloor: number;
+  b35Delta: number;
+  immediateTotal: number;
+  immediateDelta: number;
+  neededNewB15Total: number;
+  neededNewB15PerChart: number;
+  promotedFromB15: VersionResetChartEntry[];
+  droppedFromB35: Array<{ song: SongScore; previousRank: number; rating: number }>;
+  leftOutFromB15Count: number;
+}
+
+export interface VersionResetRecoveryProjection {
+  avgNewChartRating: number;
+  filledSlots: number;
+  projectedNewTotal: number;
+  projectedTotal: number;
+  deltaFromCurrent: number;
+}
+
+function resolveSongRating(song: SongScore): number {
+  if (typeof song.rating === 'number' && Number.isFinite(song.rating) && song.rating > 0) {
+    return Math.floor(song.rating);
+  }
+  const hasAp = song.fc === 'AP' || song.fc === 'AP+';
+  return computeSingleSongRating(song.levelValue, song.achievement, hasAp);
+}
+
+/**
+ * Simulate a maimai DX version reset where all current New (B15) charts rotate into the
+ * Old (B35) pool and the New (B15) pool resets to empty.
+ */
+export function simulateVersionReset(
+  rating: RatingBreakdown,
+  allSongs: SongScore[]
+): VersionResetPreview {
+  const b15Keys = new Set(rating.newSongs.map(songChartKey));
+  const b35Keys = new Set(rating.oldSongs.map(songChartKey));
+
+  const byKey = new Map<string, { song: SongScore; rating: number; origin: VersionResetChartOrigin }>();
+  const addCandidate = (song: SongScore, fallbackOrigin: VersionResetChartOrigin) => {
+    if (!song || !song.title || song.isUnplayed || song.chartType === 'UTAGE') return;
+    const rt = resolveSongRating(song);
+    if (rt <= 0) return;
+    const key = songChartKey(song);
+    const origin: VersionResetChartOrigin = b15Keys.has(key)
+      ? 'b15'
+      : b35Keys.has(key)
+        ? 'b35'
+        : fallbackOrigin;
+
+    const existing = byKey.get(key);
+    if (!existing || rt > existing.rating || (rt === existing.rating && song.achievement > existing.song.achievement)) {
+      byKey.set(key, { song, rating: rt, origin });
+    }
+  };
+
+  for (const s of rating.newSongs) addCandidate(s, 'b15');
+  for (const s of rating.oldSongs) addCandidate(s, 'b35');
+  for (const s of rating.newCandidates || []) addCandidate(s, 'library');
+  for (const s of rating.oldCandidates || []) addCandidate(s, 'library');
+  for (const s of allSongs) addCandidate(s, 'library');
+
+  const sortedPool = Array.from(byKey.entries()).sort(([, a], [, b]) => {
+    if (b.rating !== a.rating) return b.rating - a.rating;
+    if (b.song.achievement !== a.song.achievement) return b.song.achievement - a.song.achievement;
+    if (b.song.levelValue !== a.song.levelValue) return b.song.levelValue - a.song.levelValue;
+    return a.song.title.localeCompare(b.song.title);
+  });
+
+  const top35 = sortedPool.slice(0, 35);
+  const rotatedKeys = new Set(top35.map(([k]) => k));
+  const rotatedOldSongs: VersionResetChartEntry[] = top35.map(([, item], idx) => ({
+    song: item.song,
+    rank: idx + 1,
+    rating: item.rating,
+    origin: item.origin,
+  }));
+
+  const currentOldTotal =
+    rating.oldTotal > 0
+      ? rating.oldTotal
+      : rating.oldSongs.reduce((acc, s) => acc + resolveSongRating(s), 0);
+  const currentNewTotal =
+    rating.newTotal > 0
+      ? rating.newTotal
+      : rating.newSongs.reduce((acc, s) => acc + resolveSongRating(s), 0);
+  const currentTotal =
+    rating.totalRating > 0 ? rating.totalRating : currentNewTotal + currentOldTotal;
+  const currentNewAvg =
+    rating.newAvg > 0
+      ? rating.newAvg
+      : rating.newSongs.length > 0
+        ? Math.round(currentNewTotal / rating.newSongs.length)
+        : 0;
+  const currentOldFloor =
+    rating.oldFloor > 0
+      ? rating.oldFloor
+      : rating.oldSongs.length >= 35
+        ? resolveSongRating(rating.oldSongs[34])
+        : 0;
+
+  const rotatedOldTotal = rotatedOldSongs.reduce((acc, item) => acc + item.rating, 0);
+  const rotatedOldAvg =
+    rotatedOldSongs.length > 0 ? Math.round(rotatedOldTotal / rotatedOldSongs.length) : 0;
+  const rotatedOldFloor =
+    rotatedOldSongs.length >= 35 ? rotatedOldSongs[rotatedOldSongs.length - 1].rating : 0;
+
+  const promotedFromB15 = rotatedOldSongs.filter((item) => item.origin === 'b15');
+  const droppedFromB35 = rating.oldSongs
+    .map((song, idx) => ({
+      song,
+      previousRank: idx + 1,
+      rating: resolveSongRating(song),
+    }))
+    .filter((item) => !rotatedKeys.has(songChartKey(item.song)));
+
+  const leftOutFromB15Count = rating.newSongs.filter(
+    (s) => !rotatedKeys.has(songChartKey(s))
+  ).length;
+
+  const immediateTotal = rotatedOldTotal;
+  const immediateDelta = immediateTotal - currentTotal;
+  const neededNewB15Total = Math.max(0, currentTotal - rotatedOldTotal);
+  const neededNewB15PerChart =
+    neededNewB15Total > 0 ? Math.ceil(neededNewB15Total / 15) : 0;
+
+  return {
+    currentTotal,
+    currentNewTotal,
+    currentOldTotal,
+    currentNewAvg,
+    currentOldFloor,
+    rotatedOldSongs,
+    rotatedOldTotal,
+    rotatedOldAvg,
+    rotatedOldFloor,
+    b35Delta: rotatedOldTotal - currentOldTotal,
+    immediateTotal,
+    immediateDelta,
+    neededNewB15Total,
+    neededNewB15PerChart,
+    promotedFromB15,
+    droppedFromB35,
+    leftOutFromB15Count,
+  };
+}
+
+export function computeResetRecoveryProjection(
+  preview: Pick<VersionResetPreview, 'currentTotal' | 'rotatedOldTotal'>,
+  avgNewChartRating: number,
+  filledSlots = 15
+): VersionResetRecoveryProjection {
+  const clampedAvg = Math.max(0, Math.min(360, Math.round(avgNewChartRating)));
+  const clampedSlots = Math.max(0, Math.min(15, Math.round(filledSlots)));
+  const projectedNewTotal = clampedAvg * clampedSlots;
+  const projectedTotal = preview.rotatedOldTotal + projectedNewTotal;
+  return {
+    avgNewChartRating: clampedAvg,
+    filledSlots: clampedSlots,
+    projectedNewTotal,
+    projectedTotal,
+    deltaFromCurrent: projectedTotal - preview.currentTotal,
+  };
+}
