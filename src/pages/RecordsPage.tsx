@@ -24,6 +24,7 @@ import ViewAgendaRoundedIcon from '@mui/icons-material/ViewAgendaRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import type { PlayerProfile, PlayRecord } from '../types/maimai';
 import {
@@ -35,6 +36,7 @@ import {
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { MarqueeText } from '../components/MarqueeText';
 import { SessionRecapDialog } from '../components/SessionRecapDialog';
+import { PlaylogArchiveDialog } from '../components/PlaylogArchiveDialog';
 import { groupRecordsBySession, type ArcadeSessionGroup } from '../utils/levelFilter';
 import {
   analyzeTimingOffset,
@@ -61,6 +63,7 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
   const [timingProgress, setTimingProgress] = useState<{ done: number; total: number } | null>(null);
   const [timingNotice, setTimingNotice] = useState<string | null>(null);
   const [offsetDialogOpen, setOffsetDialogOpen] = useState<boolean>(false);
+  const [archiveDialogOpen, setArchiveDialogOpen] = useState<boolean>(false);
   const [analyzerScope, setAnalyzerScope] = useState<'latest' | 'all'>('latest');
   const [excludeLowAcc, setExcludeLowAcc] = useState<boolean>(true);
   const cancelTimingRef = useRef(false);
@@ -325,7 +328,7 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
           direction="row"
           justifyContent="space-between"
           alignItems="center"
-          spacing={1}
+          spacing={0.75}
         >
           <ToggleButtonGroup
             size="small"
@@ -337,60 +340,81 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
               flexShrink: 0,
               '& .MuiToggleButton-root': {
                 py: 0.45,
-                px: 1.15,
-                fontSize: '0.76rem',
+                px: { xs: 0.85, sm: 1.15 },
+                fontSize: { xs: '0.72rem', sm: '0.76rem' },
                 textTransform: 'none',
                 fontWeight: 700,
               },
             }}
           >
             <ToggleButton value="sessions">
-              <CalendarMonthRoundedIcon sx={{ fontSize: 15, mr: 0.45 }} />
+              <CalendarMonthRoundedIcon sx={{ fontSize: 15, mr: 0.4 }} />
               Sessions
             </ToggleButton>
             <ToggleButton value="flat">
-              <ViewAgendaRoundedIcon sx={{ fontSize: 15, mr: 0.45 }} />
+              <ViewAgendaRoundedIcon sx={{ fontSize: 15, mr: 0.4 }} />
               Flat
             </ToggleButton>
           </ToggleButtonGroup>
 
-          {records.length > 0 && (
+          <Stack direction="row" spacing={0.65} alignItems="center" sx={{ flexShrink: 0 }}>
             <Button
               size="small"
               variant="outlined"
-              startIcon={<TuneRoundedIcon sx={{ fontSize: '15px !important' }} />}
-              onClick={() => setOffsetDialogOpen(true)}
-              className="mono-num"
+              startIcon={<HistoryRoundedIcon sx={{ fontSize: '15px !important' }} />}
+              onClick={() => setArchiveDialogOpen(true)}
               sx={{
                 minHeight: 32,
-                px: 1.3,
+                minWidth: 0,
+                px: { xs: 1.0, sm: 1.25 },
                 borderRadius: 999,
-                fontSize: '0.74rem',
+                fontSize: { xs: '0.72rem', sm: '0.74rem' },
                 fontWeight: 700,
                 flexShrink: 0,
-                ...(offsetAnalysis.confidence !== 'none'
-                  ? {
-                      borderColor:
-                        offsetAnalysis.delta === 0
-                          ? 'success.main'
-                          : offsetAnalysis.delta > 0
-                            ? '#f43f5e'
-                            : '#0ea5e9',
-                      color:
-                        offsetAnalysis.delta === 0
-                          ? 'success.main'
-                          : offsetAnalysis.delta > 0
-                            ? '#f43f5e'
-                            : '#0ea5e9',
-                    }
-                  : {}),
               }}
             >
-              {offsetAnalysis.confidence !== 'none'
-                ? `Offset: ${offsetAnalysis.deltaLabel}`
-                : 'Offset'}
+              Archive
             </Button>
-          )}
+
+            {records.length > 0 && (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<TuneRoundedIcon sx={{ fontSize: '15px !important' }} />}
+                onClick={() => setOffsetDialogOpen(true)}
+                className="mono-num"
+                sx={{
+                  minHeight: 32,
+                  minWidth: 0,
+                  px: { xs: 1.0, sm: 1.3 },
+                  borderRadius: 999,
+                  fontSize: { xs: '0.72rem', sm: '0.74rem' },
+                  fontWeight: 700,
+                  flexShrink: 0,
+                  ...(offsetAnalysis.confidence !== 'none'
+                    ? {
+                        borderColor:
+                          offsetAnalysis.delta === 0
+                            ? 'success.main'
+                            : offsetAnalysis.delta > 0
+                              ? '#f43f5e'
+                              : '#0ea5e9',
+                        color:
+                          offsetAnalysis.delta === 0
+                            ? 'success.main'
+                            : offsetAnalysis.delta > 0
+                              ? '#f43f5e'
+                              : '#0ea5e9',
+                      }
+                    : {}),
+                }}
+              >
+                {offsetAnalysis.confidence !== 'none'
+                  ? `Offset: ${offsetAnalysis.deltaLabel}`
+                  : 'Offset'}
+              </Button>
+            )}
+          </Stack>
         </Stack>
       </Stack>
 
@@ -810,6 +834,14 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
           </Stack>
         </DialogContent>
       </Dialog>
+
+      <PlaylogArchiveDialog
+        open={archiveDialogOpen}
+        onClose={() => setArchiveDialogOpen(false)}
+        records={records}
+        profile={profile}
+        onInspect={onInspect}
+      />
 
       <SessionRecapDialog
         session={recapSession}

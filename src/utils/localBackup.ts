@@ -27,6 +27,12 @@ import {
   importAllProgressHistory,
   type PlayerProgressData,
 } from './progressHistory.js';
+import {
+  exportAllPlaylogArchives,
+  importAllPlaylogArchives,
+  type ArchivedPlayEntry,
+  type PlaylogArchiveStore,
+} from './playlogArchive.js';
 import { saveBlobFile } from '../native/nativeHttp.js';
 
 const MAX_BACKUP_CHARS = 10 * 1024 * 1024;
@@ -50,6 +56,7 @@ export interface MaiterialLocalBackup {
   chartNotes: Record<string, string>;
   sessionTiming: Record<string, CachedPlayTiming>;
   songPlayCounts?: Record<string, CachedSongPlayCount>;
+  playlogArchive?: PlaylogArchiveStore;
   progressHistory: Record<string, PlayerProgressData>;
   preferences: BackupPreferences;
 }
@@ -62,6 +69,7 @@ export interface ParsedBackupPreview {
     timingCount: number;
     historyPlayers: number;
     historySnapshots: number;
+    archivedPlays: number;
   };
 }
 
@@ -87,6 +95,7 @@ export function buildLocalBackup(preferences: BackupPreferences): MaiterialLocal
     chartNotes: { ...getAllChartNotes() },
     sessionTiming: { ...getAllPlayTimings() },
     songPlayCounts: { ...getAllSongPlayCounts() },
+    playlogArchive: exportAllPlaylogArchives(),
     progressHistory: exportAllProgressHistory(),
     preferences: {
       mode: preferences.mode,
@@ -231,6 +240,30 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
     }
   }
 
+  const rawArchive = cleanPlainObject<unknown>(obj.playlogArchive);
+  const playlogArchive: PlaylogArchiveStore = {};
+  let archivedPlays = 0;
+  for (const [playerKey, rawList] of Object.entries(rawArchive)) {
+    if (!Array.isArray(rawList)) continue;
+    const validEntries: ArchivedPlayEntry[] = rawList
+      .filter(
+        (item): item is ArchivedPlayEntry =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              !Array.isArray(item) &&
+              typeof (item as Record<string, unknown>).key === 'string' &&
+              typeof (item as Record<string, unknown>).title === 'string' &&
+              typeof (item as Record<string, unknown>).achievement === 'number'
+          )
+      )
+      .slice(0, 2000);
+    if (validEntries.length > 0) {
+      playlogArchive[playerKey] = validEntries;
+      archivedPlays += validEntries.length;
+    }
+  }
+
   const backup: MaiterialLocalBackup = {
     app: 'Maiterial Net',
     kind: 'local-backup',
@@ -242,6 +275,7 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
     chartNotes,
     sessionTiming,
     songPlayCounts,
+    ...(Object.keys(playlogArchive).length > 0 ? { playlogArchive } : {}),
     progressHistory,
     preferences,
   };
@@ -254,6 +288,7 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
       timingCount: Object.keys(sessionTiming).length,
       historyPlayers: Object.keys(progressHistory).length,
       historySnapshots,
+      archivedPlays,
     },
   };
 }
@@ -272,6 +307,7 @@ export function applyLocalBackup(
     replaceAllChartNotes(backup.chartNotes);
     replaceAllPlayTimings(backup.sessionTiming);
     if (backup.songPlayCounts) replaceAllSongPlayCounts(backup.songPlayCounts);
+    if (backup.playlogArchive) importAllPlaylogArchives(backup.playlogArchive, 'replace');
     importAllProgressHistory(backup.progressHistory, 'replace');
   } else {
     if (backup.songFolders && backup.songFolders.length > 0) {
@@ -307,6 +343,9 @@ export function applyLocalBackup(
     replaceAllPlayTimings({ ...getAllPlayTimings(), ...backup.sessionTiming });
     if (backup.songPlayCounts) {
       replaceAllSongPlayCounts({ ...getAllSongPlayCounts(), ...backup.songPlayCounts });
+    }
+    if (backup.playlogArchive) {
+      importAllPlaylogArchives(backup.playlogArchive, 'merge');
     }
     importAllProgressHistory(backup.progressHistory, 'merge');
   }

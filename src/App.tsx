@@ -71,6 +71,10 @@ import {
   type PlayerProgressData,
 } from './utils/progressHistory';
 import {
+  archiveLivePlayRecords,
+  clearPlaylogArchive,
+} from './utils/playlogArchive';
+import {
   detectMaintenanceCause,
   type ActiveMaintenanceInfo,
 } from './utils/maintenanceDetector';
@@ -516,6 +520,9 @@ export function App() {
         loadedSectionsRef.current.add('records');
         if (res.source === 'live' && res.records.length > 0) {
           void saveLiveSnapshotPatch({ records: res.records });
+          if (profile?.name) {
+            archiveLivePlayRecords(profile.name, res.records);
+          }
         }
       } else if (targetSection === 'album') {
         const res = await maimaiApi.getAlbum();
@@ -725,6 +732,9 @@ export function App() {
             ...(nextRating ? { rating: nextRating } : {}),
             ...(nextRecords ? { records: nextRecords } : {}),
           });
+          if (nextRecords && nextRecords.length > 0) {
+            archiveLivePlayRecords(profileRes.name, nextRecords);
+          }
           if (nextRating) {
             setProgressHistory(recordProgressSnapshot(profileRes, nextRating));
           } else {
@@ -1404,8 +1414,9 @@ export function App() {
           setOfflineBanner(null);
           await clearLiveSnapshot();
           if (isNativeApp() && profile?.name) {
-            // On Android "Disconnect & Forget", also clear local rating progress history cleanly
+            // On Android "Disconnect & Forget", also clear local rating progress history & playlog archive cleanly
             clearProgressHistory(profile.name);
+            clearPlaylogArchive(profile.name);
             setProgressHistory(loadProgressHistory(profile.name));
           }
           resetPrivateState();
@@ -1480,6 +1491,7 @@ export function App() {
         item={inspectItem}
         onClose={() => setInspectItem(null)}
         allSongs={knownSongs}
+        recentRecords={records}
         onSelectItem={setInspectItem}
         b50Floor={b50Floor}
         profile={profile}

@@ -38,6 +38,7 @@ import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
@@ -62,6 +63,7 @@ import {
   computeSingleSongRating,
   getDxStarRatio,
   getRankFromAchievement,
+  getRankStyle,
 } from '../utils/rating';
 import { maimaiApi } from '../services/api';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
@@ -86,6 +88,12 @@ import {
   savePlayTiming,
 } from '../utils/sessionTimingCache';
 import { saveSongPlayCount, useSongPlayCountCache } from '../utils/songPlayCountCache';
+import {
+  getChartScoreHistory,
+  mergePlaylogArchiveEntries,
+  playRecordToArchivedEntry,
+  usePlaylogArchive,
+} from '../utils/playlogArchive';
 
 const TOLERANCE_TARGETS = [
   { value: 100.5, label: '100.5% (SSS+)' },
@@ -140,6 +148,7 @@ interface ScoreDetailSheetProps {
   item: InspectableItem | null;
   onClose: () => void;
   allSongs?: SongScore[];
+  recentRecords?: PlayRecord[];
   onSelectItem?: (next: InspectableItem) => void;
   b50Floor?: number;
   profile?: PlayerProfile | null;
@@ -159,6 +168,7 @@ export function ScoreDetailSheet({
   item,
   onClose,
   allSongs = [],
+  recentRecords = [],
   onSelectItem,
   b50Floor = 300,
   profile,
@@ -168,6 +178,8 @@ export function ScoreDetailSheet({
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const lossDecimals = isMobile ? 2 : 4;
+  const playlogArchive = usePlaylogArchive(profile?.name);
+  const [showAllHistory, setShowAllHistory] = useState(false);
   const [simTarget, setSimTarget] = useState<number>(100.5);
   const [simAp, setSimAp] = useState<boolean>(false);
   const [toleranceMode, setToleranceMode] = useState<'achievement' | 'dx'>('achievement');
@@ -213,6 +225,7 @@ export function ScoreDetailSheet({
     setNewFolderDraft('');
     setAliasEditorOpen(false);
     setAliasDraft('');
+    setShowAllHistory(false);
 
     const nextSongKey = `${normalizeSongTitle(item.data.title)}::${item.data.chartType}`;
     const sameSongDetailLoaded = songDetailKeyRef.current === nextSongKey;
@@ -1890,6 +1903,190 @@ export function ScoreDetailSheet({
             </Table>
           </Box>
         )}
+
+        {/* Compact Per-Song Score History (only shown when 2+ archived/recent plays exist) */}
+        {(() => {
+          const pool =
+            profile?.source === 'live'
+              ? mergePlaylogArchiveEntries(
+                  playlogArchive.entries,
+                  recentRecords.map(playRecordToArchivedEntry)
+                )
+              : mergePlaylogArchiveEntries([], recentRecords.map(playRecordToArchivedEntry));
+          const history = getChartScoreHistory(pool, data);
+          if (history.length < 2) return null;
+
+          const chrono = [...history].reverse();
+          const minAch = Math.min(...chrono.map((h) => h.entry.achievement));
+          const maxAch = Math.max(...chrono.map((h) => h.entry.achievement));
+          const span = Math.max(0.05, maxAch - minAch);
+          const netGain = Number(
+            (chrono[chrono.length - 1].entry.achievement - chrono[0].entry.achievement).toFixed(4)
+          );
+          const visibleHistory = showAllHistory ? history : history.slice(0, 5);
+
+          return (
+            <Box
+              sx={{
+                p: 1.75,
+                borderRadius: 4,
+                bgcolor: theme.m3.surfaceContainerLow,
+                border: `1px solid ${theme.m3.outlineVariant}`,
+              }}
+            >
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                spacing={1}
+                sx={{ mb: 1 }}
+              >
+                <Stack direction="row" spacing={0.75} alignItems="center">
+                  <HistoryRoundedIcon sx={{ fontSize: 17, color: 'primary.main' }} />
+                  <Typography variant="subtitle2" fontWeight={800}>
+                    Score History
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" className="mono-num">
+                    ({history.length})
+                  </Typography>
+                </Stack>
+                {netGain !== 0 && (
+                  <Chip
+                    size="small"
+                    className="mono-num"
+                    label={`${netGain > 0 ? '+' : ''}${netGain.toFixed(4)}%`}
+                    sx={{
+                      height: 20,
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      bgcolor:
+                        netGain > 0
+                          ? 'rgba(22, 163, 74, 0.16)'
+                          : theme.m3.surfaceContainerHighest,
+                      color: netGain > 0 ? 'success.main' : 'text.secondary',
+                    }}
+                  />
+                )}
+              </Stack>
+
+              {chrono.length >= 3 && (
+                <Box sx={{ width: '100%', height: 42, mb: 1 }}>
+                  <svg
+                    viewBox="0 0 280 42"
+                    width="100%"
+                    height="42"
+                    preserveAspectRatio="none"
+                    aria-label="Chart score trend"
+                  >
+                    <polyline
+                      fill="none"
+                      stroke={theme.palette.primary.main}
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={chrono
+                        .map((pt, idx) => {
+                          const x = 6 + (idx / Math.max(1, chrono.length - 1)) * 268;
+                          const y = 36 - ((pt.entry.achievement - minAch) / span) * 28;
+                          return `${x.toFixed(1)},${y.toFixed(1)}`;
+                        })
+                        .join(' ')}
+                    />
+                    {chrono.map((pt, idx) => {
+                      const x = 6 + (idx / Math.max(1, chrono.length - 1)) * 268;
+                      const y = 36 - ((pt.entry.achievement - minAch) / span) * 28;
+                      return (
+                        <circle
+                          key={pt.entry.key}
+                          cx={x}
+                          cy={y}
+                          r={idx === chrono.length - 1 ? 3.4 : 2.3}
+                          fill={theme.palette.primary.main}
+                        />
+                      );
+                    })}
+                  </svg>
+                </Box>
+              )}
+
+              <Stack spacing={0.6}>
+                {visibleHistory.map((pt) => {
+                  const rStyle = getRankStyle(pt.entry.rank);
+                  return (
+                    <Stack
+                      key={pt.entry.key}
+                      direction="row"
+                      alignItems="center"
+                      justifyContent="space-between"
+                      spacing={1}
+                      sx={{
+                        px: 1,
+                        py: 0.55,
+                        borderRadius: 1.5,
+                        bgcolor: theme.m3.surfaceContainerLowest,
+                      }}
+                    >
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        className="mono-num"
+                        sx={{ fontSize: '0.7rem' }}
+                      >
+                        {pt.entry.playedAt || 'Unknown date'}
+                      </Typography>
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        {pt.deltaFromPrevious !== null && pt.deltaFromPrevious !== 0 && (
+                          <Typography
+                            variant="caption"
+                            className="mono-num"
+                            fontWeight={700}
+                            sx={{
+                              fontSize: '0.68rem',
+                              color:
+                                pt.deltaFromPrevious > 0 ? 'success.main' : 'text.secondary',
+                            }}
+                          >
+                            {pt.deltaFromPrevious > 0 ? '+' : ''}
+                            {pt.deltaFromPrevious.toFixed(4)}%
+                          </Typography>
+                        )}
+                        <Typography variant="caption" className="mono-num" fontWeight={800}>
+                          {pt.entry.achievement.toFixed(4)}%
+                        </Typography>
+                        <Box
+                          className="mono-num"
+                          sx={{
+                            px: 0.55,
+                            py: '1px',
+                            borderRadius: 0.75,
+                            background: rStyle.bg,
+                            color: rStyle.color,
+                            fontSize: '0.6rem',
+                            fontWeight: 900,
+                            lineHeight: 1.2,
+                          }}
+                        >
+                          {pt.entry.rank}
+                        </Box>
+                      </Stack>
+                    </Stack>
+                  );
+                })}
+              </Stack>
+
+              {history.length > 5 && (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => setShowAllHistory((v) => !v)}
+                  sx={{ mt: 0.5, fontSize: '0.72rem', p: 0.25, minWidth: 0 }}
+                >
+                  {showAllHistory ? 'Show fewer' : `Show all ${history.length} plays`}
+                </Button>
+              )}
+            </Box>
+          );
+        })()}
 
         <Divider />
 
