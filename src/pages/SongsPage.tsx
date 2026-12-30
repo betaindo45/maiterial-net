@@ -61,7 +61,7 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import type { Difficulty, ServerId, SongScore } from '../types/maimai';
+import type { Difficulty, PlayerProfile, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -70,6 +70,7 @@ import {
 } from '../components/RatingBadge';
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { MarqueeText } from '../components/MarqueeText';
+import { LevelTierGridPanel } from '../components/LevelTierGridPanel';
 import { PlateTrackerPanel } from '../components/PlateTrackerPanel';
 import { RandomSongPickerPanel } from '../components/RandomSongPickerPanel';
 import { SkillProfilePanel } from '../components/SkillProfilePanel';
@@ -98,6 +99,7 @@ import { useBackHandler } from '../native/backNavigation';
 interface SongsPageProps {
   songs: SongScore[];
   activeServerId?: ServerId;
+  profile?: PlayerProfile | null;
   favoriteTitles?: Set<string>;
   favoritesLoaded?: boolean;
   onLoadFavorites?: () => Promise<void>;
@@ -607,6 +609,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
 export function SongsPage({
   songs,
   activeServerId = 'intl',
+  profile,
   favoriteTitles,
   favoritesLoaded = false,
   onLoadFavorites,
@@ -616,7 +619,7 @@ export function SongsPage({
 }: SongsPageProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
-  const [subMode, setSubMode] = useState<'library' | 'plates' | 'random' | 'skill'>('library');
+  const [subMode, setSubMode] = useState<'library' | 'tier' | 'plates' | 'random' | 'skill'>('library');
   const [diffFilter, setDiffFilter] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
   const [medalFilter, setMedalFilter] = useState<string>('all');
@@ -982,13 +985,21 @@ export function SongsPage({
           }}
         >
           <Tab value="library" label="Score Library" />
+          <Tab value="tier" label="Tier Grid" />
           <Tab value="skill" label="Skill Profile" />
           <Tab value="plates" label="Plate Tracker" />
           <Tab value="random" label="Random Picker" />
         </Tabs>
       </Box>
 
-      {subMode === 'skill' ? (
+      {subMode === 'tier' ? (
+        <LevelTierGridPanel
+          songs={songs}
+          activeServerId={activeServerId}
+          profile={profile}
+          onInspect={onInspect}
+        />
+      ) : subMode === 'skill' ? (
         <SkillProfilePanel songs={songs} />
       ) : subMode === 'plates' ? (
         <PlateTrackerPanel songs={songs} onInspect={onInspect} />

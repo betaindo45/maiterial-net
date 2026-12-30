@@ -1287,6 +1287,7 @@ export function App() {
               <SongsPage
                 songs={songs}
                 activeServerId={serverState?.activeServerId}
+                profile={profile}
                 favoriteTitles={favoriteTitles}
                 favoritesLoaded={Boolean(optionsData)}
                 onLoadFavorites={handleLoadFavorites}
