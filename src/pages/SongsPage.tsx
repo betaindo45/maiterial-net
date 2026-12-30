@@ -7,11 +7,17 @@ import {
   Chip,
   CircularProgress,
   Collapse,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Divider,
   FormControl,
   FormControlLabel,
   Grid2 as Grid,
   IconButton,
   InputLabel,
+  ListItemIcon,
+  ListItemText,
   Menu,
   MenuItem,
   Select,
@@ -49,6 +55,12 @@ import StickyNote2RoundedIcon from '@mui/icons-material/StickyNote2Rounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import FolderRoundedIcon from '@mui/icons-material/FolderRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import type { Difficulty, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -70,9 +82,18 @@ import {
   type LevelFilterMode,
   type SortDirection,
 } from '../utils/levelFilter';
-import { useGrindQueue } from '../utils/grindQueue';
+import {
+  DEFAULT_GRIND_FOLDER_ID,
+  useGrindQueue,
+  useSongFolders,
+} from '../utils/grindQueue';
+import {
+  buildSongAliasSearchText,
+  useCustomSongAliases,
+} from '../utils/songAliases';
 import { useChartNotes } from '../utils/chartNotes';
 import { useSongPlayCountCache } from '../utils/songPlayCountCache';
+import { useBackHandler } from '../native/backNavigation';
 
 interface SongsPageProps {
   songs: SongScore[];
@@ -606,7 +627,10 @@ export function SongsPage({
   const [maxConstantStr, setMaxConstantStr] = useState<string>('');
   const [genreFilter, setGenreFilter] = useState<string>('all');
   const [versionFilter, setVersionFilter] = useState<string>('all');
-  const [pinnedOnly, setPinnedOnly] = useState<boolean>(false);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>('all');
+  const [folderMenuAnchor, setFolderMenuAnchor] = useState<HTMLElement | null>(null);
+  const [folderManagerOpen, setFolderManagerOpen] = useState<boolean>(false);
+  const [newFolderName, setNewFolderName] = useState<string>('');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
   const [loadingFavorites, setLoadingFavorites] = useState<boolean>(false);
   const [nearDxStarOnly, setNearDxStarOnly] = useState<boolean>(false);
@@ -621,9 +645,27 @@ export function SongsPage({
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const grindQueue = useGrindQueue();
+  const songFolders = useSongFolders();
+  const customAliases = useCustomSongAliases();
   const chartNotes = useChartNotes();
   const playCountCache = useSongPlayCountCache();
   const catalogRegion: 'intl' | 'jp' = activeServerId === 'jp' ? 'jp' : 'intl';
+
+  useBackHandler(folderManagerOpen, () => setFolderManagerOpen(false));
+
+  const activeFolder = useMemo(
+    () =>
+      selectedFolderId === 'all'
+        ? null
+        : songFolders.folders.find((f) => f.id === selectedFolderId) || null,
+    [selectedFolderId, songFolders.folders]
+  );
+
+  useEffect(() => {
+    if (selectedFolderId !== 'all' && !activeFolder) {
+      setSelectedFolderId('all');
+    }
+  }, [selectedFolderId, activeFolder]);
 
   const getPlayCountLabel = useCallback(
     (song: SongScore): string | undefined => {
@@ -707,7 +749,7 @@ export function SongsPage({
     (genreFilter !== 'all' ? 1 : 0) +
     (versionFilter !== 'all' ? 1 : 0) +
     (medalFilter !== 'all' ? 1 : 0) +
-    (pinnedOnly ? 1 : 0) +
+    (selectedFolderId !== 'all' ? 1 : 0) +
     (favoritesOnly ? 1 : 0) +
     (nearDxStarOnly ? 1 : 0);
 
@@ -720,7 +762,7 @@ export function SongsPage({
     setGenreFilter('all');
     setVersionFilter('all');
     setMedalFilter('all');
-    setPinnedOnly(false);
+    setSelectedFolderId('all');
     setFavoritesOnly(false);
     setNearDxStarOnly(false);
     setShowUnplayed(false);
@@ -741,14 +783,14 @@ export function SongsPage({
 
   const deferredQuery = useDeferredValue(searchQuery);
 
-  // Precompute lowercase search haystacks once whenever songs array changes
+  // Precompute lowercase search haystacks (title, artist, metadata + offline kana->romaji & aliases)
   const indexedSongs = useMemo(
     () =>
       combinedSongs.map((s) => ({
         song: s,
-        hay: `${s.title} ${s.artist || ''} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.chartType === 'UTAGE' ? `utage ${s.utageType || ''}` : s.difficulty}`.toLowerCase(),
+        hay: `${s.title} ${s.artist || ''} ${buildSongAliasSearchText(s.title, s.artist, customAliases.aliases)} ${s.genre} ${s.version || ''} ${s.noteDesigner || ''} ${s.bpm || ''} ${s.level} ${s.chartType === 'UTAGE' ? `utage ${s.utageType || ''}` : s.difficulty}`.toLowerCase(),
       })),
-    [combinedSongs]
+    [combinedSongs, customAliases.aliases]
   );
 
   const genres = useMemo(() => {
@@ -779,7 +821,7 @@ export function SongsPage({
       const { song: s, hay } = indexedSongs[i];
       if (diffFilter !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== diffFilter)) continue;
       if (chartType !== 'ALL' && s.chartType !== chartType) continue;
-      if (pinnedOnly && !grindQueue.isPinned(s)) continue;
+      if (selectedFolderId !== 'all' && !songFolders.isInFolder(selectedFolderId, s)) continue;
       if (favoritesOnly && (!favoriteTitles || !favoriteTitles.has(s.title.trim().toLowerCase()))) continue;
       if (nearDxStarOnly && (s.isUnplayed || !isNearNextDxStar(s.dxScore, s.dxScoreMax))) continue;
       if (!matchesLevelRange(s, rangeCriteria)) continue;
@@ -839,11 +881,11 @@ export function SongsPage({
     deferredQuery,
     diffFilter,
     chartType,
-    pinnedOnly,
+    selectedFolderId,
+    songFolders,
     favoritesOnly,
     favoriteTitles,
     nearDxStarOnly,
-    grindQueue,
     levelMode,
     minLevel,
     maxLevel,
@@ -865,7 +907,7 @@ export function SongsPage({
     deferredQuery,
     diffFilter,
     chartType,
-    pinnedOnly,
+    selectedFolderId,
     favoritesOnly,
     nearDxStarOnly,
     levelMode,
@@ -1103,21 +1145,27 @@ export function SongsPage({
             })}
             <Chip
               icon={
-                pinnedOnly ? (
-                  <BookmarkRoundedIcon sx={{ fontSize: 16, color: '#fff !important' }} />
+                activeFolder ? (
+                  <FolderRoundedIcon sx={{ fontSize: 16, color: '#fff !important' }} />
                 ) : (
-                  <BookmarkBorderRoundedIcon sx={{ fontSize: 16 }} />
+                  <FolderOutlinedIcon sx={{ fontSize: 16 }} />
                 )
               }
-              label={`Grind List (${grindQueue.count})`}
-              onClick={() => setPinnedOnly((v) => !v)}
+              label={
+                activeFolder
+                  ? `${activeFolder.name} (${activeFolder.charts.length})`
+                  : songFolders.folders.length > 1
+                    ? `Folders (${songFolders.folders.length})`
+                    : `Grind List (${grindQueue.count})`
+              }
+              onClick={(e) => setFolderMenuAnchor(e.currentTarget)}
               sx={{
                 borderRadius: 999,
                 fontWeight: 700,
-                bgcolor: pinnedOnly ? '#D97706' : theme.m3.surfaceContainerHigh,
-                color: pinnedOnly ? '#fff' : theme.m3.onSurfaceVariant,
+                bgcolor: activeFolder ? '#D97706' : theme.m3.surfaceContainerHigh,
+                color: activeFolder ? '#fff' : theme.m3.onSurfaceVariant,
                 '&:hover': {
-                  bgcolor: pinnedOnly ? '#B45309' : theme.m3.surfaceContainerHighest,
+                  bgcolor: activeFolder ? '#B45309' : theme.m3.surfaceContainerHighest,
                 },
               }}
             />
@@ -1680,6 +1728,175 @@ export function SongsPage({
       )}
         </>
       )}
+
+      {/* Compact Folder Filter Dropdown Menu */}
+      <Menu
+        anchorEl={folderMenuAnchor}
+        open={Boolean(folderMenuAnchor)}
+        onClose={() => setFolderMenuAnchor(null)}
+      >
+        <MenuItem
+          selected={selectedFolderId === 'all'}
+          onClick={() => {
+            setSelectedFolderId('all');
+            setFolderMenuAnchor(null);
+          }}
+        >
+          <ListItemIcon>
+            {selectedFolderId === 'all' ? <CheckRoundedIcon fontSize="small" /> : null}
+          </ListItemIcon>
+          <ListItemText>All Charts</ListItemText>
+        </MenuItem>
+        {songFolders.folders.map((folder) => {
+          const isSelected = selectedFolderId === folder.id;
+          return (
+            <MenuItem
+              key={folder.id}
+              selected={isSelected}
+              onClick={() => {
+                setSelectedFolderId(isSelected ? 'all' : folder.id);
+                setFolderMenuAnchor(null);
+              }}
+            >
+              <ListItemIcon>
+                {isSelected ? (
+                  <CheckRoundedIcon fontSize="small" />
+                ) : folder.id === DEFAULT_GRIND_FOLDER_ID ? (
+                  <BookmarkBorderRoundedIcon fontSize="small" />
+                ) : (
+                  <FolderOutlinedIcon fontSize="small" />
+                )}
+              </ListItemIcon>
+              <ListItemText>{`${folder.name} (${folder.charts.length})`}</ListItemText>
+            </MenuItem>
+          );
+        })}
+        <Divider />
+        <MenuItem
+          onClick={() => {
+            setFolderMenuAnchor(null);
+            setFolderManagerOpen(true);
+          }}
+        >
+          <ListItemIcon>
+            <AddRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>Manage Folders…</ListItemText>
+        </MenuItem>
+      </Menu>
+
+      {/* Compact Custom Folder Manager Dialog */}
+      <Dialog
+        open={folderManagerOpen}
+        onClose={() => setFolderManagerOpen(false)}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle sx={{ pb: 1, pr: 1.5 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <Stack direction="row" spacing={0.8} alignItems="center">
+              <FolderRoundedIcon fontSize="small" color="primary" />
+              <Typography variant="subtitle1" fontWeight={800}>
+                Song Folders
+              </Typography>
+            </Stack>
+            <IconButton
+              size="small"
+              aria-label="Close song folders"
+              onClick={() => setFolderManagerOpen(false)}
+            >
+              <CloseRoundedIcon fontSize="small" />
+            </IconButton>
+          </Stack>
+        </DialogTitle>
+        <DialogContent sx={{ pt: '4px !important', pb: 2.5 }}>
+          <Stack spacing={1.5}>
+            <Stack
+              component="form"
+              direction="row"
+              spacing={1}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const created = songFolders.createFolder(newFolderName);
+                if (created) {
+                  setNewFolderName('');
+                }
+              }}
+            >
+              <TextField
+                size="small"
+                fullWidth
+                placeholder="New folder (e.g. Warmup, 13+ Grind)..."
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value.slice(0, 32))}
+                slotProps={{ htmlInput: { maxLength: 32, 'aria-label': 'New folder name' } }}
+              />
+              <Button
+                type="submit"
+                size="small"
+                variant="contained"
+                disabled={!newFolderName.trim()}
+                sx={{ flexShrink: 0, px: 2 }}
+              >
+                Add
+              </Button>
+            </Stack>
+
+            <Stack spacing={0.75}>
+              {songFolders.folders.map((folder) => (
+                <Stack
+                  key={folder.id}
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
+                  sx={{
+                    px: 1.4,
+                    py: 0.9,
+                    borderRadius: 3,
+                    bgcolor: theme.m3.surfaceContainerLow,
+                    border: `1px solid ${theme.m3.outlineVariant}55`,
+                  }}
+                >
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    alignItems="center"
+                    sx={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
+                    onClick={() => {
+                      setSelectedFolderId(folder.id);
+                      setFolderManagerOpen(false);
+                    }}
+                  >
+                    {folder.id === DEFAULT_GRIND_FOLDER_ID ? (
+                      <BookmarkRoundedIcon fontSize="small" sx={{ color: '#D97706' }} />
+                    ) : (
+                      <FolderRoundedIcon fontSize="small" color="primary" />
+                    )}
+                    <Typography variant="body2" fontWeight={700} noWrap>
+                      {folder.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" className="mono-num">
+                      ({folder.charts.length})
+                    </Typography>
+                  </Stack>
+
+                  {folder.id !== DEFAULT_GRIND_FOLDER_ID && (
+                    <IconButton
+                      size="small"
+                      color="error"
+                      aria-label={`Delete folder ${folder.name}`}
+                      onClick={() => songFolders.deleteFolder(folder.id)}
+                    >
+                      <DeleteOutlineRoundedIcon fontSize="small" />
+                    </IconButton>
+                  )}
+                </Stack>
+              ))}
+            </Stack>
+          </Stack>
+        </DialogContent>
+      </Dialog>
     </Stack>
   );
 }

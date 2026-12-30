@@ -38,6 +38,9 @@ import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import type {
   ChartType,
   Difficulty,
@@ -62,7 +65,11 @@ import {
 } from '../utils/rating';
 import { maimaiApi } from '../services/api';
 import { toSafeExternalHttpUrl } from '../utils/safeUrl';
-import { useGrindQueue } from '../utils/grindQueue';
+import { useGrindQueue, useSongFolders } from '../utils/grindQueue';
+import {
+  getCuratedAliasesForSong,
+  useCustomSongAliases,
+} from '../utils/songAliases';
 import {
   buildYouTubeChartSearchUrl,
   computeChartTolerances,
@@ -173,7 +180,13 @@ export function ScoreDetailSheet({
   const [loadingSongDetail, setLoadingSongDetail] = useState(false);
   const [togglingFavorite, setTogglingFavorite] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [newFolderDraft, setNewFolderDraft] = useState('');
+  const [aliasEditorOpen, setAliasEditorOpen] = useState(false);
+  const [aliasDraft, setAliasDraft] = useState('');
   const grindQueue = useGrindQueue();
+  const songFolders = useSongFolders();
+  const customAliases = useCustomSongAliases();
   const chartNotes = useChartNotes();
   const playCountCache = useSongPlayCountCache();
 
@@ -196,6 +209,10 @@ export function ScoreDetailSheet({
     setNoteDraft(chartNotes.getNote(item.data));
     setLiveDetail(null);
     setTogglingFavorite(false);
+    setFolderPickerOpen(false);
+    setNewFolderDraft('');
+    setAliasEditorOpen(false);
+    setAliasDraft('');
 
     const nextSongKey = `${normalizeSongTitle(item.data.title)}::${item.data.chartType}`;
     const sameSongDetailLoaded = songDetailKeyRef.current === nextSongKey;
@@ -1161,6 +1178,195 @@ export function ScoreDetailSheet({
               </Stack>
             </Stack>
           )}
+
+          {/* Compact Inline Folders & Custom Search Aliases (no extra card) */}
+          {(() => {
+            const assignedFolders = songFolders.getFoldersForChart(data);
+            const songCustomAliases = customAliases.getForSong(data.title);
+            const curatedHint = getCuratedAliasesForSong(data.title)[0];
+            return (
+              <Box sx={{ mt: 1.2, pt: 1.1, borderTop: `1px solid ${theme.m3.outlineVariant}44` }}>
+                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap alignItems="center">
+                  {assignedFolders.map((f) => (
+                    <Chip
+                      key={f.id}
+                      size="small"
+                      icon={<FolderOutlinedIcon sx={{ fontSize: '13px !important' }} />}
+                      label={f.name}
+                      onDelete={() => songFolders.toggleChart(f.id, data)}
+                      sx={{
+                        height: 24,
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        borderRadius: 999,
+                        bgcolor: theme.m3.primaryContainer,
+                        color: theme.m3.onPrimaryContainer,
+                      }}
+                    />
+                  ))}
+                  {songCustomAliases.map((alias) => (
+                    <Chip
+                      key={alias}
+                      size="small"
+                      icon={<LocalOfferOutlinedIcon sx={{ fontSize: '13px !important' }} />}
+                      label={alias}
+                      onDelete={() => customAliases.remove(data.title, alias)}
+                      sx={{
+                        height: 24,
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        borderRadius: 999,
+                        bgcolor: theme.m3.secondaryContainer,
+                        color: theme.m3.onSecondaryContainer,
+                      }}
+                    />
+                  ))}
+                  <Chip
+                    size="small"
+                    clickable
+                    icon={<AddRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                    label="Folder"
+                    onClick={() => {
+                      setFolderPickerOpen((v) => !v);
+                      setAliasEditorOpen(false);
+                    }}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor: folderPickerOpen
+                        ? theme.m3.primaryContainer
+                        : theme.m3.surfaceContainerHigh,
+                      color: folderPickerOpen
+                        ? theme.m3.onPrimaryContainer
+                        : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                  <Chip
+                    size="small"
+                    clickable
+                    icon={<AddRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                    label="Nickname"
+                    onClick={() => {
+                      setAliasEditorOpen((v) => !v);
+                      setFolderPickerOpen(false);
+                    }}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      bgcolor: aliasEditorOpen
+                        ? theme.m3.secondaryContainer
+                        : theme.m3.surfaceContainerHigh,
+                      color: aliasEditorOpen
+                        ? theme.m3.onSecondaryContainer
+                        : theme.m3.onSurfaceVariant,
+                    }}
+                  />
+                </Stack>
+
+                {folderPickerOpen && (
+                  <Stack spacing={0.9} sx={{ mt: 1 }}>
+                    <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap>
+                      {songFolders.folders.map((f) => {
+                        const active = songFolders.isInFolder(f.id, data);
+                        return (
+                          <Chip
+                            key={f.id}
+                            size="small"
+                            clickable
+                            label={f.name}
+                            onClick={() => songFolders.toggleChart(f.id, data)}
+                            sx={{
+                              height: 26,
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              borderRadius: 999,
+                              bgcolor: active
+                                ? theme.palette.primary.main
+                                : theme.m3.surfaceContainerHigh,
+                              color: active ? '#fff' : theme.m3.onSurfaceVariant,
+                            }}
+                          />
+                        );
+                      })}
+                    </Stack>
+                    <Stack
+                      component="form"
+                      direction="row"
+                      spacing={0.8}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const created = songFolders.createFolder(newFolderDraft);
+                        if (created) {
+                          songFolders.toggleChart(created.id, data);
+                          setNewFolderDraft('');
+                        }
+                      }}
+                    >
+                      <TextField
+                        size="small"
+                        fullWidth
+                        placeholder="Create folder & add (e.g. Warmup)..."
+                        value={newFolderDraft}
+                        onChange={(e) => setNewFolderDraft(e.target.value.slice(0, 32))}
+                        slotProps={{ htmlInput: { maxLength: 32, 'aria-label': 'Create folder' } }}
+                      />
+                      <Button
+                        type="submit"
+                        size="small"
+                        variant="contained"
+                        disabled={!newFolderDraft.trim()}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        Add
+                      </Button>
+                    </Stack>
+                  </Stack>
+                )}
+
+                {aliasEditorOpen && (
+                  <Stack
+                    component="form"
+                    direction="row"
+                    spacing={0.8}
+                    sx={{ mt: 1 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!aliasDraft.trim()) return;
+                      customAliases.add(data.title, aliasDraft);
+                      setAliasDraft('');
+                      setAliasEditorOpen(false);
+                    }}
+                  >
+                    <TextField
+                      size="small"
+                      fullWidth
+                      placeholder={
+                        curatedHint
+                          ? `Add search nickname (built-in: ${curatedHint})...`
+                          : 'Add custom search nickname...'
+                      }
+                      value={aliasDraft}
+                      onChange={(e) => setAliasDraft(e.target.value.slice(0, 40))}
+                      slotProps={{ htmlInput: { maxLength: 40, 'aria-label': 'Custom search nickname' } }}
+                    />
+                    <Button
+                      type="submit"
+                      size="small"
+                      variant="contained"
+                      disabled={!aliasDraft.trim()}
+                      sx={{ flexShrink: 0 }}
+                    >
+                      Save
+                    </Button>
+                  </Stack>
+                )}
+              </Box>
+            );
+          })()}
         </Box>
 
         {/* Note Tolerance Calculator (maimai DX 101% Achievement & DX Score ★ modes) */}

@@ -515,7 +515,7 @@ export function AppShell({
                 size="small"
                 value={globalSearch}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search songs, artists, BPM, levels…"
+                placeholder="Search songs, romaji, aliases, artists, BPM…"
                 sx={{
                   '& .MuiOutlinedInput-root': {
                     borderRadius: 999,
@@ -636,7 +636,7 @@ export function AppShell({
                 size="small"
                 value={globalSearch}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search songs, artists, BPM, levels…"
+                placeholder="Search songs, romaji, aliases, artists, BPM…"
                 sx={{
                   flex: 1,
                   maxWidth: 440,

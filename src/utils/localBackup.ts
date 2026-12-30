@@ -1,5 +1,16 @@
 import type { M3SeedId } from '../theme/m3Theme.js';
-import { getGrindQueueKeys, replaceGrindQueue } from './grindQueue.js';
+import {
+  DEFAULT_GRIND_FOLDER_ID,
+  getAllSongFolders,
+  getGrindQueueKeys,
+  replaceAllSongFolders,
+  replaceGrindQueue,
+  type SongFolder,
+} from './grindQueue.js';
+import {
+  getAllCustomSongAliases,
+  replaceAllCustomSongAliases,
+} from './songAliases.js';
 import { getAllChartNotes, replaceAllChartNotes } from './chartNotes.js';
 import {
   getAllPlayTimings,
@@ -34,6 +45,8 @@ export interface MaiterialLocalBackup {
   version: 1;
   exportedAt: string;
   grindQueue: string[];
+  songFolders?: SongFolder[];
+  songAliases?: Record<string, string[]>;
   chartNotes: Record<string, string>;
   sessionTiming: Record<string, CachedPlayTiming>;
   songPlayCounts?: Record<string, CachedSongPlayCount>;
@@ -69,6 +82,8 @@ export function buildLocalBackup(preferences: BackupPreferences): MaiterialLocal
     version: 1,
     exportedAt: new Date().toISOString(),
     grindQueue: Array.from(getGrindQueueKeys()),
+    songFolders: getAllSongFolders().map((f) => ({ ...f, charts: [...f.charts] })),
+    songAliases: { ...getAllCustomSongAliases() },
     chartNotes: { ...getAllChartNotes() },
     sessionTiming: { ...getAllPlayTimings() },
     songPlayCounts: { ...getAllSongPlayCounts() },
@@ -111,6 +126,33 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
   const grindQueue = Array.isArray(obj.grindQueue)
     ? obj.grindQueue.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 200)
     : [];
+
+  const songFolders: SongFolder[] | undefined = Array.isArray(obj.songFolders)
+    ? obj.songFolders
+        .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object' && !Array.isArray(f)))
+        .slice(0, 20)
+        .map((f) => ({
+          id: typeof f.id === 'string' ? f.id.trim().slice(0, 48) : '',
+          name: typeof f.name === 'string' ? f.name.trim().slice(0, 32) : '',
+          charts: Array.isArray(f.charts)
+            ? f.charts.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).slice(0, 200)
+            : [],
+          ...(f.id === DEFAULT_GRIND_FOLDER_ID ? { isDefault: true } : {}),
+        }))
+        .filter((f) => f.id && f.name)
+    : undefined;
+
+  const rawAliases = cleanPlainObject<unknown>(obj.songAliases);
+  const songAliases: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(rawAliases)) {
+    if (Array.isArray(v)) {
+      const cleaned = v
+        .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+        .map((a) => a.trim().slice(0, 40))
+        .slice(0, 5);
+      if (cleaned.length > 0) songAliases[k] = cleaned;
+    }
+  }
 
   const rawNotes = cleanPlainObject<unknown>(obj.chartNotes);
   const chartNotes: Record<string, string> = {};
@@ -195,6 +237,8 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
     version: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     grindQueue,
+    ...(songFolders && songFolders.length > 0 ? { songFolders } : {}),
+    ...(Object.keys(songAliases).length > 0 ? { songAliases } : {}),
     chartNotes,
     sessionTiming,
     songPlayCounts,
@@ -219,14 +263,46 @@ export function applyLocalBackup(
   strategy: 'merge' | 'replace'
 ): BackupPreferences {
   if (strategy === 'replace') {
-    replaceGrindQueue(backup.grindQueue);
+    if (backup.songFolders && backup.songFolders.length > 0) {
+      replaceAllSongFolders(backup.songFolders, backup.grindQueue);
+    } else {
+      replaceGrindQueue(backup.grindQueue);
+    }
+    if (backup.songAliases) replaceAllCustomSongAliases(backup.songAliases);
     replaceAllChartNotes(backup.chartNotes);
     replaceAllPlayTimings(backup.sessionTiming);
     if (backup.songPlayCounts) replaceAllSongPlayCounts(backup.songPlayCounts);
     importAllProgressHistory(backup.progressHistory, 'replace');
   } else {
-    const mergedGrind = Array.from(new Set([...getGrindQueueKeys(), ...backup.grindQueue]));
-    replaceGrindQueue(mergedGrind);
+    if (backup.songFolders && backup.songFolders.length > 0) {
+      const existing = getAllSongFolders();
+      const byId = new Map<string, SongFolder>(
+        existing.map((f) => [f.id, { ...f, charts: [...f.charts] }])
+      );
+      for (const incoming of backup.songFolders) {
+        const cur = byId.get(incoming.id);
+        if (cur) {
+          cur.charts = Array.from(new Set([...cur.charts, ...incoming.charts]));
+        } else {
+          byId.set(incoming.id, { ...incoming, charts: [...incoming.charts] });
+        }
+      }
+      const grind = byId.get(DEFAULT_GRIND_FOLDER_ID);
+      if (grind) {
+        grind.charts = Array.from(new Set([...grind.charts, ...backup.grindQueue]));
+      }
+      replaceAllSongFolders(Array.from(byId.values()));
+    } else {
+      const mergedGrind = Array.from(new Set([...getGrindQueueKeys(), ...backup.grindQueue]));
+      replaceGrindQueue(mergedGrind);
+    }
+    if (backup.songAliases) {
+      const mergedAliases = { ...getAllCustomSongAliases() };
+      for (const [k, list] of Object.entries(backup.songAliases)) {
+        mergedAliases[k] = Array.from(new Set([...(mergedAliases[k] || []), ...list])).slice(0, 5);
+      }
+      replaceAllCustomSongAliases(mergedAliases);
+    }
     replaceAllChartNotes({ ...getAllChartNotes(), ...backup.chartNotes });
     replaceAllPlayTimings({ ...getAllPlayTimings(), ...backup.sessionTiming });
     if (backup.songPlayCounts) {

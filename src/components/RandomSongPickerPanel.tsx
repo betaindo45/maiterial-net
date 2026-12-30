@@ -30,6 +30,7 @@ import {
   TRADITIONAL_LEVELS,
   type LevelFilterMode,
 } from '../utils/levelFilter';
+import { useSongFolders } from '../utils/grindQueue';
 
 type PracticeStatus = 'any' | 'under-sss' | 'under-sss+' | 'no-fc' | 'no-ap';
 
@@ -59,10 +60,12 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
   const [difficulty, setDifficulty] = useState<'All' | Difficulty>('All');
   const [chartType, setChartType] = useState<'ALL' | 'DX' | 'STD' | 'UTAGE'>('ALL');
   const [versionFilter, setVersionFilter] = useState<string>('all');
+  const [folderFilter, setFolderFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<PracticeStatus>('any');
   const [pickCount, setPickCount] = useState<1 | 3 | 4>(3);
   const [picked, setPicked] = useState<SongScore[]>([]);
   const [rollNumber, setRollNumber] = useState(0);
+  const songFolders = useSongFolders();
 
   const versionOptions = useMemo(() => {
     const set = new Set<string>();
@@ -85,6 +88,7 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
       if (!matchesLevelRange(s, rangeCriteria)) return false;
       if (difficulty !== 'All' && (s.chartType === 'UTAGE' || s.difficulty !== difficulty)) return false;
       if (chartType !== 'ALL' && s.chartType !== chartType) return false;
+      if (folderFilter !== 'all' && !songFolders.isInFolder(folderFilter, s)) return false;
       if (versionFilter !== 'all' && (s.version || '').trim() !== versionFilter) return false;
       if (statusFilter === 'under-sss' && s.achievement >= 100.0) return false;
       if (statusFilter === 'under-sss+' && s.achievement >= 100.5) return false;
@@ -92,7 +96,7 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
       if (statusFilter === 'no-ap' && (s.fc === 'AP' || s.fc === 'AP+')) return false;
       return true;
     });
-  }, [songs, levelMode, minLevel, maxLevel, levelRange, difficulty, chartType, versionFilter, statusFilter]);
+  }, [songs, levelMode, minLevel, maxLevel, levelRange, difficulty, chartType, folderFilter, songFolders, versionFilter, statusFilter]);
 
   const handleRollAll = () => {
     const prevSet = new Set(picked);
@@ -301,6 +305,20 @@ export function RandomSongPickerPanel({ songs, onInspect }: RandomSongPickerPane
                   4 Tracks
                 </ToggleButton>
               </ToggleButtonGroup>
+
+              <Select
+                size="small"
+                value={folderFilter}
+                onChange={(e) => setFolderFilter(e.target.value)}
+                sx={{ minWidth: 148, fontSize: '0.8rem' }}
+              >
+                <MenuItem value="all">All Folders</MenuItem>
+                {songFolders.folders.map((f) => (
+                  <MenuItem key={f.id} value={f.id}>
+                    {`${f.name} (${f.charts.length})`}
+                  </MenuItem>
+                ))}
+              </Select>
             </Stack>
 
             <Button
