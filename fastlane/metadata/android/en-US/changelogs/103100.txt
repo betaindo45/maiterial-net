@@ -1,0 +1,5 @@
+- Decluttered Recent Plays so play cards start above the fold, moving Offset Analyzer into a dialog
+- Added offline Romaji, curated alias, and custom nickname search plus custom Song Folders
+- Added Level Tier Grid subtab in Songs grouped by 0.1 chart constant with PNG export
+- Added B50 Next-Version Reset Preview dialog with projected B15 recovery slider
+- Added Permanent Playlog Archive (2,000 plays), 26-week Activity Heatmap, and per-song Score History
