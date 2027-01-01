@@ -6,8 +6,6 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Dialog,
-  DialogContent,
   Divider,
   Drawer,
   IconButton,
@@ -90,6 +88,7 @@ interface AppShellProps {
   onChangeSection: (section: NavSection) => void;
   globalSearch: string;
   onGlobalSearchChange: (q: string) => void;
+  onFocusSongSearch: () => void;
   isLive: boolean;
   activeServerId: ServerId;
   autoSwitch: boolean;
@@ -113,6 +112,7 @@ export function AppShell({
   onChangeSection,
   globalSearch,
   onGlobalSearchChange,
+  onFocusSongSearch,
   isLive,
   activeServerId,
   autoSwitch,
@@ -137,13 +137,11 @@ export function AppShell({
   const showInlineSearch = isTabletUp;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [syncMenuAnchor, setSyncMenuAnchor] = useState<HTMLElement | null>(null);
-  const [searchPopupOpen, setSearchPopupOpen] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
   const pullStartYRef = useRef<number | null>(null);
   const pullDistanceRef = useRef(0);
 
   useBackHandler(mobileMenuOpen, () => setMobileMenuOpen(false));
-  useBackHandler(searchPopupOpen, () => setSearchPopupOpen(false));
 
   // Native-feeling pull-to-refresh gesture on touch devices when at top of page
   useEffect(() => {
@@ -199,7 +197,6 @@ export function AppShell({
   }, [onRefresh, refreshing, fullSyncActive]);
 
   const railWidth = isDesktop ? 236 : isTabletUp ? 88 : 0;
-  const QUICK_SEARCH_CHIPS = ['14+', '14', '13+', 'Re:MASTER', 'DX'];
 
   const handleSearchChange = (value: string) => {
     onGlobalSearchChange(value);
@@ -522,115 +519,6 @@ export function AppShell({
         </Stack>
       </Drawer>
 
-      {/* Mobile / Narrow-Screen Search Popup Dialog */}
-      <Dialog
-        open={searchPopupOpen}
-        onClose={() => setSearchPopupOpen(false)}
-        fullWidth
-        maxWidth="sm"
-        sx={{
-          '& .MuiDialog-container': {
-            alignItems: 'flex-start',
-            pt: { xs: 2, sm: 6 },
-          },
-        }}
-        PaperProps={{
-          sx: {
-            m: { xs: 1.5, sm: 3 },
-            width: { xs: 'calc(100% - 24px)', sm: '100%' },
-            borderRadius: 5,
-            bgcolor: theme.m3.surfaceContainerHigh,
-          },
-        }}
-      >
-        <DialogContent sx={{ p: { xs: 1.75, sm: 2.25 } }}>
-          <Stack spacing={1.5}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between">
-              <Typography variant="subtitle2" fontWeight={800}>
-                Search Songs &amp; Charts
-              </Typography>
-              <IconButton
-                size="small"
-                onClick={() => setSearchPopupOpen(false)}
-                aria-label="Close search popup"
-              >
-                <CloseRoundedIcon fontSize="small" />
-              </IconButton>
-            </Stack>
-
-            <Box
-              component="form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (globalSearch.trim() && section !== 'songs') {
-                  onChangeSection('songs');
-                }
-                setSearchPopupOpen(false);
-              }}
-            >
-              <TextField
-                autoFocus
-                fullWidth
-                size="small"
-                value={globalSearch}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Search songs, romaji, aliases, artists, BPM…"
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    borderRadius: 999,
-                    bgcolor: theme.m3.surfaceContainerLowest,
-                  },
-                }}
-                slotProps={{
-                  input: {
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchRoundedIcon fontSize="small" color="action" />
-                      </InputAdornment>
-                    ),
-                    endAdornment: globalSearch ? (
-                      <InputAdornment position="end">
-                        <IconButton
-                          size="small"
-                          edge="end"
-                          aria-label="Clear search"
-                          onClick={() => onGlobalSearchChange('')}
-                        >
-                          <CloseRoundedIcon fontSize="small" />
-                        </IconButton>
-                      </InputAdornment>
-                    ) : undefined,
-                  },
-                }}
-              />
-            </Box>
-
-            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap alignItems="center">
-              <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                Quick:
-              </Typography>
-              {QUICK_SEARCH_CHIPS.map((q) => (
-                <Chip
-                  key={q}
-                  size="small"
-                  label={q}
-                  onClick={() => {
-                    handleSearchChange(q);
-                    setSearchPopupOpen(false);
-                  }}
-                  sx={{
-                    borderRadius: 999,
-                    fontWeight: 700,
-                    bgcolor: theme.m3.secondaryContainer,
-                    color: theme.m3.onSecondaryContainer,
-                  }}
-                />
-              ))}
-            </Stack>
-          </Stack>
-        </DialogContent>
-      </Dialog>
-
       {/* Main Content Area */}
       <Box
         sx={{
@@ -689,7 +577,7 @@ export function AppShell({
               </Stack>
             )}
 
-            {/* Inline Pill Search Bar on md+ screens; hidden on narrow/phone screens in favor of popup button */}
+            {/* Inline Pill Search Bar on md+ screens; mobile uses inline bar in SongsPage + top bar shortcut */}
             {showInlineSearch && (
               <TextField
                 size="small"
@@ -714,6 +602,18 @@ export function AppShell({
                         <SearchRoundedIcon fontSize="small" color="action" />
                       </InputAdornment>
                     ),
+                    endAdornment: globalSearch ? (
+                      <InputAdornment position="end">
+                        <IconButton
+                          size="small"
+                          edge="end"
+                          aria-label="Clear search"
+                          onClick={() => onGlobalSearchChange('')}
+                        >
+                          <CloseRoundedIcon fontSize="small" />
+                        </IconButton>
+                      </InputAdornment>
+                    ) : undefined,
                   },
                 }}
               />
@@ -729,11 +629,17 @@ export function AppShell({
               sx={{ flexShrink: 0 }}
             >
               {!showInlineSearch && (
-                <Tooltip title="Search songs, artists, BPM, levels">
+                <Tooltip
+                  title={
+                    section === 'songs'
+                      ? 'Focus song search'
+                      : 'Jump to Songs search'
+                  }
+                >
                   <IconButton
                     size={isSmallPhone ? 'small' : 'medium'}
-                    onClick={() => setSearchPopupOpen(true)}
-                    aria-label="Open search"
+                    onClick={onFocusSongSearch}
+                    aria-label={section === 'songs' ? 'Focus song search' : 'Go to song search'}
                     sx={{
                       bgcolor: globalSearch.trim()
                         ? theme.m3.primaryContainer

@@ -252,6 +252,28 @@ export function App() {
   );
 
   const [globalSearch, setGlobalSearch] = useState('');
+  const [focusSongSearchPending, setFocusSongSearchPending] = useState(false);
+
+  const handleFocusSongSearch = useCallback(() => {
+    if (section !== 'songs') {
+      handleChangeSection('songs');
+      setFocusSongSearchPending(true);
+      return;
+    }
+    const existingInput = document.getElementById(
+      'songs-inline-search-input'
+    ) as HTMLInputElement | null;
+    if (existingInput) {
+      existingInput.focus({ preventScroll: true });
+      existingInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    setFocusSongSearchPending(true);
+  }, [section, handleChangeSection]);
+
+  const handleSongSearchFocusHandled = useCallback(() => {
+    setFocusSongSearchPending(false);
+  }, []);
   const [connectOpen, setConnectOpen] = useState(false);
   const [sessionExpiredPrompt, setSessionExpiredPrompt] = useState(false);
   const sessionExpiredPromptRef = useRef(false);
@@ -1801,6 +1823,7 @@ export function App() {
         onChangeSection={handleChangeSection}
         globalSearch={globalSearch}
         onGlobalSearchChange={setGlobalSearch}
+        onFocusSongSearch={handleFocusSongSearch}
         isLive={isLive}
         activeServerId={serverState?.activeServerId || 'intl'}
         autoSwitch={serverState?.autoSwitch ?? true}
@@ -2113,7 +2136,10 @@ export function App() {
                 favoritesLoaded={Boolean(optionsData)}
                 onLoadFavorites={handleLoadFavorites}
                 searchQuery={globalSearch}
+                onSearchChange={setGlobalSearch}
                 onClearSearch={() => setGlobalSearch('')}
+                focusSearchRequest={focusSongSearchPending}
+                onFocusSearchHandled={handleSongSearchFocusHandled}
                 onInspect={setInspectItem}
               />
             )}

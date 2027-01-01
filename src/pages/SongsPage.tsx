@@ -15,6 +15,7 @@ import {
   FormControlLabel,
   Grid2 as Grid,
   IconButton,
+  InputAdornment,
   InputLabel,
   ListItemIcon,
   ListItemText,
@@ -61,6 +62,7 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import type { Difficulty, PlayerProfile, PlayRecord, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -116,7 +118,10 @@ interface SongsPageProps {
   favoritesLoaded?: boolean;
   onLoadFavorites?: () => Promise<void>;
   searchQuery: string;
+  onSearchChange: (q: string) => void;
   onClearSearch: () => void;
+  focusSearchRequest?: boolean;
+  onFocusSearchHandled?: () => void;
   onInspect: (item: InspectableItem) => void;
 }
 
@@ -627,7 +632,10 @@ export function SongsPage({
   favoritesLoaded = false,
   onLoadFavorites,
   searchQuery,
+  onSearchChange,
   onClearSearch,
+  focusSearchRequest = false,
+  onFocusSearchHandled,
   onInspect,
 }: SongsPageProps) {
   const theme = useTheme();
@@ -660,6 +668,8 @@ export function SongsPage({
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const prevSearchQueryRef = useRef<string>(searchQuery);
   const grindQueue = useGrindQueue();
   const songFolders = useSongFolders();
   const customAliases = useCustomSongAliases();
@@ -680,6 +690,30 @@ export function SongsPage({
   }, [profile?.source, playlogArchive.entries, recentRecords]);
 
   useBackHandler(folderManagerOpen, () => setFolderManagerOpen(false));
+
+  // Switch back to Score Library when the user edits search from the desktop AppBar while on another subtab
+  useEffect(() => {
+    const prev = prevSearchQueryRef.current;
+    prevSearchQueryRef.current = searchQuery;
+    if (searchQuery !== prev && searchQuery.trim() && subMode !== 'library') {
+      setSubMode('library');
+    }
+  }, [searchQuery, subMode]);
+
+  // Handle top-bar search icon tap: switch to Score Library, scroll to inline bar, and focus
+  useEffect(() => {
+    if (!focusSearchRequest) return;
+    if (subMode !== 'library') {
+      setSubMode('library');
+      return;
+    }
+    const input = searchInputRef.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    onFocusSearchHandled?.();
+  }, [focusSearchRequest, subMode, onFocusSearchHandled]);
 
   const activeFolder = useMemo(
     () =>
@@ -1035,6 +1069,80 @@ export function SongsPage({
           {/* Compact Controls + Filter Surface */}
           <Card>
         <CardContent sx={{ p: { xs: 1.5, sm: 2.25 } }}>
+          {isMobile && (
+            <TextField
+              fullWidth
+              size="small"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  searchInputRef.current?.blur();
+                }
+              }}
+              placeholder="Search songs, romaji, aliases, artists, BPM…"
+              inputRef={searchInputRef}
+              sx={{
+                mb: 1.4,
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: 999,
+                  bgcolor: theme.m3.surfaceContainerLowest,
+                  '& fieldset': {
+                    borderColor: searchQuery.trim()
+                      ? theme.palette.primary.main
+                      : `${theme.m3.outlineVariant}88`,
+                  },
+                  '&:hover fieldset': { borderColor: theme.m3.outline },
+                  '&.Mui-focused fieldset': { borderColor: theme.palette.primary.main },
+                },
+              }}
+              slotProps={{
+                htmlInput: {
+                  id: 'songs-inline-search-input',
+                  enterKeyHint: 'search',
+                },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchRoundedIcon
+                        fontSize="small"
+                        color={searchQuery.trim() ? 'primary' : 'action'}
+                      />
+                    </InputAdornment>
+                  ),
+                  endAdornment: searchQuery ? (
+                    <InputAdornment position="end">
+                      <Chip
+                        size="small"
+                        label={filtered.length.toLocaleString()}
+                        className="mono-num"
+                        sx={{
+                          height: 22,
+                          mr: 0.4,
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          bgcolor: theme.m3.primaryContainer,
+                          color: theme.m3.onPrimaryContainer,
+                        }}
+                      />
+                      <IconButton
+                        size="small"
+                        edge="end"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          onClearSearch();
+                          searchInputRef.current?.focus();
+                        }}
+                      >
+                        <CloseRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : undefined,
+                },
+              }}
+            />
+          )}
+
           <Stack
             direction="row"
             justifyContent="space-between"
@@ -1045,7 +1153,7 @@ export function SongsPage({
             sx={{ mb: 1.4 }}
           >
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-              {searchQuery && (
+              {!isMobile && searchQuery && (
                 <Chip
                   label={`Query: "${searchQuery}"`}
                   onDelete={onClearSearch}
@@ -1618,6 +1726,33 @@ export function SongsPage({
             <Typography variant="body2" color="text.secondary">
               Try relaxing your difficulty, level, or search criteria.
             </Typography>
+            {searchQuery.trim() && (
+              <Stack
+                direction="row"
+                spacing={1}
+                justifyContent="center"
+                flexWrap="wrap"
+                useFlexGap
+                sx={{ mt: 2 }}
+              >
+                {!showUnplayed && (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={() => setShowUnplayed(true)}
+                  >
+                    Include Unplayed Catalog
+                  </Button>
+                )}
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={onClearSearch}
+                >
+                  Clear Search
+                </Button>
+              </Stack>
+            )}
           </CardContent>
         </Card>
       ) : isMobile ? (
