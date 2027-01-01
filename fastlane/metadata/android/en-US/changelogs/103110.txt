@@ -1,0 +1,5 @@
+- Added chart play count and last played across Songs, B50, Score Details, and Play Card PNGs
+- Redesigned Play Card PNGs with a compact layout and an All Difficulties mode for played charts
+- Added Full Account Sync for all 11 sections with expanded offline snapshot caching
+- Moved mobile Songs search inline with a top bar shortcut and fixed ScoreBadges text alignment
+- Archived up to 100 International Facebook news posts on a dedicated feed branch with pagination
