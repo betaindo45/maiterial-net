@@ -9,7 +9,7 @@ export const INTL_NEWS_FEED_URL = 'https://maimai.sega.com/assets/data/index.jso
 export const INTL_NEWS_SITE_URL = 'https://maimai.sega.com/download/';
 export const INTL_SOCIAL_URL = 'https://www.facebook.com/maimaiDX';
 export const INTL_FB_REPO_FEED_URL =
-  'https://raw.githubusercontent.com/betaindo45/maiterial-net/main/public/news/intl-facebook.json';
+  'https://raw.githubusercontent.com/betaindo45/maiterial-net/news-feed/intl-facebook.json';
 export const INTL_PORTAL_STATUS_URL = 'https://maimaidx-eng.com/maimai-mobile/';
 
 export const JP_NEWS_FEED_URL = 'https://info-maimai.sega.jp/feed/';
@@ -24,6 +24,8 @@ const ALLOWED_NEWS_HOSTS = new Set([
 ]);
 
 const MAX_ITEMS = 36;
+const MAX_FACEBOOK_ITEMS = 100;
+const MAX_MERGED_INTL_ITEMS = 140;
 const MAX_PARAGRAPHS = 60;
 const MAX_IMAGES = 16;
 
@@ -482,7 +484,7 @@ export function parseIntlFacebookBridgeFeed(
           ? ((parsed as { items: unknown[] }).items)
           : [];
       const items: NewsArticleItem[] = [];
-      for (let i = 0; i < list.length && items.length < MAX_ITEMS; i++) {
+      for (let i = 0; i < list.length && items.length < MAX_FACEBOOK_ITEMS; i++) {
         const entry = list[i] as Record<string, unknown>;
         if (!entry || typeof entry !== 'object') continue;
         const htmlBody = typeof entry.content_html === 'string' ? entry.content_html : '';
@@ -539,7 +541,7 @@ export function parseIntlFacebookBridgeFeed(
     const items: NewsArticleItem[] = [];
     const itemRegex = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
     let match: RegExpExecArray | null;
-    while ((match = itemRegex.exec(trimmed)) !== null && items.length < MAX_ITEMS) {
+    while ((match = itemRegex.exec(trimmed)) !== null && items.length < MAX_FACEBOOK_ITEMS) {
       const block = match[1];
       const title = decodeHtmlEntities(extractXmlTag(block, 'title'));
       const link = decodeHtmlEntities(extractXmlTag(block, 'link'));
@@ -568,7 +570,7 @@ export function parseIntlFacebookBridgeFeed(
     const items: NewsArticleItem[] = [];
     const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
     let match: RegExpExecArray | null;
-    while ((match = entryRegex.exec(trimmed)) !== null && items.length < MAX_ITEMS) {
+    while ((match = entryRegex.exec(trimmed)) !== null && items.length < MAX_FACEBOOK_ITEMS) {
       const block = match[1];
       const title = decodeHtmlEntities(extractXmlTag(block, 'title'));
       const linkMatch = block.match(/<link\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
@@ -707,5 +709,5 @@ export function mergeIntlNewsItems(sources: {
     deduped.push(item);
   }
 
-  return sortNewsItems(deduped, 'newest').slice(0, MAX_ITEMS * 2);
+  return sortNewsItems(deduped, 'newest').slice(0, MAX_MERGED_INTL_ITEMS);
 }

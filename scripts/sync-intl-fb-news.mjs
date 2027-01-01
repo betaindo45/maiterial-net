@@ -1,14 +1,21 @@
 /**
  * Syncs official International Facebook posts from a configured RSS 2.0 / Atom / JSON Feed bridge
- * (set via INTL_FB_FEED_URL env/secret, e.g. RSS.app or FetchRSS) into public/news/intl-facebook.json.
- * Only rewrites the file when post contents actually change.
+ * (set via INTL_FB_FEED_URL env/secret, e.g. RSS.app or FetchRSS) and merges them onto the
+ * existing archived JSON (preserving older posts up to NEWS_MAX_ITEMS, default 100).
+ * Only rewrites the output file when post contents actually change.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const OUTPUT_PATH = path.resolve('public/news/intl-facebook.json');
+const OUTPUT_PATH = path.resolve(
+  (process.env.NEWS_OUTPUT_PATH || '').trim() || 'public/news/intl-facebook.json'
+);
 const FEED_URL = (process.env.INTL_FB_FEED_URL || '').trim();
-const MAX_ITEMS = 30;
+const MAX_ITEMS = Math.max(
+  1,
+  Math.min(500, Number.parseInt(process.env.NEWS_MAX_ITEMS || '100', 10) || 100)
+);
 const MAX_BYTES = 2 * 1024 * 1024;
 const INTL_SOCIAL_URL = 'https://www.facebook.com/maimaiDX';
 
@@ -264,6 +271,84 @@ function parseFeed(rawText) {
   return items;
 }
 
+function canonicalPostUrl(rawUrl) {
+  const safe = toSafeHttpsUrl(rawUrl);
+  if (!safe) return '';
+  try {
+    const u = new URL(safe);
+    const cleanPath = u.pathname.replace(/\/+$/, '');
+    if (!cleanPath || /^\/maimaidx$/i.test(cleanPath)) return '';
+    const keptParams = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      const lower = k.toLowerCase();
+      if (
+        lower === 'fbclid' ||
+        lower === 'ref' ||
+        lower.startsWith('utm_') ||
+        lower.startsWith('__cft__') ||
+        lower === '__tn__'
+      ) {
+        continue;
+      }
+      keptParams.push([k, v]);
+    }
+    keptParams.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+    const qs = keptParams.length > 0 ? `?${new URLSearchParams(keptParams).toString()}` : '';
+    return `${u.hostname.toLowerCase()}${cleanPath}${qs}`;
+  } catch {
+    return '';
+  }
+}
+
+function itemTimestampMs(item) {
+  const parsed = Date.parse(item?.publishedAt || item?.dateLabel || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function mergeArchivedFacebookItems(freshItems, existingItems = [], maxItems = MAX_ITEMS) {
+  const combined = [
+    ...(Array.isArray(freshItems) ? freshItems : []),
+    ...(Array.isArray(existingItems) ? existingItems : []),
+  ];
+  const seenIds = new Set();
+  const seenUrls = new Set();
+  const seenLoose = new Set();
+  const deduped = [];
+
+  for (const item of combined) {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) {
+      continue;
+    }
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (!title) continue;
+    const dateLabel =
+      typeof item.dateLabel === 'string' && item.dateLabel.trim()
+        ? item.dateLabel.trim()
+        : normalizeDate(item.publishedAt).dateLabel;
+
+    const idKey = item.id.trim();
+    const urlKey = canonicalPostUrl(item.articleUrl);
+    const looseKey = `${dateLabel}::${title.toLowerCase().replace(/\s+/g, '')}`;
+
+    if (seenIds.has(idKey)) continue;
+    if (urlKey && seenUrls.has(urlKey)) continue;
+    if (seenLoose.has(looseKey)) continue;
+
+    seenIds.add(idKey);
+    if (urlKey) seenUrls.add(urlKey);
+    seenLoose.add(looseKey);
+    deduped.push(item);
+  }
+
+  return deduped
+    .sort((a, b) => {
+      const diff = itemTimestampMs(b) - itemTimestampMs(a);
+      if (diff !== 0) return diff;
+      return String(a.id).localeCompare(String(b.id));
+    })
+    .slice(0, maxItems);
+}
+
 async function main() {
   if (!FEED_URL) {
     console.log('INTL_FB_FEED_URL secret is not set. Skipping Facebook news sync.');
@@ -293,24 +378,28 @@ async function main() {
     process.exit(1);
   }
 
-  const items = parseFeed(rawText);
-  if (items.length === 0) {
+  const freshItems = parseFeed(rawText);
+  if (freshItems.length === 0) {
     console.log('Bridge feed returned 0 parseable items. Keeping existing file untouched.');
     return;
   }
 
-  let prevItemsJson = '';
+  let prevItems = [];
   if (fs.existsSync(OUTPUT_PATH)) {
     try {
       const prev = JSON.parse(fs.readFileSync(OUTPUT_PATH, 'utf8'));
-      prevItemsJson = JSON.stringify(prev.items || []);
+      if (Array.isArray(prev?.items)) {
+        prevItems = prev.items;
+      }
     } catch {
       // overwrite malformed file
     }
   }
 
-  if (prevItemsJson === JSON.stringify(items)) {
-    console.log(`No new International Facebook posts (${items.length} items unchanged).`);
+  const mergedItems = mergeArchivedFacebookItems(freshItems, prevItems, MAX_ITEMS);
+
+  if (JSON.stringify(prevItems) === JSON.stringify(mergedItems)) {
+    console.log(`No new International Facebook posts (${mergedItems.length} archived items unchanged).`);
     return;
   }
 
@@ -318,13 +407,20 @@ async function main() {
   const payload = {
     updatedAt: new Date().toISOString(),
     source: INTL_SOCIAL_URL,
-    items,
+    items: mergedItems,
   };
   fs.writeFileSync(OUTPUT_PATH, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  console.log(`Updated ${OUTPUT_PATH} with ${items.length} items.`);
+  console.log(
+    `Updated ${OUTPUT_PATH} with ${mergedItems.length} archived items (${freshItems.length} fetched).`
+  );
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isEntrypoint =
+  process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isEntrypoint) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

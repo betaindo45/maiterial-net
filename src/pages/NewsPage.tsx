@@ -48,6 +48,7 @@ import { useBackHandler } from '../native/backNavigation';
 
 const CLIENT_CACHE_PREFIX = 'mdxm_news_client_v3_';
 const INTL_FB_BRIDGE_STORAGE_KEY = 'mdxm_intl_fb_bridge_url';
+const NEWS_PAGE_SIZE = 24;
 
 type IntlSourceFilter = 'all' | 'facebook' | 'maintenance' | 'notice';
 
@@ -89,6 +90,7 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
   const [sortBy, setSortBy] = useState<NewsSortKey>('newest');
   const [sourceFilter, setSourceFilter] = useState<IntlSourceFilter>('all');
   const [selected, setSelected] = useState<NewsArticleItem | null>(null);
+  const [visibleCount, setVisibleCount] = useState(NEWS_PAGE_SIZE);
   const [bridgeDialogOpen, setBridgeDialogOpen] = useState(false);
   const [savedBridgeUrl, setSavedBridgeUrl] = useState<string>(() =>
     typeof window !== 'undefined' ? localStorage.getItem(INTL_FB_BRIDGE_STORAGE_KEY) || '' : ''
@@ -181,6 +183,16 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
     });
     return sortNewsItems(matched, sortBy);
   }, [feed, query, region, sourceFilter, sortBy]);
+
+  useEffect(() => {
+    setVisibleCount(NEWS_PAGE_SIZE);
+  }, [region, sourceFilter, query, sortBy]);
+
+  const visibleItems = useMemo(
+    () => filteredItems.slice(0, visibleCount),
+    [filteredItems, visibleCount]
+  );
+  const hasMoreItems = visibleCount < filteredItems.length;
 
   const NEWS_HOSTS = [
     'maimai.sega.com',
@@ -486,8 +498,9 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
           </CardContent>
         </Card>
       ) : (
-        <Grid container spacing={2}>
-          {filteredItems.map((item) => (
+        <>
+          <Grid container spacing={2}>
+            {visibleItems.map((item) => (
             <Grid key={item.id} size={{ xs: 12, sm: 6, lg: 4 }}>
               <Card
                 role="button"
@@ -608,7 +621,37 @@ export function NewsPage({ activeServerId }: NewsPageProps) {
               </Card>
             </Grid>
           ))}
-        </Grid>
+          </Grid>
+          {filteredItems.length > NEWS_PAGE_SIZE && (
+            <Box
+              sx={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 1,
+                pt: 0.5,
+              }}
+            >
+              <Typography variant="caption" className="mono-num" color="text.secondary">
+                Showing {visibleItems.length.toLocaleString()} of{' '}
+                {filteredItems.length.toLocaleString()} announcements
+              </Typography>
+              {hasMoreItems && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() =>
+                    setVisibleCount((prev) =>
+                      Math.min(filteredItems.length, prev + NEWS_PAGE_SIZE)
+                    )
+                  }
+                >
+                  Load More (+{Math.min(NEWS_PAGE_SIZE, filteredItems.length - visibleItems.length)})
+                </Button>
+              )}
+            </Box>
+          )}
+        </>
       )}
 
       {/* In-app Reader / Poster Lightbox Dialog */}
