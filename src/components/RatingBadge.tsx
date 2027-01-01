@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Chip, Stack, Typography, useTheme } from '@mui/material';
+import { Box, Stack, Typography, useTheme } from '@mui/material';
 import type { ChartType, ClearRank, Difficulty, FcStatus, FsStatus } from '../types/maimai';
 import {
   DIFFICULTY_META,
@@ -91,18 +91,19 @@ export function DifficultyPill({
         alignItems: 'center',
         gap: 0.6,
         px: 1.1,
-        py: 0.3,
+        py: 0.35,
         borderRadius: 999,
         bgcolor: theme.palette.mode === 'dark' ? meta.darkBg : meta.bg,
         border: `1px solid ${meta.color}55`,
         color: meta.color,
+        lineHeight: 1,
       }}
     >
-      <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.04em' }}>
+      <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.04em', lineHeight: 1 }}>
         {labelText}
       </Typography>
       {level && (
-        <Typography className="mono-num" sx={{ fontSize: '0.74rem', fontWeight: 800 }}>
+        <Typography className="mono-num" sx={{ fontSize: '0.74rem', fontWeight: 800, lineHeight: 1 }}>
           {level}
         </Typography>
       )}
@@ -124,11 +125,13 @@ export function ChartTypeBadge({
       sx={{
         display: 'inline-flex',
         alignItems: 'center',
+        justifyContent: 'center',
+        height: 20,
         px: 0.85,
-        py: 0.2,
         borderRadius: 999,
         fontSize: '0.65rem',
         fontWeight: 800,
+        lineHeight: 1,
         letterSpacing: '0.06em',
         color: '#fff',
         background:
@@ -143,6 +146,19 @@ export function ChartTypeBadge({
     </Box>
   );
 }
+
+const SCORE_BADGE_BASE_SX = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  height: 20,
+  px: 0.85,
+  borderRadius: 999,
+  fontSize: '0.68rem',
+  fontWeight: 800,
+  lineHeight: 1,
+  whiteSpace: 'nowrap',
+} as const;
 
 export function ScoreBadges({
   rank,
@@ -162,14 +178,12 @@ export function ScoreBadges({
   return (
     <Stack direction="row" spacing={0.6} alignItems="center" flexWrap="wrap" useFlexGap>
       <Box
+        component="span"
         sx={{
+          ...SCORE_BADGE_BASE_SX,
           px: 0.95,
-          py: 0.22,
-          borderRadius: 999,
           background: rankStyle.bg,
           color: rankStyle.color,
-          fontSize: '0.7rem',
-          fontWeight: 800,
           letterSpacing: '0.02em',
         }}
       >
@@ -177,14 +191,11 @@ export function ScoreBadges({
       </Box>
       {fcStyle && fc && (
         <Box
+          component="span"
           sx={{
-            px: 0.85,
-            py: 0.22,
-            borderRadius: 999,
+            ...SCORE_BADGE_BASE_SX,
             background: fcStyle.bg,
             color: fcStyle.color,
-            fontSize: '0.68rem',
-            fontWeight: 800,
           }}
         >
           {fc}
@@ -192,32 +203,29 @@ export function ScoreBadges({
       )}
       {fsStyle && fs && (
         <Box
+          component="span"
           sx={{
-            px: 0.85,
-            py: 0.22,
-            borderRadius: 999,
+            ...SCORE_BADGE_BASE_SX,
             background: fsStyle.bg,
             color: fsStyle.color,
-            fontSize: '0.68rem',
-            fontWeight: 800,
           }}
         >
           {fs}
         </Box>
       )}
       {typeof dxStars === 'number' && dxStars > 0 && (
-        <Chip
-          size="small"
-          label={`✦${dxStars}`}
+        <Box
+          component="span"
           sx={{
-            height: 20,
-            fontSize: '0.68rem',
+            ...SCORE_BADGE_BASE_SX,
+            px: 0.8,
             fontWeight: 700,
             bgcolor: dxStars >= 5 ? 'rgba(245, 158, 11, 0.2)' : 'rgba(56, 189, 248, 0.16)',
             color: dxStars >= 5 ? '#f59e0b' : '#0284c7',
-            '& .MuiChip-label': { px: 0.8 },
           }}
-        />
+        >
+          ✦{dxStars}
+        </Box>
       )}
     </Stack>
   );
