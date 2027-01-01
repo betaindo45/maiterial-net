@@ -6,6 +6,7 @@ import {
   Card,
   CardContent,
   CssBaseline,
+  LinearProgress,
   Skeleton,
   Snackbar,
   Stack,
@@ -13,6 +14,7 @@ import {
   ThemeProvider,
   Typography,
 } from '@mui/material';
+import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import { createM3Theme, type M3SeedId } from './theme/m3Theme';
 import { AppShell } from './components/AppShell';
 import { ConnectDialog } from './components/ConnectDialog';
@@ -20,6 +22,10 @@ import { CautionDialog, CAUTION_STORAGE_KEY } from './components/CautionDialog';
 import { ServerSwitcherDialog } from './components/ServerSwitcherDialog';
 import { ThemeDrawer } from './components/ThemeDrawer';
 import { ScoreDetailSheet, type InspectableItem } from './components/ScoreDetailSheet';
+import {
+  FullSyncDialog,
+  type FullSyncProgressState,
+} from './components/FullSyncDialog';
 import { UpdateDialog } from './components/UpdateDialog';
 import {
   StartupSplash,
@@ -74,6 +80,30 @@ import {
   archiveLivePlayRecords,
   clearPlaylogArchive,
 } from './utils/playlogArchive';
+import {
+  getAllPlayTimings,
+  savePlayTiming,
+} from './utils/sessionTimingCache';
+import {
+  getAllSongPlayCounts,
+  saveSongPlayCount,
+} from './utils/songPlayCountCache';
+import {
+  buildSongDetailSyncTargets,
+  buildTimingSyncTargets,
+  createInitialSyncSteps,
+  estimateSyncDurationSec,
+  formatEtaLabel,
+  FULL_SYNC_SECTIONS,
+  loadFullSyncPrefs,
+  loadLastFullSyncMeta,
+  saveFullSyncPrefs,
+  saveLastFullSyncMeta,
+  type FullSyncPreferences,
+  type FullSyncRunMeta,
+  type FullSyncStepId,
+  type FullSyncStepState,
+} from './utils/accountSync';
 import {
   detectMaintenanceCause,
   type ActiveMaintenanceInfo,
@@ -291,6 +321,27 @@ export function App() {
     if (cached.events) {
       setEvents(cached.events);
       loadedSectionsRef.current.add('events');
+    }
+    if (cached.album) {
+      setAlbum(cached.album);
+      loadedSectionsRef.current.add('album');
+    }
+    if (cached.shop) {
+      setShop(cached.shop);
+      loadedSectionsRef.current.add('shop');
+    }
+    if (cached.circle) {
+      setCircle(cached.circle);
+      loadedSectionsRef.current.add('circle');
+    }
+    if (cached.collections) {
+      setCollections(cached.collections);
+      setTourMembers(cached.tourMembers);
+      loadedSectionsRef.current.add('collections');
+    }
+    if (cached.options) {
+      setOptionsData(cached.options);
+      loadedSectionsRef.current.add('options');
     }
     loadedSectionsRef.current.add('rating');
     setProgressHistory(loadProgressHistory(cached.profile.name));
@@ -528,6 +579,9 @@ export function App() {
         const res = await maimaiApi.getAlbum();
         setAlbum(res);
         loadedSectionsRef.current.add('album');
+        if (res.source === 'live') {
+          void saveLiveSnapshotPatch({ album: res });
+        }
       } else if (targetSection === 'events') {
         const res = await maimaiApi.getEvents();
         setEvents(res);
@@ -539,10 +593,16 @@ export function App() {
         const res = await maimaiApi.getShop();
         setShop(res);
         loadedSectionsRef.current.add('shop');
+        if (res.source === 'live') {
+          void saveLiveSnapshotPatch({ shop: res });
+        }
       } else if (targetSection === 'circle') {
         const res = await maimaiApi.getCircle();
         setCircle(res);
         loadedSectionsRef.current.add('circle');
+        if (res.source === 'live') {
+          void saveLiveSnapshotPatch({ circle: res });
+        }
       } else if (targetSection === 'friends') {
         const res = await maimaiApi.getFriends();
         setFriends(res.friends);
@@ -555,10 +615,19 @@ export function App() {
         setCollections(res.collections);
         setTourMembers(res.tourMembers);
         loadedSectionsRef.current.add('collections');
+        if (res.source === 'live') {
+          void saveLiveSnapshotPatch({
+            collections: res.collections,
+            ...(res.tourMembers ? { tourMembers: res.tourMembers } : {}),
+          });
+        }
       } else if (targetSection === 'options') {
         const optsRes = await maimaiApi.getOptions();
         setOptionsData(optsRes);
         loadedSectionsRef.current.add('options');
+        if (optsRes.source === 'live') {
+          void saveLiveSnapshotPatch({ options: optsRes });
+        }
       }
       } catch (err) {
       if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
@@ -1040,6 +1109,686 @@ export function App() {
 
   useBackHandler(connectOpen, handleCloseConnectDialog);
 
+  const [fullSyncDialogOpen, setFullSyncDialogOpen] = useState(false);
+  const fullSyncDialogOpenRef = useRef(false);
+  fullSyncDialogOpenRef.current = fullSyncDialogOpen;
+
+  const [fullSyncPrefs, setFullSyncPrefs] = useState<FullSyncPreferences>(() => loadFullSyncPrefs());
+  const [liveFullSyncMeta, setLiveFullSyncMeta] = useState<FullSyncRunMeta | null>(() =>
+    loadLastFullSyncMeta()
+  );
+  const [demoFullSyncMeta, setDemoFullSyncMeta] = useState<FullSyncRunMeta | null>(null);
+  const [fullSyncProgress, setFullSyncProgress] = useState<FullSyncProgressState>(() => ({
+    phase: 'idle',
+    steps: createInitialSyncSteps(loadFullSyncPrefs()),
+    activeLabel: '',
+    progressPct: 0,
+    etaSec: 0,
+    sectionsSynced: 0,
+    timingSynced: 0,
+    songDetailsSynced: 0,
+    failedCount: 0,
+  }));
+  const fullSyncCancelRef = useRef(false);
+  const fullSyncRunningRef = useRef(false);
+
+  const activeFullSyncMeta = isLive ? liveFullSyncMeta : demoFullSyncMeta;
+
+  const handleChangeFullSyncPrefs = useCallback((next: FullSyncPreferences) => {
+    setFullSyncPrefs(next);
+    saveFullSyncPrefs(next);
+  }, []);
+
+  const estimatedTimingTargets = useMemo(() => {
+    if (!fullSyncPrefs.includeTiming || records.length === 0) return 0;
+    return buildTimingSyncTargets(records, getAllPlayTimings(), fullSyncPrefs.forceRefreshCached)
+      .length;
+  }, [fullSyncPrefs.includeTiming, fullSyncPrefs.forceRefreshCached, records]);
+
+  const estimatedSongTargets = useMemo(() => {
+    if (fullSyncPrefs.playCountsScope === 'off') return 0;
+    return buildSongDetailSyncTargets({
+      scope: fullSyncPrefs.playCountsScope,
+      songs: knownSongs,
+      rating,
+      records,
+      playCountCache: getAllSongPlayCounts(isLive ? 'live' : 'demo'),
+      forceRefresh: fullSyncPrefs.forceRefreshCached,
+    }).length;
+  }, [
+    fullSyncPrefs.playCountsScope,
+    fullSyncPrefs.forceRefreshCached,
+    knownSongs,
+    rating,
+    records,
+    isLive,
+  ]);
+
+  const handleOpenFullSync = useCallback(() => {
+    if (!fullSyncRunningRef.current && fullSyncProgress.phase !== 'running') {
+      setFullSyncProgress((prev) =>
+        prev.phase === 'idle'
+          ? { ...prev, steps: createInitialSyncSteps(fullSyncPrefs) }
+          : prev
+      );
+    }
+    setFullSyncDialogOpen(true);
+  }, [fullSyncPrefs, fullSyncProgress.phase]);
+
+  const handleResetFullSyncToConfig = useCallback(() => {
+    if (fullSyncRunningRef.current) return;
+    setFullSyncProgress({
+      phase: 'idle',
+      steps: createInitialSyncSteps(fullSyncPrefs),
+      activeLabel: '',
+      progressPct: 0,
+      etaSec: 0,
+      sectionsSynced: 0,
+      timingSynced: 0,
+      songDetailsSynced: 0,
+      failedCount: 0,
+    });
+  }, [fullSyncPrefs]);
+
+  const handleCloseFullSyncDialog = useCallback(() => {
+    setFullSyncDialogOpen(false);
+    if (!fullSyncRunningRef.current) {
+      setFullSyncProgress((prev) =>
+        prev.phase === 'completed' || prev.phase === 'cancelled'
+          ? {
+              phase: 'idle',
+              steps: createInitialSyncSteps(fullSyncPrefs),
+              activeLabel: '',
+              progressPct: 0,
+              etaSec: 0,
+              sectionsSynced: 0,
+              timingSynced: 0,
+              songDetailsSynced: 0,
+              failedCount: 0,
+            }
+          : prev
+      );
+    }
+  }, [fullSyncPrefs]);
+
+  const handleCancelFullSync = useCallback(() => {
+    fullSyncCancelRef.current = true;
+    setFullSyncProgress((prev) =>
+      prev.phase === 'running' ? { ...prev, activeLabel: 'Cancelling after current request…' } : prev
+    );
+  }, []);
+
+  const runFullAccountSync = useCallback(
+    async (retryOnlyStepIds?: Set<FullSyncStepId>) => {
+      if (fullSyncRunningRef.current) return;
+      fullSyncRunningRef.current = true;
+      fullSyncCancelRef.current = false;
+
+      const isRetry = Boolean(retryOnlyStepIds && retryOnlyStepIds.size > 0);
+      const prefs = fullSyncPrefs;
+      const baseSteps: FullSyncStepState[] = isRetry
+        ? fullSyncProgress.steps.map((s) =>
+            retryOnlyStepIds!.has(s.id)
+              ? { ...s, status: 'pending', error: undefined, detail: undefined, done: undefined, total: undefined }
+              : s
+          )
+        : createInitialSyncSteps(prefs);
+
+      const stepsRef: FullSyncStepState[] = baseSteps.map((s) => ({ ...s }));
+      let sectionsSynced = isRetry
+        ? stepsRef.filter(
+            (s) => FULL_SYNC_SECTIONS.some((sec) => sec.id === s.id) && s.status === 'done'
+          ).length
+        : 0;
+      let timingSynced = isRetry && !retryOnlyStepIds?.has('timing') ? fullSyncProgress.timingSynced : 0;
+      let songDetailsSynced =
+        isRetry && !retryOnlyStepIds?.has('song_details') ? fullSyncProgress.songDetailsSynced : 0;
+
+      const countFailed = () => stepsRef.filter((s) => s.status === 'failed').length;
+
+      let totalUnits = stepsRef.filter((s) => s.status === 'pending').length;
+      let completedUnits = 0;
+
+      const sleep = (ms: number) => new Promise<void>((res) => window.setTimeout(res, ms));
+
+      const pushProgress = (
+        phase: FullSyncProgressState['phase'],
+        activeLabel: string,
+        remainingSec: number,
+        notice?: string
+      ) => {
+        const pct = totalUnits > 0 ? Math.min(100, (completedUnits / totalUnits) * 100) : 100;
+        setFullSyncProgress({
+          phase,
+          steps: stepsRef.map((s) => ({ ...s })),
+          activeLabel,
+          progressPct: phase === 'completed' ? 100 : pct,
+          etaSec: phase === 'running' ? remainingSec : 0,
+          sectionsSynced,
+          timingSynced,
+          songDetailsSynced,
+          failedCount: countFailed(),
+          notice,
+        });
+      };
+
+      const setStep = (id: FullSyncStepId, patch: Partial<FullSyncStepState>) => {
+        const target = stepsRef.find((s) => s.id === id);
+        if (target) Object.assign(target, patch);
+      };
+
+      let liveMode = isLive;
+      let activeRegion: 'intl' | 'jp' = serverState?.activeServerId === 'jp' ? 'jp' : 'intl';
+      let activeSrvId: ServerId = serverState?.activeServerId || 'intl';
+      let syncedProfile: PlayerProfile | null = profile;
+      let syncedRating: RatingBreakdown | null = rating;
+      let syncedRecords: PlayRecord[] = records;
+      let syncedSongs: SongScore[] = songs;
+
+      const remainingPendingSections = () =>
+        stepsRef.filter(
+          (s) =>
+            FULL_SYNC_SECTIONS.some((sec) => sec.id === s.id) &&
+            (s.status === 'pending' || s.status === 'running')
+        ).length;
+
+      const handleSessionExpiredDuringSync = async () => {
+        const maint = await checkLiveMaintenance(activeRegion);
+        if (maint) {
+          setMaintenanceBanner(maint);
+          await restoreCachedLiveSnapshot(maint.title);
+          pushProgress(
+            'cancelled',
+            'Paused for SEGA maintenance',
+            0,
+            `${maint.title}. Partial sync progress was saved.`
+          );
+          return;
+        }
+        triggerSessionExpiredPrompt();
+        pushProgress(
+          'cancelled',
+          'Session expired',
+          0,
+          'Your SEGA NET session expired mid-sync. Everything synced so far was saved; reconnect and re-run to resume.'
+        );
+      };
+
+      pushProgress(
+        'running',
+        'Preparing full account sync…',
+        estimateSyncDurationSec({
+          pendingSections: remainingPendingSections(),
+          timingTargets: prefs.includeTiming ? estimatedTimingTargets : 0,
+          songTargets: prefs.playCountsScope !== 'off' ? estimatedSongTargets : 0,
+          isDemo: !liveMode,
+        })
+      );
+
+      try {
+        const [auth, srvState] = await Promise.all([
+          maimaiApi.getAuthStatus(),
+          maimaiApi.getServers(),
+        ]);
+        const wasLive = isLive || profile?.source === 'live';
+        liveMode = auth.authenticated && auth.mode === 'live';
+        activeRegion = srvState.activeServerId === 'jp' ? 'jp' : 'intl';
+        activeSrvId = srvState.activeServerId;
+        setServerState(srvState);
+
+        if (wasLive && !liveMode) {
+          await handleSessionExpiredDuringSync();
+          return;
+        }
+        setIsLive(liveMode);
+
+        if (!isRetry) {
+          await maimaiApi.clearCache().catch(() => {});
+          loadedSectionsRef.current.clear();
+        }
+
+        const sectionRunners: Array<{
+          id: FullSyncStepId;
+          run: () => Promise<string>;
+        }> = [
+          {
+            id: 'profile',
+            run: async () => {
+              const res = await maimaiApi.getProfile();
+              if (!res || typeof res.name !== 'string') throw new Error('Invalid profile response');
+              syncedProfile = res;
+              setProfile(res);
+              setOfflineBanner(null);
+              setMaintenanceBanner(null);
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ serverId: activeSrvId, profile: res });
+              }
+              return res.name;
+            },
+          },
+          {
+            id: 'rating',
+            run: async () => {
+              const res = await maimaiApi.getRating();
+              syncedRating = res;
+              setRating(res);
+              loadedSectionsRef.current.add('rating');
+              if (liveMode && res.totalRating > 0 && syncedProfile) {
+                void saveLiveSnapshotPatch({ rating: res });
+                setProgressHistory(recordProgressSnapshot(syncedProfile, res));
+              }
+              return `${res.totalRating.toLocaleString()} RT`;
+            },
+          },
+          {
+            id: 'records',
+            run: async () => {
+              const res = await maimaiApi.getRecords();
+              syncedRecords = res.records;
+              setRecords(res.records);
+              loadedSectionsRef.current.add('records');
+              if (res.source === 'live' && res.records.length > 0) {
+                void saveLiveSnapshotPatch({ records: res.records });
+                if (syncedProfile?.name) {
+                  archiveLivePlayRecords(syncedProfile.name, res.records);
+                }
+              }
+              return `${res.records.length} plays`;
+            },
+          },
+          {
+            id: 'songs',
+            run: async () => {
+              const res = await maimaiApi.getSongs('all');
+              syncedSongs = res.songs;
+              setSongs(res.songs);
+              loadedSectionsRef.current.add('songs');
+              if (res.source === 'live' && res.songs.length > 0) {
+                void saveLiveSnapshotPatch({ songs: res.songs });
+              }
+              return `${res.songs.length} charts`;
+            },
+          },
+          {
+            id: 'events',
+            run: async () => {
+              const res = await maimaiApi.getEvents();
+              setEvents(res);
+              loadedSectionsRef.current.add('events');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ events: res });
+              }
+              return `${res.maps.length} maps`;
+            },
+          },
+          {
+            id: 'album',
+            run: async () => {
+              const res = await maimaiApi.getAlbum();
+              setAlbum(res);
+              loadedSectionsRef.current.add('album');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ album: res });
+              }
+              return `${res.photos.length} photos`;
+            },
+          },
+          {
+            id: 'shop',
+            run: async () => {
+              const res = await maimaiApi.getShop();
+              setShop(res);
+              loadedSectionsRef.current.add('shop');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ shop: res });
+              }
+              return `${res.maiMiles.toLocaleString()} miles`;
+            },
+          },
+          {
+            id: 'circle',
+            run: async () => {
+              const res = await maimaiApi.getCircle();
+              setCircle(res);
+              loadedSectionsRef.current.add('circle');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ circle: res });
+              }
+              return res.circleName || 'Loaded';
+            },
+          },
+          {
+            id: 'friends',
+            run: async () => {
+              const res = await maimaiApi.getFriends();
+              setFriends(res.friends);
+              loadedSectionsRef.current.add('friends');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ friends: res.friends });
+              }
+              return `${res.friends.length} friends`;
+            },
+          },
+          {
+            id: 'collections',
+            run: async () => {
+              const res = await maimaiApi.getCollections();
+              setCollections(res.collections);
+              setTourMembers(res.tourMembers);
+              loadedSectionsRef.current.add('collections');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({
+                  collections: res.collections,
+                  ...(res.tourMembers ? { tourMembers: res.tourMembers } : {}),
+                });
+              }
+              return `${res.collections.length} items`;
+            },
+          },
+          {
+            id: 'options',
+            run: async () => {
+              const res = await maimaiApi.getOptions();
+              setOptionsData(res);
+              loadedSectionsRef.current.add('options');
+              if (res.source === 'live') {
+                void saveLiveSnapshotPatch({ options: res });
+              }
+              return `${res.favoriteSongs?.length || 0} favorites`;
+            },
+          },
+        ];
+
+        for (const sec of sectionRunners) {
+          const stepState = stepsRef.find((s) => s.id === sec.id);
+          if (!stepState || stepState.status !== 'pending') continue;
+          if (fullSyncCancelRef.current) break;
+
+          setStep(sec.id, { status: 'running', error: undefined });
+          pushProgress(
+            'running',
+            `Syncing ${stepState.label}…`,
+            estimateSyncDurationSec({
+              pendingSections: remainingPendingSections(),
+              timingTargets: prefs.includeTiming ? estimatedTimingTargets : 0,
+              songTargets: prefs.playCountsScope !== 'off' ? estimatedSongTargets : 0,
+              isDemo: !liveMode,
+            })
+          );
+
+          try {
+            const detail = await sec.run();
+            setStep(sec.id, { status: 'done', detail });
+            sectionsSynced += 1;
+          } catch (err) {
+            if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+              setStep(sec.id, { status: 'failed', error: 'Session expired' });
+              await handleSessionExpiredDuringSync();
+              return;
+            }
+            const msg = err instanceof Error ? err.message : 'Unable to sync section';
+            setStep(sec.id, { status: 'failed', error: msg });
+          }
+
+          completedUnits += 1;
+          pushProgress(
+            'running',
+            `Synced ${stepState.label}`,
+            estimateSyncDurationSec({
+              pendingSections: remainingPendingSections(),
+              timingTargets: prefs.includeTiming ? estimatedTimingTargets : 0,
+              songTargets: prefs.playCountsScope !== 'off' ? estimatedSongTargets : 0,
+              isDemo: !liveMode,
+            })
+          );
+
+          if (liveMode && !fullSyncCancelRef.current) {
+            await sleep(200);
+          }
+        }
+
+        // Deep Stage 1: Playlog FAST/LATE Timing
+        const timingStep = stepsRef.find((s) => s.id === 'timing');
+        if (!fullSyncCancelRef.current && timingStep && timingStep.status === 'pending') {
+          const timingTargets = buildTimingSyncTargets(
+            syncedRecords,
+            getAllPlayTimings(),
+            prefs.forceRefreshCached
+          );
+
+          if (timingTargets.length === 0) {
+            setStep('timing', { status: 'done', detail: 'All cached' });
+            completedUnits += 1;
+          } else {
+            totalUnits += Math.max(0, timingTargets.length - 1);
+            setStep('timing', { status: 'running', done: 0, total: timingTargets.length });
+            let stepFailed = 0;
+
+            for (let i = 0; i < timingTargets.length; i++) {
+              if (fullSyncCancelRef.current) break;
+              const rec = timingTargets[i];
+              pushProgress(
+                'running',
+                `Timing details (${i + 1} / ${timingTargets.length})`,
+                estimateSyncDurationSec({
+                  pendingSections: 0,
+                  timingTargets: timingTargets.length - i,
+                  songTargets: prefs.playCountsScope !== 'off' ? estimatedSongTargets : 0,
+                  isDemo: !liveMode,
+                })
+              );
+
+              try {
+                const detail = await maimaiApi.getRecordDetail(rec.idx!);
+                if (
+                  liveMode &&
+                  typeof detail.fastCount === 'number' &&
+                  typeof detail.lateCount === 'number'
+                ) {
+                  savePlayTiming(rec, detail);
+                }
+                timingSynced += 1;
+              } catch (err) {
+                if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+                  setStep('timing', {
+                    status: 'failed',
+                    done: i,
+                    total: timingTargets.length,
+                    error: 'Session expired',
+                  });
+                  await handleSessionExpiredDuringSync();
+                  return;
+                }
+                stepFailed += 1;
+              }
+
+              completedUnits += 1;
+              setStep('timing', {
+                status: 'running',
+                done: i + 1,
+                total: timingTargets.length,
+                detail: `${i + 1} / ${timingTargets.length}`,
+              });
+              if (i < timingTargets.length - 1 && !fullSyncCancelRef.current) {
+                await sleep(liveMode ? 350 : 15);
+              }
+            }
+
+            if (!fullSyncCancelRef.current) {
+              setStep('timing', {
+                status: stepFailed > 0 ? 'failed' : 'done',
+                detail:
+                  stepFailed > 0
+                    ? `${timingTargets.length - stepFailed}/${timingTargets.length} synced`
+                    : `${timingTargets.length} synced`,
+                ...(stepFailed > 0 ? { error: `${stepFailed} records failed` } : {}),
+              });
+            }
+          }
+        }
+
+        // Deep Stage 2: Song Play Counts & Last Played
+        const songStep = stepsRef.find((s) => s.id === 'song_details');
+        if (!fullSyncCancelRef.current && songStep && songStep.status === 'pending') {
+          const songTargets = buildSongDetailSyncTargets({
+            scope: prefs.playCountsScope,
+            songs: syncedSongs,
+            rating: syncedRating,
+            records: syncedRecords,
+            playCountCache: getAllSongPlayCounts(liveMode ? 'live' : 'demo'),
+            forceRefresh: prefs.forceRefreshCached,
+          });
+
+          if (songTargets.length === 0) {
+            setStep('song_details', { status: 'done', detail: 'All cached' });
+            completedUnits += 1;
+          } else {
+            totalUnits += Math.max(0, songTargets.length - 1);
+            setStep('song_details', { status: 'running', done: 0, total: songTargets.length });
+            let stepFailed = 0;
+
+            for (let i = 0; i < songTargets.length; i++) {
+              if (fullSyncCancelRef.current) break;
+              const target = songTargets[i];
+              pushProgress(
+                'running',
+                `Song details (${i + 1} / ${songTargets.length}) • ${target.title}`,
+                estimateSyncDurationSec({
+                  pendingSections: 0,
+                  timingTargets: 0,
+                  songTargets: songTargets.length - i,
+                  isDemo: !liveMode,
+                })
+              );
+
+              try {
+                const detail = await maimaiApi.getSongDetail(target.idx, target.title);
+                saveSongPlayCount({ title: target.title, chartType: target.chartType }, detail);
+                songDetailsSynced += 1;
+              } catch (err) {
+                if (err instanceof Error && err.message === 'SESSION_EXPIRED') {
+                  setStep('song_details', {
+                    status: 'failed',
+                    done: i,
+                    total: songTargets.length,
+                    error: 'Session expired',
+                  });
+                  await handleSessionExpiredDuringSync();
+                  return;
+                }
+                stepFailed += 1;
+              }
+
+              completedUnits += 1;
+              setStep('song_details', {
+                status: 'running',
+                done: i + 1,
+                total: songTargets.length,
+                detail: `${i + 1} / ${songTargets.length}`,
+              });
+              if (i < songTargets.length - 1 && !fullSyncCancelRef.current) {
+                await sleep(liveMode ? 400 : 15);
+              }
+            }
+
+            if (!fullSyncCancelRef.current) {
+              setStep('song_details', {
+                status: stepFailed > 0 ? 'failed' : 'done',
+                detail:
+                  stepFailed > 0
+                    ? `${songTargets.length - stepFailed}/${songTargets.length} songs`
+                    : `${songTargets.length} songs`,
+                ...(stepFailed > 0 ? { error: `${stepFailed} songs failed` } : {}),
+              });
+            }
+          }
+        }
+
+        const wasCancelled = fullSyncCancelRef.current;
+        if (wasCancelled) {
+          for (const s of stepsRef) {
+            if (s.status === 'pending' || s.status === 'running') {
+              s.status = 'skipped';
+            }
+          }
+          pushProgress('cancelled', 'Cancelled', 0);
+          if (!fullSyncDialogOpenRef.current) {
+            setToast({
+              message: `Full sync cancelled (${sectionsSynced}/${FULL_SYNC_SECTIONS.length} sections saved).`,
+              severity: 'info',
+            });
+          }
+          return;
+        }
+
+        const completedAt = new Date().toISOString();
+        const failedCount = countFailed();
+        const runMeta: FullSyncRunMeta = {
+          completedAt,
+          serverId: activeSrvId,
+          playerName: syncedProfile?.name,
+          sectionsSynced,
+          timingSynced,
+          songDetailsSynced,
+          failedCount,
+        };
+
+        if (liveMode) {
+          saveLastFullSyncMeta(runMeta);
+          setLiveFullSyncMeta(runMeta);
+          void saveLiveSnapshotPatch({ fullSyncedAt: completedAt });
+        } else {
+          setDemoFullSyncMeta(runMeta);
+        }
+
+        pushProgress('completed', 'Full sync complete', 0);
+        if (!fullSyncDialogOpenRef.current) {
+          setToast({
+            message:
+              failedCount > 0
+                ? `Full account sync finished with ${failedCount} failed step${failedCount === 1 ? '' : 's'}.`
+                : `Full account sync complete (${sectionsSynced}/${FULL_SYNC_SECTIONS.length} sections).`,
+            severity: failedCount > 0 ? 'warning' : 'success',
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to complete full account sync.';
+        pushProgress('cancelled', 'Sync stopped', 0, msg);
+      } finally {
+        fullSyncRunningRef.current = false;
+      }
+    },
+    [
+      fullSyncPrefs,
+      fullSyncProgress.steps,
+      fullSyncProgress.timingSynced,
+      fullSyncProgress.songDetailsSynced,
+      isLive,
+      serverState?.activeServerId,
+      profile,
+      rating,
+      records,
+      songs,
+      estimatedTimingTargets,
+      estimatedSongTargets,
+      checkLiveMaintenance,
+      restoreCachedLiveSnapshot,
+      triggerSessionExpiredPrompt,
+    ]
+  );
+
+  const handleRetryFailedFullSync = useCallback(() => {
+    const failedIds = new Set<FullSyncStepId>(
+      fullSyncProgress.steps.filter((s) => s.status === 'failed').map((s) => s.id)
+    );
+    if (failedIds.size > 0) {
+      void runFullAccountSync(failedIds);
+    }
+  }, [fullSyncProgress.steps, runFullAccountSync]);
+
+  const fullSyncActive = fullSyncProgress.phase === 'running';
+  const activeServerMeta = serverState?.servers.find((s) => s.id === serverState.activeServerId);
+
   const b50Floor = rating ? Math.min(rating.newFloor || 300, rating.oldFloor || 300) : 300;
 
   return (
@@ -1062,7 +1811,10 @@ export function App() {
         onOpenConnect={() => setConnectOpen(true)}
         onOpenServerSwitcher={() => setServerDialogOpen(true)}
         onRefresh={() => loadCoreData(true)}
+        onOpenFullSync={handleOpenFullSync}
         refreshing={refreshing}
+        fullSyncActive={fullSyncActive}
+        lastFullSyncAt={activeFullSyncMeta?.completedAt}
       >
         {loading ? (
           <Stack spacing={3}>
@@ -1262,6 +2014,61 @@ export function App() {
                 {formatRelativeSyncTime(offlineBanner.savedAt)}).
               </Alert>
             )}
+            {fullSyncActive && !fullSyncDialogOpen && (
+              <Card
+                sx={{
+                  mb: 2.5,
+                  borderRadius: 4,
+                  bgcolor: theme.m3.surfaceContainerHigh,
+                  border: `1px solid ${theme.palette.primary.main}44`,
+                }}
+              >
+                <CardContent sx={{ py: 1.4, px: 2, '&:last-child': { pb: 1.4 } }}>
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1.2}
+                    alignItems={{ xs: 'stretch', sm: 'center' }}
+                    justifyContent="space-between"
+                  >
+                    <Stack direction="row" spacing={1.2} alignItems="center" sx={{ minWidth: 0, flex: 1 }}>
+                      <SyncRoundedIcon
+                        color="primary"
+                        sx={{
+                          fontSize: 20,
+                          flexShrink: 0,
+                          animation: 'fullSyncBannerSpin 1.1s linear infinite',
+                          '@keyframes fullSyncBannerSpin': {
+                            from: { transform: 'rotate(0deg)' },
+                            to: { transform: 'rotate(360deg)' },
+                          },
+                        }}
+                      />
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography variant="body2" fontWeight={700} noWrap>
+                          Full Account Sync • {fullSyncProgress.activeLabel}
+                        </Typography>
+                        <LinearProgress
+                          variant="determinate"
+                          value={Math.max(2, Math.min(100, fullSyncProgress.progressPct))}
+                          sx={{ mt: 0.75, height: 6, borderRadius: 999 }}
+                        />
+                      </Box>
+                    </Stack>
+                    <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-end">
+                      <Typography variant="caption" fontWeight={700} className="mono-num" color="text.secondary">
+                        {Math.round(fullSyncProgress.progressPct)}% • {formatEtaLabel(fullSyncProgress.etaSec)}
+                      </Typography>
+                      <Button size="small" variant="outlined" onClick={() => setFullSyncDialogOpen(true)}>
+                        Details
+                      </Button>
+                      <Button size="small" color="warning" onClick={handleCancelFullSync}>
+                        Cancel
+                      </Button>
+                    </Stack>
+                  </Stack>
+                </CardContent>
+              </Card>
+            )}
             {section === 'overview' && (
               <OverviewPage
                 profile={profile}
@@ -1273,6 +2080,8 @@ export function App() {
                 onNavigate={handleChangeSection}
                 onInspect={setInspectItem}
                 onOpenConnect={() => setConnectOpen(true)}
+                onOpenFullSync={handleOpenFullSync}
+                fullSyncActive={fullSyncActive}
                 onSessionExpired={triggerSessionExpiredPrompt}
               />
             )}
@@ -1410,6 +2219,7 @@ export function App() {
           await loadCoreData(true, msg);
         }}
         onDisconnected={async () => {
+          fullSyncCancelRef.current = true;
           sessionExpiredPromptRef.current = false;
           setSessionExpiredPrompt(false);
           setIsLive(false);
@@ -1435,6 +2245,7 @@ export function App() {
         onAutoSelect={handleAutoSelectServer}
         onProbeAll={handleProbeServers}
         onBackendUrlChanged={async () => {
+          fullSyncCancelRef.current = true;
           setOfflineBanner(null);
           await clearLiveSnapshot();
           resetPrivateState();
@@ -1505,6 +2316,24 @@ export function App() {
         open={updateDialogOpen}
         release={updateRelease}
         onClose={() => setUpdateDialogOpen(false)}
+      />
+
+      <FullSyncDialog
+        open={fullSyncDialogOpen}
+        onClose={handleCloseFullSyncDialog}
+        onMinimize={() => setFullSyncDialogOpen(false)}
+        isLive={isLive}
+        serverLabel={activeServerMeta?.region || (serverState?.activeServerId || 'intl').toUpperCase()}
+        prefs={fullSyncPrefs}
+        onChangePrefs={handleChangeFullSyncPrefs}
+        lastMeta={activeFullSyncMeta}
+        estimatedTimingTargets={estimatedTimingTargets}
+        estimatedSongTargets={estimatedSongTargets}
+        progress={fullSyncProgress}
+        onStart={() => void runFullAccountSync()}
+        onCancel={handleCancelFullSync}
+        onRetryFailed={handleRetryFailedFullSync}
+        onResetToConfig={handleResetFullSyncToConfig}
       />
 
       <Snackbar

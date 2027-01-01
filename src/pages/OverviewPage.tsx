@@ -18,6 +18,7 @@ import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import MilitaryTechRoundedIcon from '@mui/icons-material/MilitaryTechRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
+import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
 import NewspaperRoundedIcon from '@mui/icons-material/NewspaperRounded';
 import type {
@@ -63,6 +64,8 @@ interface OverviewPageProps {
   onNavigate: (section: NavSection) => void;
   onInspect: (item: InspectableItem) => void;
   onOpenConnect: () => void;
+  onOpenFullSync?: () => void;
+  fullSyncActive?: boolean;
   onSessionExpired?: () => void;
 }
 
@@ -76,6 +79,8 @@ export function OverviewPage({
   onNavigate,
   onInspect,
   onOpenConnect,
+  onOpenFullSync,
+  fullSyncActive = false,
   onSessionExpired,
 }: OverviewPageProps) {
   const theme = useTheme();
@@ -336,16 +341,38 @@ export function OverviewPage({
                   <strong className="mono-num">{rating.newTotal.toLocaleString()}</strong> + B35{' '}
                   <strong className="mono-num">{rating.oldTotal.toLocaleString()}</strong>
                 </Typography>
-                {profile.source === 'demo' && (
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    startIcon={<LinkRoundedIcon />}
-                    onClick={onOpenConnect}
-                  >
-                    Connect SEGA ID
-                  </Button>
-                )}
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  {onOpenFullSync && (
+                    <Button
+                      variant={fullSyncActive ? 'contained' : 'outlined'}
+                      size="small"
+                      startIcon={
+                        <SyncRoundedIcon
+                          sx={{
+                            animation: fullSyncActive ? 'spin 1s linear infinite' : 'none',
+                            '@keyframes spin': {
+                              from: { transform: 'rotate(0deg)' },
+                              to: { transform: 'rotate(360deg)' },
+                            },
+                          }}
+                        />
+                      }
+                      onClick={onOpenFullSync}
+                    >
+                      {fullSyncActive ? 'Syncing Account…' : 'Full Account Sync'}
+                    </Button>
+                  )}
+                  {profile.source === 'demo' && (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      startIcon={<LinkRoundedIcon />}
+                      onClick={onOpenConnect}
+                    >
+                      Connect SEGA ID
+                    </Button>
+                  )}
+                </Stack>
               </Stack>
             </Grid>
           </Grid>

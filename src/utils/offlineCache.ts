@@ -1,11 +1,17 @@
 import type {
+  AlbumData,
+  CircleData,
+  CollectionItem,
   EventsData,
   FriendItem,
+  GameOptionsData,
   PlayerProfile,
   PlayRecord,
   RatingBreakdown,
   ServerId,
+  ShopData,
   SongScore,
+  TourMemberFormationData,
 } from '../types/maimai';
 
 const DB_NAME = 'maiterial_net_offline';
@@ -15,13 +21,20 @@ const LIVE_SNAPSHOT_KEY = 'live_snapshot_v1';
 
 export interface LiveOfflineSnapshot {
   savedAt: string;
+  fullSyncedAt?: string;
   serverId?: ServerId;
   profile?: PlayerProfile;
   rating?: RatingBreakdown;
   songs?: SongScore[];
   records?: PlayRecord[];
-  friends?: FriendItem[];
+  album?: AlbumData;
   events?: EventsData;
+  shop?: ShopData;
+  circle?: CircleData;
+  friends?: FriendItem[];
+  collections?: CollectionItem[];
+  tourMembers?: TourMemberFormationData;
+  options?: GameOptionsData;
 }
 
 function openCacheDb(): Promise<IDBDatabase | null> {

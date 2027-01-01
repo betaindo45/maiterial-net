@@ -12,6 +12,10 @@ import {
   Drawer,
   IconButton,
   InputAdornment,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Paper,
   Stack,
   TextField,
@@ -40,6 +44,7 @@ import PaletteRoundedIcon from '@mui/icons-material/PaletteRounded';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
 import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import SyncRoundedIcon from '@mui/icons-material/SyncRounded';
 import CloudDoneRoundedIcon from '@mui/icons-material/CloudDoneRounded';
 import CloudOffRoundedIcon from '@mui/icons-material/CloudOffRounded';
 import DnsRoundedIcon from '@mui/icons-material/DnsRounded';
@@ -49,6 +54,7 @@ import type { NavSection } from '../router/maimaiRoutes';
 import type { ServerId } from '../types/maimai';
 import { useBackHandler } from '../native/backNavigation';
 import { getBrandIconUrl, subscribeBrandIcon } from '../native/appUpdater';
+import { formatRelativeSyncTime } from '../utils/offlineCache';
 
 export type { NavSection };
 
@@ -94,7 +100,10 @@ interface AppShellProps {
   onOpenConnect: () => void;
   onOpenServerSwitcher: () => void;
   onRefresh: () => void;
+  onOpenFullSync: () => void;
   refreshing: boolean;
+  fullSyncActive?: boolean;
+  lastFullSyncAt?: string;
   children: ReactNode;
 }
 
@@ -114,7 +123,10 @@ export function AppShell({
   onOpenConnect,
   onOpenServerSwitcher,
   onRefresh,
+  onOpenFullSync,
   refreshing,
+  fullSyncActive = false,
+  lastFullSyncAt,
   children,
 }: AppShellProps) {
   const theme = useTheme();
@@ -124,6 +136,7 @@ export function AppShell({
   const isSmallPhone = useMediaQuery(theme.breakpoints.down('sm'));
   const showInlineSearch = isTabletUp;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [syncMenuAnchor, setSyncMenuAnchor] = useState<HTMLElement | null>(null);
   const [searchPopupOpen, setSearchPopupOpen] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
   const pullStartYRef = useRef<number | null>(null);
@@ -135,14 +148,14 @@ export function AppShell({
   // Native-feeling pull-to-refresh gesture on touch devices when at top of page
   useEffect(() => {
     const onTouchStart = (e: TouchEvent) => {
-      if (refreshing || e.touches.length !== 1) return;
+      if (refreshing || fullSyncActive || e.touches.length !== 1) return;
       if (window.scrollY > 2) return;
       if (document.querySelector('.MuiModal-root:not(.MuiModal-hidden)')) return;
       pullStartYRef.current = e.touches[0].clientY;
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (pullStartYRef.current === null || refreshing) return;
+      if (pullStartYRef.current === null || refreshing || fullSyncActive) return;
       if (window.scrollY > 2) {
         pullStartYRef.current = null;
         if (pullDistanceRef.current !== 0) {
@@ -168,7 +181,7 @@ export function AppShell({
       const dist = pullDistanceRef.current;
       pullDistanceRef.current = 0;
       setPullDistance(0);
-      if (dist >= PULL_THRESHOLD_PX && !refreshing) {
+      if (dist >= PULL_THRESHOLD_PX && !refreshing && !fullSyncActive) {
         onRefresh();
       }
     };
@@ -183,7 +196,7 @@ export function AppShell({
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [onRefresh, refreshing]);
+  }, [onRefresh, refreshing, fullSyncActive]);
 
   const railWidth = isDesktop ? 236 : isTabletUp ? 88 : 0;
   const QUICK_SEARCH_CHIPS = ['14+', '14', '13+', 'Re:MASTER', 'DX'];
@@ -333,6 +346,23 @@ export function AppShell({
                 <Button
                   fullWidth
                   size="small"
+                  variant={fullSyncActive ? 'contained' : 'outlined'}
+                  startIcon={
+                    <SyncRoundedIcon
+                      fontSize="small"
+                      sx={{
+                        animation: fullSyncActive ? 'spin 1s linear infinite' : 'none',
+                      }}
+                    />
+                  }
+                  onClick={onOpenFullSync}
+                  sx={{ mb: 0.75 }}
+                >
+                  {fullSyncActive ? 'Syncing Account…' : 'Full Account Sync'}
+                </Button>
+                <Button
+                  fullWidth
+                  size="small"
                   variant={isLive ? 'outlined' : 'contained'}
                   onClick={onOpenConnect}
                 >
@@ -353,6 +383,23 @@ export function AppShell({
               </Box>
             ) : (
               <Stack spacing={1} alignItems="center">
+                <Tooltip title={fullSyncActive ? 'View Full Sync progress' : 'Full Account Sync'} placement="right">
+                  <IconButton
+                    onClick={onOpenFullSync}
+                    aria-label="Full Account Sync"
+                    sx={{
+                      mx: 'auto',
+                      display: 'flex',
+                      bgcolor: fullSyncActive ? theme.m3.primaryContainer : theme.m3.surfaceContainerHigh,
+                      color: fullSyncActive ? theme.m3.onPrimaryContainer : theme.m3.onSurfaceVariant,
+                    }}
+                  >
+                    <SyncRoundedIcon
+                      fontSize="small"
+                      sx={{ animation: fullSyncActive ? 'spin 1s linear infinite' : 'none' }}
+                    />
+                  </IconButton>
+                </Tooltip>
                 <Tooltip title={isLive ? 'Connected Live' : 'Connect to maimaidx-eng.com'} placement="right">
                   <IconButton
                     onClick={onOpenConnect}
@@ -424,6 +471,18 @@ export function AppShell({
 
         <Divider sx={{ my: 1.5 }} />
         <Stack spacing={1}>
+          <Button
+            fullWidth
+            size="small"
+            variant={fullSyncActive ? 'contained' : 'outlined'}
+            startIcon={<SyncRoundedIcon fontSize="small" />}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenFullSync();
+            }}
+          >
+            {fullSyncActive ? 'View Full Sync Progress' : 'Full Account Sync'}
+          </Button>
           <Button
             fullWidth
             size="small"
@@ -735,25 +794,86 @@ export function AppShell({
                 }}
               />
 
-              <Tooltip title="Sync / Refresh data">
+              <Tooltip title={fullSyncActive ? 'Full sync running — tap for progress' : 'Sync / Refresh data'}>
                 <IconButton
                   size={isSmallPhone ? 'small' : 'medium'}
-                  onClick={onRefresh}
+                  onClick={(e) => {
+                    if (fullSyncActive) {
+                      onOpenFullSync();
+                    } else {
+                      setSyncMenuAnchor(e.currentTarget);
+                    }
+                  }}
                   disabled={refreshing}
-                  aria-label="Refresh data"
+                  aria-label="Sync or refresh data"
                 >
-                  <RefreshRoundedIcon
-                    fontSize={isSmallPhone ? 'small' : 'medium'}
-                    sx={{
-                      animation: refreshing ? 'spin 1s linear infinite' : 'none',
-                      '@keyframes spin': {
-                        from: { transform: 'rotate(0deg)' },
-                        to: { transform: 'rotate(360deg)' },
-                      },
-                    }}
-                  />
+                  {fullSyncActive ? (
+                    <SyncRoundedIcon
+                      fontSize={isSmallPhone ? 'small' : 'medium'}
+                      color="primary"
+                      sx={{
+                        animation: 'spin 1s linear infinite',
+                        '@keyframes spin': {
+                          from: { transform: 'rotate(0deg)' },
+                          to: { transform: 'rotate(360deg)' },
+                        },
+                      }}
+                    />
+                  ) : (
+                    <RefreshRoundedIcon
+                      fontSize={isSmallPhone ? 'small' : 'medium'}
+                      sx={{
+                        animation: refreshing ? 'spin 1s linear infinite' : 'none',
+                        '@keyframes spin': {
+                          from: { transform: 'rotate(0deg)' },
+                          to: { transform: 'rotate(360deg)' },
+                        },
+                      }}
+                    />
+                  )}
                 </IconButton>
               </Tooltip>
+
+              <Menu
+                anchorEl={syncMenuAnchor}
+                open={Boolean(syncMenuAnchor)}
+                onClose={() => setSyncMenuAnchor(null)}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+              >
+                <MenuItem
+                  onClick={() => {
+                    setSyncMenuAnchor(null);
+                    onRefresh();
+                  }}
+                >
+                  <ListItemIcon>
+                    <RefreshRoundedIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary="Quick Refresh"
+                    secondary="Core profile + current tab"
+                  />
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    setSyncMenuAnchor(null);
+                    onOpenFullSync();
+                  }}
+                >
+                  <ListItemIcon>
+                    <SyncRoundedIcon fontSize="small" color="primary" />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary="Full Account Sync…"
+                    secondary={
+                      lastFullSyncAt
+                        ? `Last full sync ${formatRelativeSyncTime(lastFullSyncAt)}`
+                        : 'All 11 sections + optional play counts'
+                    }
+                  />
+                </MenuItem>
+              </Menu>
 
               <Tooltip title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
                 <IconButton
