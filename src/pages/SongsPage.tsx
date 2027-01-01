@@ -61,7 +61,7 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import type { Difficulty, PlayerProfile, ServerId, SongScore } from '../types/maimai';
+import type { Difficulty, PlayerProfile, PlayRecord, ServerId, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -94,10 +94,22 @@ import {
 } from '../utils/songAliases';
 import { useChartNotes } from '../utils/chartNotes';
 import { useSongPlayCountCache } from '../utils/songPlayCountCache';
+import {
+  mergePlaylogArchiveEntries,
+  playRecordToArchivedEntry,
+  usePlaylogArchive,
+} from '../utils/playlogArchive';
+import {
+  buildLatestChartPlayedAtMap,
+  formatChartMetaLabel,
+  getChartPlayedAtKey,
+  resolveChartPlayStats,
+} from '../utils/playCardStats';
 import { useBackHandler } from '../native/backNavigation';
 
 interface SongsPageProps {
   songs: SongScore[];
+  recentRecords?: PlayRecord[];
   activeServerId?: ServerId;
   profile?: PlayerProfile | null;
   favoriteTitles?: Set<string>;
@@ -608,6 +620,7 @@ const SongMobileListRow = memo(function SongMobileListRow({
 
 export function SongsPage({
   songs,
+  recentRecords = [],
   activeServerId = 'intl',
   profile,
   favoriteTitles,
@@ -651,8 +664,20 @@ export function SongsPage({
   const songFolders = useSongFolders();
   const customAliases = useCustomSongAliases();
   const chartNotes = useChartNotes();
-  const playCountCache = useSongPlayCountCache();
+  const playCountCache = useSongPlayCountCache(profile?.source === 'demo' ? 'demo' : 'live');
+  const playlogArchive = usePlaylogArchive(profile?.name);
   const catalogRegion: 'intl' | 'jp' = activeServerId === 'jp' ? 'jp' : 'intl';
+
+  const latestPlayedAtMap = useMemo(() => {
+    const pool =
+      profile?.source === 'live'
+        ? mergePlaylogArchiveEntries(
+            playlogArchive.entries,
+            recentRecords.map(playRecordToArchivedEntry)
+          )
+        : recentRecords.map(playRecordToArchivedEntry);
+    return buildLatestChartPlayedAtMap(pool);
+  }, [profile?.source, playlogArchive.entries, recentRecords]);
 
   useBackHandler(folderManagerOpen, () => setFolderManagerOpen(false));
 
@@ -673,15 +698,15 @@ export function SongsPage({
   const getPlayCountLabel = useCallback(
     (song: SongScore): string | undefined => {
       if (song.isUnplayed) return undefined;
-      const cached = playCountCache.getForSong(song);
-      if (!cached || cached.total <= 0) return undefined;
-      const chartCnt = cached.byDifficulty[song.difficulty];
-      if (chartCnt !== undefined && chartCnt !== cached.total) {
-        return `${chartCnt} plays (${cached.total} total)`;
-      }
-      return `${cached.total} ${cached.total === 1 ? 'play' : 'plays'}`;
+      const stats = resolveChartPlayStats({
+        difficulty: song.difficulty,
+        isUnplayed: song.isUnplayed,
+        cached: playCountCache.getForSong(song),
+        historyLastPlayedAt: latestPlayedAtMap.get(getChartPlayedAtKey(song)),
+      });
+      return formatChartMetaLabel(stats);
     },
-    [playCountCache]
+    [playCountCache, latestPlayedAtMap]
   );
 
   const handleToggleFavoritesFilter = async () => {

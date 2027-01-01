@@ -148,6 +148,7 @@ export interface SongDetailInfo {
   title?: string;
   chartType?: ChartType;
   playCountsByDifficulty: Partial<Record<Difficulty, number>>;
+  lastPlayedByDifficulty?: Partial<Record<Difficulty, string>>;
   scoresByDifficulty?: Partial<Record<Difficulty, SongDetailDifficultyScore>>;
   totalPlayCount: number;
   lastPlayedAt?: string;

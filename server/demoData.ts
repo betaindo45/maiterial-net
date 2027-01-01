@@ -242,8 +242,26 @@ export function buildDemoSongDetail(
   const totalPlayCount = Object.values(playCountsByDifficulty).reduce((a, b) => a + (b || 0), 0);
   const targetChartType = matched?.chartType || 'DX';
   const scoresByDifficulty: NonNullable<SongDetailInfo['scoresByDifficulty']> = {};
+  const lastPlayedByDifficulty: Partial<Record<Difficulty, string>> = {};
+  const diffDayOffset: Record<Difficulty, number> = {
+    Basic: 14,
+    Advanced: 10,
+    Expert: 4,
+    Master: 0,
+    'Re:MASTER': 2,
+  };
+  let newestMs = -1;
+  let newestLastPlayed = '2026/12/05 14:20';
 
   for (const diff of Object.keys(playCountsByDifficulty) as Difficulty[]) {
+    const dt = new Date(Date.UTC(2026, 11, 5 - diffDayOffset[diff], 14, (20 + (seed % 35)) % 60));
+    const ts = `${dt.getUTCFullYear()}/${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${String(dt.getUTCDate()).padStart(2, '0')} ${String(dt.getUTCHours()).padStart(2, '0')}:${String(dt.getUTCMinutes()).padStart(2, '0')}`;
+    lastPlayedByDifficulty[diff] = ts;
+    if (dt.getTime() > newestMs) {
+      newestMs = dt.getTime();
+      newestLastPlayed = ts;
+    }
+
     const existing = all.find(
       (s) => s.title === title && s.chartType === targetChartType && s.difficulty === diff
     );
@@ -279,9 +297,10 @@ export function buildDemoSongDetail(
     title,
     chartType: targetChartType,
     playCountsByDifficulty,
+    lastPlayedByDifficulty,
     scoresByDifficulty,
     totalPlayCount,
-    lastPlayedAt: '2026/12/05 14:20',
+    lastPlayedAt: newestLastPlayed,
     isFavorite: favoriteTitles.has(title.toLowerCase()),
     canToggleFavorite: true,
   };

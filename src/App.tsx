@@ -1284,6 +1284,7 @@ export function App() {
                 profile={profile}
                 rating={rating}
                 allSongs={songs}
+                recentRecords={records}
                 progressHistory={progressHistory}
                 onClearProgressHistory={() => {
                   clearProgressHistory(profile.name);
@@ -1296,6 +1297,7 @@ export function App() {
             {section === 'songs' && (
               <SongsPage
                 songs={songs}
+                recentRecords={records}
                 activeServerId={serverState?.activeServerId}
                 profile={profile}
                 favoriteTitles={favoriteTitles}

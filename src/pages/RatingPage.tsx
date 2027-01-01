@@ -22,7 +22,7 @@ import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
 import UpdateRoundedIcon from '@mui/icons-material/UpdateRounded';
 import BookmarkRoundedIcon from '@mui/icons-material/BookmarkRounded';
 import BookmarkBorderRoundedIcon from '@mui/icons-material/BookmarkBorderRounded';
-import type { PlayerProfile, RatingBreakdown, SongScore } from '../types/maimai';
+import type { PlayerProfile, PlayRecord, RatingBreakdown, SongScore } from '../types/maimai';
 import {
   ChartTypeBadge,
   DifficultyPill,
@@ -46,11 +46,24 @@ import {
 import { exportScoresFile, type ScoreExportFormat } from '../utils/scoreExporter';
 import { useGrindQueue } from '../utils/grindQueue';
 import type { PlayerProgressData } from '../utils/progressHistory';
+import { useSongPlayCountCache } from '../utils/songPlayCountCache';
+import {
+  mergePlaylogArchiveEntries,
+  playRecordToArchivedEntry,
+  usePlaylogArchive,
+} from '../utils/playlogArchive';
+import {
+  buildLatestChartPlayedAtMap,
+  formatChartMetaLabel,
+  getChartPlayedAtKey,
+  resolveChartPlayStats,
+} from '../utils/playCardStats';
 
 interface RatingPageProps {
   profile: PlayerProfile;
   rating: RatingBreakdown;
   allSongs: SongScore[];
+  recentRecords?: PlayRecord[];
   progressHistory?: PlayerProgressData;
   onClearProgressHistory?: () => void;
   onInspect: (item: InspectableItem) => void;
@@ -60,6 +73,7 @@ export function RatingPage({
   profile,
   rating,
   allSongs,
+  recentRecords = [],
   progressHistory,
   onClearProgressHistory,
   onInspect,
@@ -74,6 +88,19 @@ export function RatingPage({
   const [recMaxGap, setRecMaxGap] = useState<number | 'any'>(2.0);
   const [recSort, setRecSort] = useState<RecommendationSort>('efficiency');
   const grindQueue = useGrindQueue();
+  const playCountCache = useSongPlayCountCache(profile.source === 'demo' ? 'demo' : 'live');
+  const playlogArchive = usePlaylogArchive(profile.name);
+
+  const latestPlayedAtMap = useMemo(() => {
+    const pool =
+      profile.source === 'live'
+        ? mergePlaylogArchiveEntries(
+            playlogArchive.entries,
+            recentRecords.map(playRecordToArchivedEntry)
+          )
+        : recentRecords.map(playRecordToArchivedEntry);
+    return buildLatestChartPlayedAtMap(pool);
+  }, [profile.source, playlogArchive.entries, recentRecords]);
 
   const visibleSongs = useMemo(() => {
     if (tab === 'new') return rating.newSongs;
@@ -459,7 +486,16 @@ export function RatingPage({
       ) : (
         /* B50 Song Grid */
         <Grid container spacing={2}>
-        {visibleSongs.map((song, idx) => (
+        {visibleSongs.map((song, idx) => {
+          const playMetaLabel = formatChartMetaLabel(
+            resolveChartPlayStats({
+              difficulty: song.difficulty,
+              isUnplayed: song.isUnplayed,
+              cached: playCountCache.getForSong(song),
+              historyLastPlayedAt: latestPlayedAtMap.get(getChartPlayedAtKey(song)),
+            })
+          );
+          return (
           <Grid key={song.id} size={{ xs: 12, sm: 6, lg: 4 }}>
             <Card
               role="button"
@@ -548,10 +584,21 @@ export function RatingPage({
                     dxStars={song.dxStars}
                   />
                 </Stack>
+                {playMetaLabel && (
+                  <MarqueeText
+                    variant="caption"
+                    color="text.secondary"
+                    className="mono-num"
+                    sx={{ mt: 0.7 }}
+                  >
+                    {playMetaLabel}
+                  </MarqueeText>
+                )}
               </CardContent>
             </Card>
           </Grid>
-        ))}
+          );
+        })}
         </Grid>
       )}
 

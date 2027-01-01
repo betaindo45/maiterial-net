@@ -89,6 +89,16 @@ import {
 } from '../utils/sessionTimingCache';
 import { saveSongPlayCount, useSongPlayCountCache } from '../utils/songPlayCountCache';
 import {
+  buildLatestChartPlayedAtMap,
+  computeTotalSongPlays,
+  findMatchingSongIdx,
+  formatPlayCountText,
+  getChartPlayedAtKey,
+  isPlayedDifficultyRow,
+  resolveChartPlayStats,
+  type PlayCardDifficultyRow,
+} from '../utils/playCardStats';
+import {
   getChartScoreHistory,
   mergePlaylogArchiveEntries,
   playRecordToArchivedEntry,
@@ -200,7 +210,8 @@ export function ScoreDetailSheet({
   const songFolders = useSongFolders();
   const customAliases = useCustomSongAliases();
   const chartNotes = useChartNotes();
-  const playCountCache = useSongPlayCountCache();
+  const playCountSource = profile?.source === 'demo' ? 'demo' : 'live';
+  const playCountCache = useSongPlayCountCache(playCountSource);
 
   useEffect(() => {
     if (!item) {
@@ -249,28 +260,44 @@ export function ScoreDetailSheet({
         .catch(() => {});
     }
 
-    if (item.kind === 'song' && !isUnplayedItem && item.data.idx && !sameSongDetailLoaded) {
-      const targetSong = item.data;
-      const idx = item.data.idx;
-      setLoadingSongDetail(true);
-      maimaiApi
-        .getSongDetail(idx, targetSong.title)
-        .then((d) => {
-          if (cancelled) return;
-          songDetailKeyRef.current = nextSongKey;
-          setSongDetail(d);
-          saveSongPlayCount(targetSong, d);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setLoadingSongDetail(false);
-        });
-    }
-
     return () => {
       cancelled = true;
     };
   }, [item]);
+
+  useEffect(() => {
+    if (!item) return;
+    const isUnplayedItem = item.kind === 'song' && Boolean(item.data.isUnplayed);
+    if (isUnplayedItem) return;
+
+    const nextSongKey = `${normalizeSongTitle(item.data.title)}::${item.data.chartType}`;
+    if (songDetailKeyRef.current === nextSongKey) return;
+
+    const songIdx =
+      (item.kind === 'song' ? item.data.idx : undefined) ||
+      findMatchingSongIdx(item.data, allSongs);
+    if (!songIdx) return;
+
+    let cancelled = false;
+    const targetItem = item.data;
+    setLoadingSongDetail(true);
+    maimaiApi
+      .getSongDetail(songIdx, targetItem.title)
+      .then((d) => {
+        if (cancelled) return;
+        songDetailKeyRef.current = nextSongKey;
+        setSongDetail(d);
+        saveSongPlayCount(targetItem, d);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingSongDetail(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [item, allSongs]);
 
   const itemData = item?.data ?? null;
   const record: PlayRecord | null =
@@ -300,6 +327,21 @@ export function ScoreDetailSheet({
     [itemData, dxStarTarget]
   );
 
+  const latestPlayedAtMap = useMemo(() => {
+    const pool =
+      profile?.source === 'live'
+        ? mergePlaylogArchiveEntries(
+            playlogArchive.entries,
+            recentRecords.map(playRecordToArchivedEntry)
+          )
+        : recentRecords.map(playRecordToArchivedEntry);
+    return buildLatestChartPlayedAtMap(pool);
+  }, [profile?.source, playlogArchive.entries, recentRecords]);
+
+  const latestChartHistoryPlayedAt = itemData
+    ? latestPlayedAtMap.get(getChartPlayedAtKey(itemData))
+    : undefined;
+
   if (!item || !itemData) return null;
 
   const data = itemData;
@@ -309,12 +351,22 @@ export function ScoreDetailSheet({
   const youtubeSearchUrl = buildYouTubeChartSearchUrl(data.title, data.difficulty, data.chartType);
 
   const cachedCounts = playCountCache.getForSong(data);
-  const effectivePlayCountsByDiff =
-    songDetail && Object.keys(songDetail.playCountsByDifficulty).length > 0
-      ? songDetail.playCountsByDifficulty
-      : cachedCounts?.byDifficulty || {};
-  const totalSongPlays = songDetail?.totalPlayCount || cachedCounts?.total || 0;
-  const thisChartPlays = effectivePlayCountsByDiff[data.difficulty];
+  const resolvedStats = resolveChartPlayStats({
+    difficulty: data.difficulty,
+    isUnplayed,
+    songDetail,
+    cached: cachedCounts,
+    historyLastPlayedAt: latestChartHistoryPlayedAt,
+    recordPlayedAt: record?.playedAt,
+  });
+  const effectivePlayCountsByDiff = resolvedStats.byDifficulty;
+  const totalSongPlays = resolvedStats.totalPlays;
+  const effectiveLastPlayedAt = resolvedStats.lastPlayedAt;
+  const playCountSummaryText = !isUnplayed
+    ? formatPlayCountText(resolvedStats.playCount)
+    : totalSongPlays > 0
+      ? `Total: ${totalSongPlays} ${totalSongPlays === 1 ? 'play' : 'plays'}`
+      : null;
 
   const handleToggleFavorite = async () => {
     if (!songDetail || !songDetail.canToggleFavorite || togglingFavorite) return;
@@ -412,7 +464,11 @@ export function ScoreDetailSheet({
       targetChartType === data.chartType
         ? songDetail?.scoresByDifficulty?.[targetDiff]
         : undefined;
-    if (detailScore && detailScore.achievement > 0) {
+    const detailPlays =
+      targetChartType === data.chartType
+        ? effectivePlayCountsByDiff[targetDiff] ?? 0
+        : 0;
+    if (detailScore && (detailScore.achievement > 0 || detailPlays > 0)) {
       const level = detailScore.level || meta?.level || '—';
       const levelValue =
         meta?.internalLevel ?? meta?.levelValue ?? parseLevelNumber(level);
@@ -509,6 +565,74 @@ export function ScoreDetailSheet({
       onSelectItem({ kind: 'song', data: next });
     }
   };
+
+  const allDifficultyRows: PlayCardDifficultyRow[] =
+    data.chartType === 'UTAGE'
+      ? []
+      : (['Basic', 'Advanced', 'Expert', 'Master', 'Re:MASTER'] as Difficulty[]).reduce<
+          PlayCardDifficultyRow[]
+        >((acc, diff) => {
+          const resolved = resolveChartTarget(diff, data.chartType, false);
+          const target = resolved || (diff === data.difficulty && !isUnplayed ? data : null);
+          const diffStats = resolveChartPlayStats({
+            difficulty: diff,
+            isUnplayed: false,
+            songDetail,
+            cached: cachedCounts,
+            historyLastPlayedAt: latestPlayedAtMap.get(
+              getChartPlayedAtKey({ title: data.title, chartType: data.chartType, difficulty: diff })
+            ),
+            recordPlayedAt: diff === data.difficulty ? record?.playedAt : undefined,
+          });
+          const diffPlays = diffStats.chartPlays;
+          if (!target && !(diffPlays && diffPlays > 0)) return acc;
+
+          const meta = otherCharts?.find(
+            (c) => c.type === data.chartType && c.difficulty === diff
+          );
+          const candidate: PlayCardDifficultyRow = target
+            ? {
+                difficulty: diff,
+                level: target.level,
+                levelValue: target.levelValue,
+                achievement: target.achievement,
+                rank: target.rank,
+                fc: target.fc,
+                fs: target.fs,
+                dxScore: target.dxScore,
+                dxScoreMax: target.dxScoreMax,
+                dxStars: target.dxStars,
+                rating: target.rating,
+                playCount: diffPlays,
+                lastPlayedAt: diffStats.lastPlayedAt,
+                noteDesigner: target.noteDesigner || meta?.noteDesigner,
+                isCurrent: diff === data.difficulty && !isUnplayed,
+              }
+            : {
+                difficulty: diff,
+                level: meta?.level || '—',
+                levelValue:
+                  meta?.internalLevel ?? meta?.levelValue ?? parseLevelNumber(meta?.level || '—'),
+                achievement: 0,
+                rank: 'D',
+                fc: '',
+                fs: '',
+                dxScore: 0,
+                dxScoreMax: meta?.noteCounts?.total ? meta.noteCounts.total * 3 : 0,
+                dxStars: 0,
+                rating: 0,
+                playCount: diffPlays,
+                lastPlayedAt: diffStats.lastPlayedAt,
+                noteDesigner: meta?.noteDesigner,
+                isCurrent: diff === data.difficulty && !isUnplayed,
+              };
+          if (isPlayedDifficultyRow(candidate)) {
+            acc.push(candidate);
+          }
+          return acc;
+        }, []);
+
+  const allDiffTotalPlays = computeTotalSongPlays(allDifficultyRows, totalSongPlays);
 
   return (
     <Drawer
@@ -713,8 +837,9 @@ export function ScoreDetailSheet({
             </Box>
           )}
 
-          {/* Song Play Count Summary (fetched on-demand from /record/musicDetail/ & cached) */}
-          {(!isUnplayed || totalSongPlays > 0) && (totalSongPlays > 0 || loadingSongDetail) && (
+          {/* Song Play Count & Last Played Summary (fetched on-demand from /record/musicDetail/ & cached) */}
+          {(!isUnplayed || totalSongPlays > 0) &&
+            (totalSongPlays > 0 || Boolean(!isUnplayed && effectiveLastPlayedAt) || loadingSongDetail) && (
             <Box
               sx={{
                 mt: 1.8,
@@ -722,28 +847,47 @@ export function ScoreDetailSheet({
                 borderTop: `1px solid ${theme.m3.outlineVariant}55`,
               }}
             >
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                alignItems="center"
-                spacing={1}
-                flexWrap="wrap"
-                useFlexGap
-              >
-                <Stack direction="row" spacing={0.7} alignItems="center">
-                  <Typography variant="caption" color="text.secondary" fontWeight={700}>
-                    PLAY COUNT
-                  </Typography>
-                  {loadingSongDetail && totalSongPlays === 0 && <CircularProgress size={12} />}
+              {(totalSongPlays > 0 || loadingSongDetail) && (
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  spacing={1}
+                  flexWrap="wrap"
+                  useFlexGap
+                >
+                  <Stack direction="row" spacing={0.7} alignItems="center">
+                    <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                      PLAY COUNT
+                    </Typography>
+                    {loadingSongDetail && totalSongPlays === 0 && <CircularProgress size={12} />}
+                  </Stack>
+                  {playCountSummaryText && (
+                    <Typography variant="caption" className="mono-num" fontWeight={800}>
+                      {playCountSummaryText}
+                    </Typography>
+                  )}
                 </Stack>
-                {totalSongPlays > 0 && (
-                  <Typography variant="caption" className="mono-num" fontWeight={800}>
-                    {thisChartPlays !== undefined
-                      ? `${data.difficulty}: ${thisChartPlays} • Total: ${totalSongPlays}`
-                      : `Total: ${totalSongPlays} plays`}
+              )}
+
+              {!isUnplayed && effectiveLastPlayedAt && (
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  spacing={1}
+                  flexWrap="wrap"
+                  useFlexGap
+                  sx={{ mt: totalSongPlays > 0 || loadingSongDetail ? 0.6 : 0 }}
+                >
+                  <Typography variant="caption" color="text.secondary" fontWeight={700}>
+                    LAST PLAYED
                   </Typography>
-                )}
-              </Stack>
+                  <Typography variant="caption" className="mono-num" fontWeight={700} color="text.secondary">
+                    {effectiveLastPlayedAt}
+                  </Typography>
+                </Stack>
+              )}
 
               {Object.keys(effectivePlayCountsByDiff).length > 1 && (
                 <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
@@ -795,6 +939,21 @@ export function ScoreDetailSheet({
                         />
                       );
                     }
+                  )}
+                  {totalSongPlays > 0 && (
+                    <Chip
+                      size="small"
+                      label={`Total ${totalSongPlays}`}
+                      className="mono-num"
+                      sx={{
+                        minHeight: 28,
+                        height: 28,
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        bgcolor: theme.m3.surfaceContainerHigh,
+                        color: theme.m3.onSurfaceVariant,
+                      }}
+                    />
                   )}
                 </Stack>
               )}
@@ -2219,6 +2378,11 @@ export function ScoreDetailSheet({
         data={data}
         record={record}
         profile={profile}
+        playCount={resolvedStats.playCount}
+        lastPlayedAt={effectiveLastPlayedAt}
+        allDifficulties={allDifficultyRows}
+        totalPlayCount={allDiffTotalPlays}
+        loadingPlayStats={loadingSongDetail}
       />
     </Drawer>
   );

@@ -852,7 +852,27 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
   const chartType = detectChartTypeFromNode($, $('.basic_block').first()) || undefined;
 
   const playCountsByDifficulty: Partial<Record<Difficulty, number>> = {};
+  const lastPlayedByDifficulty: Partial<Record<Difficulty, string>> = {};
   const scoresByDifficulty: NonNullable<SongDetailInfo['scoresByDifficulty']> = {};
+  const LAST_PLAYED_RE = /(20\d{2}[/-]\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2})/;
+  const parseTsMs = (raw: string): number => {
+    const m = raw.match(/(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+(\d{1,2}):(\d{2})/);
+    if (!m) return 0;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  };
+  const pickNewestTimestamp = (list: string[]): string | undefined => {
+    let best: string | undefined;
+    let bestMs = -1;
+    for (const ts of list) {
+      const clean = ts.replace(/\s+/g, ' ').trim();
+      const ms = parseTsMs(clean);
+      if (ms > bestMs) {
+        bestMs = ms;
+        best = clean;
+      }
+    }
+    return best;
+  };
   const diffSelectors = [
     '.music_basic_score_back',
     '.music_advanced_score_back',
@@ -874,10 +894,16 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
         playCountsByDifficulty[diff] = count;
       }
     }
+    if (lastPlayedByDifficulty[diff] === undefined) {
+      const tsMatch = blockText.match(LAST_PLAYED_RE);
+      if (tsMatch) {
+        lastPlayedByDifficulty[diff] = tsMatch[1].replace(/\s+/g, ' ').trim();
+      }
+    }
     if (!scoresByDifficulty[diff]) {
       const scoreText = $block.find('.music_score_block').first().text() || blockText;
       const achievement = parseAchievement(scoreText);
-      if (achievement > 0) {
+      if (achievement > 0 || (playCountsByDifficulty[diff] ?? 0) > 0) {
         const dxSource =
           $block.find('.music_score_block.w_190').text() ||
           $block.find('.music_score_block').text() ||
@@ -919,6 +945,12 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
       if (diff && count !== null && playCountsByDifficulty[diff] === undefined) {
         playCountsByDifficulty[diff] = count;
       }
+      if (diff && lastPlayedByDifficulty[diff] === undefined) {
+        const tsMatch = $container.text().match(LAST_PLAYED_RE);
+        if (tsMatch) {
+          lastPlayedByDifficulty[diff] = tsMatch[1].replace(/\s+/g, ' ').trim();
+        }
+      }
     });
   }
 
@@ -928,8 +960,9 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
     if (pageCount !== null) totalPlayCount = pageCount;
   }
 
-  const lastPlayedMatch = $('body').text().match(/(20\d{2}\/\d{2}\/\d{2}\s+\d{2}:\d{2})/);
-  const lastPlayedAt = lastPlayedMatch ? lastPlayedMatch[1] : undefined;
+  const perDiffTimestamps = Object.values(lastPlayedByDifficulty).filter((v): v is string => Boolean(v));
+  const bodyTimestamps = $('body').text().match(/20\d{2}[/-]\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}/g) || [];
+  const lastPlayedAt = pickNewestTimestamp(perDiffTimestamps.length > 0 ? perDiffTimestamps : bodyTimestamps);
 
   const $favForm = $('form[action*="favorite" i]').first();
   let isFavorite = false;
@@ -961,6 +994,7 @@ export function parseMusicDetail(html: string, idx: string): SongDetailInfo {
     title,
     chartType,
     playCountsByDifficulty,
+    ...(Object.keys(lastPlayedByDifficulty).length > 0 ? { lastPlayedByDifficulty } : {}),
     ...(Object.keys(scoresByDifficulty).length > 0 ? { scoresByDifficulty } : {}),
     totalPlayCount,
     lastPlayedAt,

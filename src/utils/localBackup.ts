@@ -20,6 +20,7 @@ import {
 import {
   getAllSongPlayCounts,
   replaceAllSongPlayCounts,
+  sanitizeLastPlayedByDifficulty,
   type CachedSongPlayCount,
 } from './songPlayCountCache.js';
 import {
@@ -228,11 +229,13 @@ export function parseLocalBackupText(rawText: string): ParsedBackupPreview {
     if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
     const p = v as Record<string, unknown>;
     if (typeof p.total === 'number' && p.total >= 0) {
+      const lastPlayedByDifficulty = sanitizeLastPlayedByDifficulty(p.lastPlayedByDifficulty);
       songPlayCounts[k] = {
         byDifficulty:
           p.byDifficulty && typeof p.byDifficulty === 'object' && !Array.isArray(p.byDifficulty)
             ? (p.byDifficulty as CachedSongPlayCount['byDifficulty'])
             : {},
+        ...(lastPlayedByDifficulty ? { lastPlayedByDifficulty } : {}),
         total: Math.round(p.total),
         ...(typeof p.lastPlayedAt === 'string' && p.lastPlayedAt ? { lastPlayedAt: p.lastPlayedAt } : {}),
         updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
