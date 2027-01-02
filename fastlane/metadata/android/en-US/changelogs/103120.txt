@@ -1,0 +1,4 @@
+- Added Credit Photo PNG export for all tracks played in one credit (TRACK 01 to 04+) in a stacked 920px layout
+- Grouped Recent Plays by credit inside Sessions with credit summary, Fast/Late balance bar, and Credit Photo button
+- Added Credit Photo access in Score Detail and a Credits toggle with Fast/Late timing in Playlog Archive
+- Added auto fetching Fast/Late timing in Credit Photo with clear FAST / LATE badges including 0 / 0 All Perfect plays
