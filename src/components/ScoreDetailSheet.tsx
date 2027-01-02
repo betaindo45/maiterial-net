@@ -38,6 +38,7 @@ import CalculateRoundedIcon from '@mui/icons-material/CalculateRounded';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import FavoriteBorderRoundedIcon from '@mui/icons-material/FavoriteBorderRounded';
 import ImageRoundedIcon from '@mui/icons-material/ImageRounded';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
@@ -52,6 +53,7 @@ import type {
   SongScore,
 } from '../types/maimai';
 import { PlayCardDialog } from './PlayCardDialog';
+import { CreditPhotoDialog } from './CreditPhotoDialog';
 import { MarqueeText } from './MarqueeText';
 import {
   ChartTypeBadge,
@@ -104,6 +106,11 @@ import {
   playRecordToArchivedEntry,
   usePlaylogArchive,
 } from '../utils/playlogArchive';
+import {
+  findCreditForRecord,
+  groupArchivedEntriesByCredit,
+  groupRecordsByCredit,
+} from '../utils/creditGrouping';
 
 const TOLERANCE_TARGETS = [
   { value: 100.5, label: '100.5% (SSS+)' },
@@ -202,6 +209,7 @@ export function ScoreDetailSheet({
   const [loadingSongDetail, setLoadingSongDetail] = useState(false);
   const [togglingFavorite, setTogglingFavorite] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
+  const [creditPhotoOpen, setCreditPhotoOpen] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [newFolderDraft, setNewFolderDraft] = useState('');
   const [aliasEditorOpen, setAliasEditorOpen] = useState(false);
@@ -237,6 +245,7 @@ export function ScoreDetailSheet({
     setAliasEditorOpen(false);
     setAliasDraft('');
     setShowAllHistory(false);
+    setCreditPhotoOpen(false);
 
     const nextSongKey = `${normalizeSongTitle(item.data.title)}::${item.data.chartType}`;
     const sameSongDetailLoaded = songDetailKeyRef.current === nextSongKey;
@@ -337,6 +346,22 @@ export function ScoreDetailSheet({
         : recentRecords.map(playRecordToArchivedEntry);
     return buildLatestChartPlayedAtMap(pool);
   }, [profile?.source, playlogArchive.entries, recentRecords]);
+
+  const recordCredit = useMemo(() => {
+    if (!record) return null;
+    const liveCredits = groupRecordsByCredit(recentRecords);
+    const liveMatch = findCreditForRecord(liveCredits, record);
+    if (liveMatch) return liveMatch;
+    const archivePool =
+      profile?.source === 'live'
+        ? mergePlaylogArchiveEntries(
+            playlogArchive.entries,
+            recentRecords.map(playRecordToArchivedEntry)
+          )
+        : recentRecords.map(playRecordToArchivedEntry);
+    const archiveCredits = groupArchivedEntriesByCredit(archivePool);
+    return findCreditForRecord(archiveCredits, record);
+  }, [record, recentRecords, profile?.source, playlogArchive.entries]);
 
   const latestChartHistoryPlayedAt = itemData
     ? latestPlayedAtMap.get(getChartPlayedAtKey(itemData))
@@ -709,6 +734,17 @@ export function ScoreDetailSheet({
                   sx={{ color: 'primary.main' }}
                 >
                   <ImageRoundedIcon />
+                </IconButton>
+              </Tooltip>
+            )}
+            {recordCredit && (
+              <Tooltip title="Credit Photo PNG (all songs in this credit)">
+                <IconButton
+                  onClick={() => setCreditPhotoOpen(true)}
+                  aria-label="Credit Photo PNG"
+                  sx={{ color: 'primary.main' }}
+                >
+                  <PhotoCameraRoundedIcon />
                 </IconButton>
               </Tooltip>
             )}
@@ -2383,6 +2419,12 @@ export function ScoreDetailSheet({
         allDifficulties={allDifficultyRows}
         totalPlayCount={allDiffTotalPlays}
         loadingPlayStats={loadingSongDetail}
+      />
+
+      <CreditPhotoDialog
+        credit={creditPhotoOpen ? recordCredit : null}
+        profile={profile}
+        onClose={() => setCreditPhotoOpen(false)}
       />
     </Drawer>
   );

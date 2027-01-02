@@ -26,6 +26,7 @@ import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import type { PlayerProfile, PlayRecord } from '../types/maimai';
 import {
   ChartTypeBadge,
@@ -36,8 +37,15 @@ import {
 import type { InspectableItem } from '../components/ScoreDetailSheet';
 import { MarqueeText } from '../components/MarqueeText';
 import { SessionRecapDialog } from '../components/SessionRecapDialog';
+import { CreditPhotoDialog } from '../components/CreditPhotoDialog';
 import { PlaylogArchiveDialog } from '../components/PlaylogArchiveDialog';
 import { groupRecordsBySession, type ArcadeSessionGroup } from '../utils/levelFilter';
+import {
+  formatTrackLabel,
+  groupCreditsByDate,
+  groupRecordsByCredit,
+  type ArcadeCreditGroup,
+} from '../utils/creditGrouping';
 import {
   analyzeTimingOffset,
   computeFastLateStats,
@@ -59,6 +67,7 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
   const [filter, setFilter] = useState<'all' | 'new' | 'sss' | 'fc'>('all');
   const [viewMode, setViewMode] = useState<'sessions' | 'flat'>('sessions');
   const [recapSession, setRecapSession] = useState<ArcadeSessionGroup | null>(null);
+  const [creditPhotoTarget, setCreditPhotoTarget] = useState<ArcadeCreditGroup | null>(null);
   const [loadingTimingKey, setLoadingTimingKey] = useState<string | null>(null);
   const [timingProgress, setTimingProgress] = useState<{ done: number; total: number } | null>(null);
   const [timingNotice, setTimingNotice] = useState<string | null>(null);
@@ -71,19 +80,19 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
 
   useBackHandler(offsetDialogOpen, () => setOffsetDialogOpen(false));
 
-  const handleLoadSessionTiming = async (session: ArcadeSessionGroup) => {
-    if (loadingTimingKey === session.dateKey) {
+  const handleLoadRecordsTiming = async (taskKey: string, targetRecords: PlayRecord[]) => {
+    if (loadingTimingKey === taskKey) {
       cancelTimingRef.current = true;
       return;
     }
-    const missing = session.records.filter(
+    const missing = targetRecords.filter(
       (r) => Boolean(r.idx) && !resolveRecordTiming(r, timings)
     );
     if (missing.length === 0) return;
 
     cancelTimingRef.current = false;
     setTimingNotice(null);
-    setLoadingTimingKey(session.dateKey);
+    setLoadingTimingKey(taskKey);
     setTimingProgress({ done: 0, total: missing.length });
 
     let savedCount = 0;
@@ -107,7 +116,7 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
       }
       if (!cancelTimingRef.current && savedCount === 0) {
         setTimingNotice(
-          'No FAST/LATE counts were returned by SEGA NET for this session. Make sure FAST/LATE display is enabled on your cabinet options.'
+          'No FAST/LATE counts were returned by SEGA NET for these tracks. Make sure FAST/LATE display is enabled on your cabinet options.'
         );
       }
     } finally {
@@ -115,6 +124,9 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
       setTimingProgress(null);
     }
   };
+
+  const handleLoadSessionTiming = (session: ArcadeSessionGroup) =>
+    handleLoadRecordsTiming(session.dateKey, session.records);
 
   const allSessions = useMemo(() => groupRecordsBySession(records), [records]);
   const latestSession = allSessions[0] || null;
@@ -149,6 +161,9 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
   }, [records, filter]);
 
   const sessions = useMemo(() => groupRecordsBySession(filtered), [filtered]);
+  const allCredits = useMemo(() => groupRecordsByCredit(records), [records]);
+  const creditsByDate = useMemo(() => groupCreditsByDate(allCredits), [allCredits]);
+  const visibleRecordIds = useMemo(() => new Set(filtered.map((r) => r.id)), [filtered]);
 
   const renderRecordCard = (rec: PlayRecord) => {
     const recTiming = resolveRecordTiming(rec, timings);
@@ -179,7 +194,7 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
             <Stack direction="row" spacing={0.8} alignItems="center">
               <Chip
                 size="small"
-                label={`TRACK 0${rec.trackNumber}`}
+                label={formatTrackLabel(rec.trackNumber)}
                 className="mono-num"
                 sx={{
                   height: 20,
@@ -247,8 +262,16 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
                   </Typography>
                 )}
                 {recFlStats && (
-                  <Typography variant="caption" color="text.secondary" className="mono-num">
-                    {recFlStats.compactCardLabel}
+                  <Typography variant="caption" className="mono-num" fontWeight={700}>
+                    <Box component="span" sx={{ color: '#0ea5e9' }}>
+                      FAST {recFlStats.fast}
+                    </Box>
+                    <Box component="span" sx={{ color: 'text.secondary' }}>
+                      {' / '}
+                    </Box>
+                    <Box component="span" sx={{ color: '#f43f5e' }}>
+                      LATE {recFlStats.late}
+                    </Box>
                   </Typography>
                 )}
               </Stack>
@@ -574,9 +597,221 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
                   </CardContent>
                 </Card>
 
-                <Grid container spacing={1.5}>
-                  {session.records.map(renderRecordCard)}
-                </Grid>
+                {(() => {
+                  const dayCredits = (creditsByDate.get(session.dateKey) || [])
+                    .map((credit) => ({
+                      credit,
+                      visibleTracks: [...credit.tracks]
+                        .reverse()
+                        .filter((r) => visibleRecordIds.has(r.id)),
+                    }))
+                    .filter((entry) => entry.visibleTracks.length > 0);
+
+                  if (dayCredits.length === 0) {
+                    return (
+                      <Grid container spacing={1.5}>
+                        {session.records.map(renderRecordCard)}
+                      </Grid>
+                    );
+                  }
+
+                  return (
+                    <Stack spacing={1.4}>
+                      {dayCredits.map(({ credit, visibleTracks }) => {
+                        const creditTiming = summarizeSessionTiming(credit.tracks, timings);
+                        const creditMissingTiming = credit.tracks.filter(
+                          (r) => Boolean(r.idx) && !resolveRecordTiming(r, timings)
+                        ).length;
+                        const isLoadingThisCredit = loadingTimingKey === credit.id;
+                        const hasCreditTiming = creditTiming.loadedCount > 0;
+
+                        return (
+                        <Stack key={credit.id} spacing={1}>
+                          <Stack
+                            spacing={0.65}
+                            sx={{
+                              px: 1.3,
+                              py: 0.7,
+                              borderRadius: 3,
+                              bgcolor: theme.m3.surfaceContainer,
+                              border: `1px solid ${theme.m3.outlineVariant}44`,
+                            }}
+                          >
+                            <Stack
+                              direction="row"
+                              spacing={0.8}
+                              alignItems="center"
+                              justifyContent="space-between"
+                            >
+                              <Stack
+                                direction="row"
+                                spacing={0.75}
+                                alignItems="center"
+                                sx={{ minWidth: 0, flexWrap: 'wrap' }}
+                                useFlexGap
+                              >
+                                <Chip
+                                  size="small"
+                                  label={`Credit #${credit.creditIndexInDay}`}
+                                  className="mono-num"
+                                  sx={{
+                                    height: 20,
+                                    fontSize: '0.68rem',
+                                    fontWeight: 800,
+                                    bgcolor: theme.m3.secondaryContainer,
+                                    color: theme.m3.onSecondaryContainer,
+                                  }}
+                                />
+                                {credit.timeRangeLabel && (
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                    fontWeight={700}
+                                    className="mono-num"
+                                    noWrap
+                                  >
+                                    {credit.timeRangeLabel}
+                                  </Typography>
+                                )}
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  className="mono-num"
+                                  noWrap
+                                >
+                                  {credit.trackCount} track{credit.trackCount === 1 ? '' : 's'} / Avg{' '}
+                                  <strong>{credit.avgAchievement.toFixed(2)}%</strong>
+                                </Typography>
+                              </Stack>
+
+                              <Stack direction="row" spacing={0.55} alignItems="center" sx={{ flexShrink: 0 }}>
+                                {creditMissingTiming > 0 && (
+                                  <Button
+                                    size="small"
+                                    variant={isLoadingThisCredit ? 'contained' : 'outlined'}
+                                    color={isLoadingThisCredit ? 'warning' : 'primary'}
+                                    disabled={Boolean(loadingTimingKey && !isLoadingThisCredit)}
+                                    startIcon={
+                                      isLoadingThisCredit ? (
+                                        <CircularProgress size={11} color="inherit" />
+                                      ) : (
+                                        <SpeedRoundedIcon sx={{ fontSize: '13px !important' }} />
+                                      )
+                                    }
+                                    onClick={() => void handleLoadRecordsTiming(credit.id, credit.tracks)}
+                                    sx={{
+                                      minHeight: 26,
+                                      px: 0.9,
+                                      py: 0.15,
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      borderRadius: 999,
+                                    }}
+                                  >
+                                    {isLoadingThisCredit && timingProgress
+                                      ? `${timingProgress.done}/${timingProgress.total}`
+                                      : `Timing (${creditMissingTiming})`}
+                                  </Button>
+                                )}
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<PhotoCameraRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                                  onClick={() => setCreditPhotoTarget(credit)}
+                                  sx={{
+                                    minHeight: 26,
+                                    px: 1,
+                                    py: 0.15,
+                                    fontSize: '0.7rem',
+                                    fontWeight: 700,
+                                    borderRadius: 999,
+                                  }}
+                                >
+                                  Credit Photo
+                                </Button>
+                              </Stack>
+                            </Stack>
+
+                            {hasCreditTiming && (
+                              <Box>
+                                <Stack
+                                  direction="row"
+                                  justifyContent="space-between"
+                                  alignItems="center"
+                                  spacing={0.8}
+                                  sx={{ mb: 0.3 }}
+                                >
+                                  <Typography
+                                    variant="caption"
+                                    fontWeight={800}
+                                    className="mono-num"
+                                    noWrap
+                                    sx={{ color: '#0ea5e9', fontSize: '0.68rem' }}
+                                  >
+                                    FAST {creditTiming.totalFast.toLocaleString()}
+                                    {creditTiming.stats.total > 0
+                                      ? ` (${Math.round(creditTiming.stats.fastPct)}%)`
+                                      : ''}
+                                  </Typography>
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                    fontWeight={700}
+                                    className="mono-num"
+                                    noWrap
+                                    sx={{ fontSize: '0.66rem' }}
+                                  >
+                                    {creditTiming.stats.total === 0
+                                      ? 'Perfect (0 / 0)'
+                                      : creditTiming.stats.summaryLabel}
+                                    {creditTiming.loadedCount < creditTiming.totalCount
+                                      ? ` (${creditTiming.loadedCount}/${creditTiming.totalCount})`
+                                      : ''}
+                                  </Typography>
+                                  <Typography
+                                    variant="caption"
+                                    fontWeight={800}
+                                    className="mono-num"
+                                    noWrap
+                                    sx={{ color: '#f43f5e', fontSize: '0.68rem' }}
+                                  >
+                                    LATE {creditTiming.totalLate.toLocaleString()}
+                                    {creditTiming.stats.total > 0
+                                      ? ` (${Math.round(creditTiming.stats.latePct)}%)`
+                                      : ''}
+                                  </Typography>
+                                </Stack>
+                                <Box
+                                  sx={{
+                                    height: 4,
+                                    borderRadius: 999,
+                                    overflow: 'hidden',
+                                    display: 'flex',
+                                    bgcolor: theme.m3.surfaceContainerHigh,
+                                  }}
+                                >
+                                  {creditTiming.stats.total === 0 ? (
+                                    <Box sx={{ width: '100%', bgcolor: '#10b981' }} />
+                                  ) : (
+                                    <>
+                                      <Box sx={{ width: `${creditTiming.stats.fastPct}%`, bgcolor: '#0ea5e9' }} />
+                                      <Box sx={{ width: `${creditTiming.stats.latePct}%`, bgcolor: '#f43f5e' }} />
+                                    </>
+                                  )}
+                                </Box>
+                              </Box>
+                            )}
+                          </Stack>
+
+                          <Grid container spacing={1.5}>
+                            {visibleTracks.map(renderRecordCard)}
+                          </Grid>
+                        </Stack>
+                        );
+                      })}
+                    </Stack>
+                  );
+                })()}
               </Stack>
             );
           })}
@@ -850,6 +1085,12 @@ export function RecordsPage({ records, profile, onInspect }: RecordsPageProps) {
           recapSession ? summarizeSessionTiming(recapSession.records, timings) : null
         }
         onClose={() => setRecapSession(null)}
+      />
+
+      <CreditPhotoDialog
+        credit={creditPhotoTarget}
+        profile={profile}
+        onClose={() => setCreditPhotoTarget(null)}
       />
     </Stack>
   );
